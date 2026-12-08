@@ -1,24 +1,29 @@
-# ADR-002 — Monólito Modular Hexagonal em TypeScript (Node.js 22 + pnpm)
+# ADR-002 — Arquitetura Enxuta de Fase 1 (Art. 10 — Simplicidade)
 
-- **Status:** Aceita
+- **Status:** Aceita (Revisão 2 — enxuga o monorepo/4-apps inicial para a stack real da SoftHam)
 - **Data:** 2026-12-08
+- **Decisores:** Hamilton (Direção SoftHam Sistemas) / Gerência de Projeto
+
+> **Histórico de revisão:** a Revisão 1 previa monorepo Turbo com 4 apps (`api`, `worker`, `web`, `mobile` Expo), 10 módulos hexagonais vazios, Redis/BullMQ e Terraform AWS antes do primeiro cliente. Em **2026-12-08**, o Hamilton aprovou (`D-02`) a simplificação aderente ao Artigo 10 (Simplicidade) e à stack de produção da casa.
 
 ## Contexto
 
-O produto precisa alcançar o mercado em 16 semanas com equipe enxuta, cobrir Web, Mobile, API transacional, ingestão rápida de webhooks SERPRO e contratos regulatórios rígidos. A estação de desenvolvimento já opera com Node.js 22.19 LTS, pnpm 10.17 e Git 2.53.
+A stack comprovada em produção na SoftHam (`E3`/`E4` em RepOne, TyresControl e MeuDFe) é **Node.js + TypeScript + Express + `pg` raw + PostgreSQL + React/Next.js**, hospedada em **Hostinger migrando para Nuvion (Brasil)**. Construir 4 aplicações separadas, app nativo em loja (Apple/Google Play) e infraestrutura AWS antes de ter 3 a 5 frotas piloto pagantes atrasa a receita e multiplica custo de manutenção.
 
 ## Decisão
 
-Adotar um **monorepo pnpm + Turborepo** com backend estruturado em **Monólito Modular Hexagonal** (`apps/api`) acompanhado por um processo dedicado de workers (`apps/worker`), portal web em Next.js 15 (`apps/web`) e app móvel em React Native + Expo (`apps/mobile`), compartilhando contratos e regras puras em `packages/`.
+Adotar na **Fase 1 (Multas & Compliance da Frota Circulante)** uma arquitetura enxuta em **dois blocos principais**:
 
-Cada um dos 10 módulos dentro de `apps/api/src/modules/` deve respeitar fronteiras estritas:
-
-- Camada `domain`: entidades, invariantes e portas (sem dependência de framework HTTP ou ORM).
-- Camada `application`: casos de uso e orquestração transacional.
-- Camada `infrastructure`: repositórios PostgreSQL e adaptadores externos.
-- Camada `presentation`: controladores HTTP/REST e validação de payload.
+1. **Backend único (`Express + TypeScript + pg`):**
+   - Organizado apenas nos domínios vivos da Fase 1: `auth-tenant` (porteiro + `search_path`), `certificates-vault` (AES-256-GCM), `fleet-drivers` (veículos, motoristas, escalas), `efrotas-inbox` (webhook `< 1s` + worker interno `SKIP LOCKED`), `fines-sne-nic` (multas, fluxo Zero-App NIC, economia auditada), `audit-worm` (SHA-256 + NTP.br) e `iris` (Fase A).
+   - Reutiliza as regras puras já testadas em `packages/shared-domain` e os contratos em `packages/efrotas-contract`.
+2. **Frontend Web + PWA Zero-App para Motorista (`React / Next.js`):**
+   - Portal executivo para gestores (Torre de Controle 360°, Fila de 72h, Extrato Forense de Economia Auditada, Ranking por Motorista/Placa).
+   - Rotas leves e responsivas (PWA) acessadas via **link seguro no WhatsApp** para o motorista assinar a indicação de condutor (NIC) em 2 toques e visualizar o CRLV-e — eliminando a necessidade de app nativo (`apps/mobile`) na Fase 1.
+3. **Hospedagem e remoção de AWS:**
+   - Infraestrutura alvo exclusivamente **Hostinger → Nuvion (Brasil)**. Os diretórios `infra/terraform/*` (AWS) e `apps/mobile/*` ficam congelados/fora de escopo na Fase 1.
 
 ## Consequências
 
-- **Positivas:** velocidade de entrega de monólito com disciplina arquitetural de microsserviços; compartilhamento de tipos estritos entre backend, workers, web e mobile; transações ACID locais no PostgreSQL sem complexidade de sagas distribuídas na Fase 1; extração futura direta de módulos quentes (`efrotas-monitor`, `demobilization-renave`, `fiscal-nfe`) quando o volume justificar.
-- **Compromissos assumidos:** disciplina rígida em code review e regras de lint proibindo importações entre pastas `infrastructure/` de módulos diferentes.
+- **Positivas:** tempo até o piloto real cai drasticamente; zero custo de manutenção de app store/Play Store na Fase 1; maior adesão de motoristas na estrada (zero instalação, zero senha); alinhamento total com a equipe e servidores da SoftHam.
+- **Compromissos assumidos:** manter separação limpa de camadas no backend para permitir extração de worker dedicado ou app nativo no futuro, somente quando métricas reais de produção comprovarem a necessidade.

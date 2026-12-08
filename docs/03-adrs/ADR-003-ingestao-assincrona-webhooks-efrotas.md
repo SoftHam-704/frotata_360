@@ -1,22 +1,29 @@
-# ADR-003 — Ingestão Assíncrona de Webhooks SERPRO e-Frotas (SLA < 1s)
+# ADR-003 — Ingestão Assíncrona de Webhooks SERPRO e-Frotas (SLA < 1s) via Transactional Inbox PostgreSQL
 
-- **Status:** Aceita
+- **Status:** Aceita (Revisão 2 — remove dependência de Redis/BullMQ na Fase 1)
 - **Data:** 2026-12-08
+- **Decisores:** Hamilton (Direção SoftHam Sistemas) / Gerência de Projeto
+
+> **Histórico de revisão:** a Revisão 1 exigia Redis + BullMQ em alta disponibilidade desde o dia 1. Em **2026-12-08**, aplicando o Artigo 10 (Simplicidade) sobre a infraestrutura Hostinger/Nuvion, o desenho da Fase 1 foi simplificado para Transactional Inbox nativo no PostgreSQL com `FOR UPDATE SKIP LOCKED`.
 
 ## Contexto
 
-A documentação oficial da API SERPRO e-Frotas exige que o endpoint webhook do cliente responda HTTP 200 em menos de 1 segundo. Quando ocorre timeout ou erro 5xx, o SERPRO não faz retry imediato: o reenvio fica agendado apenas para uma janela diária às 23h. Atrasos de 24 horas podem fazer uma frota perder prazos de desconto SNE de 40% ou de indicação de condutor (NIC).
+A API oficial do SERPRO e-Frotas exige resposta `HTTP 200` em **menos de 1 segundo** no endpoint de webhook (`E2`). Em caso de timeout ou erro 5xx, o reenvio ocorre apenas na janela diária das 23h, podendo fazer a frota perder prazos críticos de SNE (40%) ou de indicação de condutor (NIC). Ao mesmo tempo, introduzir Redis em alta disponibilidade antes do primeiro cliente cria um ponto extra de falha e custo operacional sem benefício comprovado.
 
 ## Decisão
 
-Desacoplar completamente a recepção HTTP do processamento de negócio usando o padrão **Transactional Inbox + Fila BullMQ/Redis**:
+Implementar **Transactional Inbox + Worker PostgreSQL (`FOR UPDATE SKIP LOCKED`)** na Fase 1:
 
-1. O endpoint `POST /v1/webhooks/serpro/efrotas` executa apenas quatro operações síncronas: validação de assinatura/mTLS, cálculo de chave de idempotência, gravação do payload bruto na tabela `efrotas_webhook_inbox` e publicação do identificador na fila `efrotas-webhooks` no Redis.
-2. A resposta `HTTP 200 OK` é retornada imediatamente após a persistência, com meta de latência p99 inferior a 150 ms.
-3. Todo processamento pesado (download de PDF do CRLV-e, conciliação de multas, cálculo de risco NIC e disparo de WhatsApp/e-mail/push) acontece de forma assíncrona e idempotente em `apps/worker`, com backoff exponencial e Dead Letter Queue (DLQ) monitorada.
-4. Um job reconciliador a cada 5 minutos varre registros `RECEIVED` que não tenham sido enfileirados por falha momentânea de Redis, garantindo entrega efetiva mesmo sob queda do broker.
+1. **Recepção HTTP ultra-rápida (`POST /v1/webhooks/serpro/efrotas`):**
+   - Executa apenas 3 passos síncronos: (a) validar assinatura HMAC/mTLS, (b) inserir o payload bruto em `efrotas_webhook_inbox` com chave única `external_event_id` (`ON CONFLICT DO NOTHING` para idempotência exata), e (c) responder `HTTP 200 OK` (meta p99 `< 150 ms`).
+2. **Processamento assíncrono no mesmo banco:**
+   - Um loop worker leve consome registros `status = 'RECEIVED'` usando `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 20`, processando conciliação de multas, cálculo de prazos SNE/NIC, sugestão de condutor e disparo de alertas WhatsApp/e-mail.
+3. **Resiliência e DLQ:**
+   - Falhas incrementam `attempts` com `next_retry_at` exponencial; após 5 tentativas, o registro passa para `DEAD_LETTER` com alerta operacional e possibilidade de reprocessamento manual a partir do payload bruto preservado.
+4. **Critério objetivo para evoluir para Redis/BullMQ:**
+   - Apenas se o volume real em produção ultrapassar capacidade confortável de polling no PostgreSQL (ex.: > 100 eventos/segundo sustentados ou p99 do endpoint > 300 ms).
 
 ## Consequências
 
-- **Positivas:** eliminação prática de timeouts junto ao SERPRO; proteção contra rajadas de milhares de notificações simultâneas; reprocessamento seguro e auditável a partir do payload original preservado.
-- **Compromissos assumidos:** requer Redis em alta disponibilidade em produção e monitoramento ativo da fila DLQ.
+- **Positivas:** cumpre com folga o SLA `< 1s` do SERPRO; zero infraestrutura extra (sem Redis para monitorar/pagar na Fase 1); garantia transacional ACID e idempotência nativa; reprocessamento forense garantido.
+- **Compromissos assumidos:** manter índice parcial em `efrotas_webhook_inbox (next_retry_at) WHERE status = 'RECEIVED'` e monitorar o tamanho da fila e registros `DEAD_LETTER`.

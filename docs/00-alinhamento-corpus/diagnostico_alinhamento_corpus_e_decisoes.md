@@ -1,8 +1,12 @@
 # Alinhamento do SoftHam Frotas 360 ao Corpus, IRIS Global e Manual RENAVE
 
-O projeto atual está em estágio de especificação e protótipo de domínio puro, sem runtime funcional, sem Git e com conflitos diretos contra a Constituição da SoftHam e o `RECADO-PARA-MANUS-IRIS-GLOBAL-E-CORPUS.md`. Nenhuma alteração de código, reescrita de ADR, gravação no Corpus ou `git init` foi executada até a aprovação escrita das decisões estratégicas `D-01` a `D-06` abaixo.
+> **Atualização de Status (2026-12-08):**
+> - **Decisões `D-01` a `D-06` APROVADAS pelo Hamilton em 2026-12-08**, seguindo integralmente as recomendações da gerência de projeto.
+> - **Baseline Git criada e publicada:** commit `c5acb58` na branch `main` de `https://github.com/SoftHam-704/frotata_360.git` (134 arquivos, zero segredos, `.data/` ignorado).
+> - **Evolução do repositório desde o diagnóstico inicial:** já existe um protótipo local executável em Node 22 puro (`apps/api/src/server.ts` + `apps/web/public/`), motor financeiro honesto (`packages/shared-domain/src/roi-engine.ts`), CNAEs `4512-9/02`, `7490-1/04` e exceção ITE (`packages/shared-domain/src/uf-capabilities.ts`) e **15/15 testes passando** (`compliance-contran-2026.test.mjs` + `api-mvp.test.mjs`).
+> - **Próximo marco ativo:** ADRs `001`, `002`, `003` e `006` atualizadas, rascunho de `contexto.md` preparado para revisão e **War Game v1 da Fase 1** pronto em `project-war-game/war-games/war-game-v1.md` antes de iniciar a implementação de produção (Fase 0).
 
-> Evidência: E2 — verificação direta em `\\SOFTHAM-TWO\Sites\18-Sistemas\01-SoftHam Frotas 360` e leitura integral de `T:\IRIS Global\softham-corpus` e `T:\IRIS Global\estudos\war-game-pa-chat\README.md` em 2026-12-08.
+> Evidência: E2 — verificação direta em `s:\18-Sistemas\01-SoftHam Frotas 360` e leitura integral de `T:\IRIS Global\softham-corpus` e `T:\IRIS Global\estudos\war-game-pa-chat\README.md` em 2026-12-08.
 
 ---
 
