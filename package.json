@@ -14,7 +14,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "turbo run lint",
-    "test": "node --test tests/contract/compliance-contran-2026.test.mjs tests/integration/api-mvp.test.mjs",
+    "test": "node --test tests/contract/compliance-contran-2026.test.mjs tests/integration/api-mvp.test.mjs tests/integration/tenant-isolation.test.mjs",
     "clean": "turbo run clean",
     "db:up": "docker compose -f infra/docker/docker-compose.dev.yml up -d",
     "db:down": "docker compose -f infra/docker/docker-compose.dev.yml down",

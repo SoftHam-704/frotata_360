@@ -23,6 +23,7 @@ import {
   type AuthTokenPayload,
 } from './infra/security.ts';
 import type { FrotasStore } from './infra/store.ts';
+import { getClockHealthSummary } from './infra/ntp-health.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -129,6 +130,9 @@ export function createFrotasServer(store: FrotasStore): http.Server {
           hostingProvider: process.env.HOSTING_PROVIDER ?? 'hostinger-nuvion',
           region: process.env.APP_REGION ?? 'br-sp',
           storageMode: process.env.STORAGE_MODE ?? 'local-file',
+          tenantStrategy: 'schema-per-tenant',
+          targetDatabase: 'basefrotas',
+          clock: getClockHealthSummary(),
           renaveActiveUfsLoaded: Object.values(UF_CAPABILITIES_2026).filter(
             (u) => u.renaveUsedStatus === 'ACTIVE',
           ).length,
