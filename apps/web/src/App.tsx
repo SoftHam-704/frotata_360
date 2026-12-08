@@ -1,0 +1,435 @@
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  LayoutDashboard,
+  Menu,
+  MessageSquareText,
+  Moon,
+  Palette,
+  RotateCcw,
+  Smartphone,
+  Sun,
+  X,
+} from 'lucide-react';
+import { ControlTower } from './components/ControlTower';
+import { DesignSystemShowcase } from './components/DesignSystemShowcase';
+import { DriverZeroApp } from './components/DriverZeroApp';
+import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
+import { SoftHamLogo } from './components/ui/Primitives';
+import {
+  COMPANY_PROFILE,
+  INITIAL_INFRACTIONS,
+  InfractionItem,
+} from './data/fleetData';
+
+type ActiveView = 'control-tower' | 'driver-zero-app' | 'design-system';
+
+const STORAGE_KEY_INFRACTIONS = 'softham_frotas360_infractions_v2';
+const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
+
+function loadStoredInfractions(): InfractionItem[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_INFRACTIONS);
+    if (!raw) return INITIAL_INFRACTIONS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].suggestionSource) {
+      return parsed;
+    }
+  } catch {
+    // Fallback to initial seeded records
+  }
+  return INITIAL_INFRACTIONS;
+}
+
+export default function App() {
+  const [activeView, setActiveView] = useState<ActiveView>('control-tower');
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_THEME);
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // ignore
+    }
+    return 'dark';
+  });
+  const [infractions, setInfractions] = useState<InfractionItem[]>(loadStoredInfractions);
+  const [selectedInfractionId, setSelectedInfractionId] = useState<string>(
+    INITIAL_INFRACTIONS[0].id
+  );
+  const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [irisOpen, setIrisOpen] = useState(false);
+
+  // Sync Tailwind .dark class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY_THEME, theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  // Persist operational state in localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_INFRACTIONS, JSON.stringify(infractions));
+    } catch {
+      // ignore
+    }
+  }, [infractions]);
+
+  // Live 1-second clock for 72h urgency countdowns
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleSendWhatsAppLink = (infractionId: string) => {
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2, '0');
+    const mm = String(now.getMinutes()).padStart(2, '0');
+
+    setInfractions((prev) =>
+      prev.map((item) =>
+        item.id === infractionId && item.status !== 'driver_confirmed'
+          ? {
+              ...item,
+              status: 'link_sent',
+              linkSentAt: `${hh}:${mm}`,
+            }
+          : item
+      )
+    );
+  };
+
+  const handleOpenDriverFlow = (infractionId: string) => {
+    setSelectedInfractionId(infractionId);
+    setActiveView('driver-zero-app');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleConfirmIndication = (infractionId: string) => {
+    const protocolSuffix = String(Math.floor(100000 + Math.random() * 899999));
+    setInfractions((prev) =>
+      prev.map((item) =>
+        item.id === infractionId
+          ? {
+              ...item,
+              status: 'driver_confirmed',
+              confirmedAt: 'Confirmado agora',
+              protocolNumber: `SERPRO-IND-2026-${protocolSuffix}`,
+            }
+          : item
+      )
+    );
+  };
+
+  const handleContestInfraction = (infractionId: string, reason: string) => {
+    setInfractions((prev) =>
+      prev.map((item) =>
+        item.id === infractionId
+          ? {
+              ...item,
+              status: 'contested',
+              contestReason: reason,
+            }
+          : item
+      )
+    );
+  };
+
+  const handleResetDemo = () => {
+    setInfractions(INITIAL_INFRACTIONS);
+    setSelectedInfractionId(INITIAL_INFRACTIONS[0].id);
+    setElapsedSeconds(0);
+    try {
+      localStorage.removeItem(STORAGE_KEY_INFRACTIONS);
+    } catch {
+      // ignore
+    }
+  };
+
+  const openUrgentCount = infractions.filter(
+    (i) => i.status === 'pending_driver' || i.status === 'link_sent'
+  ).length;
+
+  const navItems: {
+    id: ActiveView;
+    label: string;
+    caption: string;
+    icon: React.ReactNode;
+    counter?: string;
+  }[] = [
+    {
+      id: 'control-tower',
+      label: 'Torre de Controle 360°',
+      caption: 'KPIs, Fila 72h & Ranking',
+      icon: <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      counter: openUrgentCount > 0 ? String(openUrgentCount).padStart(2, '0') : undefined,
+    },
+    {
+      id: 'driver-zero-app',
+      label: 'Fluxo Zero-App (390px)',
+      caption: 'PWA Motorista & CRLV-e',
+      icon: <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'design-system',
+      label: 'Design System Oficial',
+      caption: 'Tokens, Tipografia & UI',
+      icon: <Palette className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+  ];
+
+  const currentBreadcrumb = {
+    'control-tower': 'Torre de Controle 360°',
+    'driver-zero-app': 'Fluxo Zero-App do Motorista',
+    'design-system': 'Design System Oficial',
+  }[activeView];
+
+  const renderSidebarContent = () => (
+    <div className="flex flex-col h-full justify-between">
+      <div>
+        <div className="h-16 px-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+          <SoftHamLogo />
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Fechar menu"
+            className="lg:hidden p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav aria-label="Navegação principal" className="p-3.5 flex flex-col gap-1.5">
+          {navItems.map((item) => {
+            const active = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setActiveView(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`relative w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  active
+                    ? 'text-[#FDFEFF]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)]/70 hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="sidebar-active-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                    className="absolute inset-0 rounded-xl bg-[#033744]/95 border border-[#68ACBF]/40 shadow-[0_8px_24px_-12px_rgba(4,124,148,0.65)]"
+                  />
+                )}
+                <div className="relative z-10 flex items-center gap-3 min-w-0">
+                  <span className={active ? 'text-[#68ACBF]' : 'text-[var(--text-muted)]'}>
+                    {item.icon}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold truncate">{item.label}</p>
+                    <p
+                      className={`text-[11px] truncate ${
+                        active ? 'text-[#9CB9C1]' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {item.caption}
+                    </p>
+                  </div>
+                </div>
+                {item.counter && (
+                  <span
+                    className={`relative z-10 font-data text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                      active
+                        ? 'bg-[#047C94] text-[#FDFEFF]'
+                        : 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
+                    }`}
+                  >
+                    {item.counter}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom Workspace Controls */}
+      <div className="p-4 border-t border-[var(--border-subtle)] flex flex-col gap-3">
+        <div className="text-xs">
+          <p className="font-bold text-[var(--text-primary)] truncate">
+            {COMPANY_PROFILE.name}
+          </p>
+          <p className="font-data text-[11px] text-[var(--text-muted)] mt-0.5">
+            e-CNPJ A1 · {COMPANY_PROFILE.ecnpjExpiryDays}d válidos
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleResetDemo}
+          className="w-full h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        >
+          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+          Restaurar dados iniciais
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen softham-ambient-canvas text-[var(--text-primary)] flex">
+      {/* Desktop Sidebar (260px) */}
+      <aside className="hidden lg:flex lg:flex-col w-[260px] shrink-0 glass-chrome border-r border-[var(--border-subtle)] sticky top-0 h-screen">
+        {renderSidebarContent()}
+      </aside>
+
+      {/* Mobile Drawer Overlay */}
+      <AnimatePresence>
+        {mobileMenuOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              className="fixed inset-0 bg-black/65 backdrop-blur-md"
+              onClick={() => setMobileMenuOpen(false)}
+            />
+            <motion.aside
+              initial={{ x: '-100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '-100%' }}
+              transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+              className="relative z-10 w-[272px] max-w-[85vw] glass-chrome border-r border-[var(--border-subtle)] h-full"
+            >
+              {renderSidebarContent()}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Main Content Area */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Clean Single-Row Glass Top Bar */}
+        <header className="h-16 px-4 sm:px-6 lg:px-8 glass-chrome border-b border-[var(--border-subtle)] sticky top-0 z-30 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Abrir navegação"
+              className="lg:hidden min-w-[40px] min-h-[40px] rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)] cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
+              <span className="text-[var(--text-muted)] hidden sm:inline whitespace-nowrap">
+                SoftHam Frotas 360
+              </span>
+              <span className="text-[var(--text-muted)] hidden sm:inline" aria-hidden="true">
+                /
+              </span>
+              <span className="font-bold text-[var(--text-primary)] truncate">
+                {currentBreadcrumb}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setIrisOpen(true)}
+              className="h-9 px-3 rounded-lg text-xs font-medium text-[#047C94] dark:text-[#68ACBF] hover:text-[#FDFEFF] bg-[#047C94]/12 hover:bg-[#047C94] hover:shadow-[0_0_16px_rgba(104,172,191,0.32)] border border-[#047C94]/35 inline-flex items-center gap-2 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageSquareText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Perguntar à IRIS</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              aria-label={theme === 'dark' ? 'Ativar modo claro' : 'Ativar modo escuro'}
+              className="h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface-elevated)]/80 border border-[var(--border-subtle)] hover:border-[var(--border-strong)] inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#F59E0B]" aria-hidden="true" />
+                  <span className="hidden sm:inline">Light Mode</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#047C94]" aria-hidden="true" />
+                  <span className="hidden sm:inline">Dark Mode</span>
+                </>
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Viewport Container with Smooth View Transitions */}
+        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeView}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {activeView === 'control-tower' && (
+                <ControlTower
+                  infractions={infractions}
+                  elapsedSeconds={elapsedSeconds}
+                  onSendWhatsAppLink={handleSendWhatsAppLink}
+                  onOpenDriverFlow={handleOpenDriverFlow}
+                />
+              )}
+
+              {activeView === 'driver-zero-app' && (
+                <DriverZeroApp
+                  infractions={infractions}
+                  selectedInfractionId={selectedInfractionId}
+                  elapsedSeconds={elapsedSeconds}
+                  onSelectInfraction={setSelectedInfractionId}
+                  onConfirmIndication={handleConfirmIndication}
+                  onContestInfraction={handleContestInfraction}
+                  onBackToTower={() => setActiveView('control-tower')}
+                />
+              )}
+
+              {activeView === 'design-system' && (
+                <DesignSystemShowcase
+                  theme={theme}
+                  onToggleTheme={() =>
+                    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+                  }
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </main>
+      </div>
+
+      <IrisAssistantDrawer
+        open={irisOpen}
+        onClose={() => setIrisOpen(false)}
+        infractions={infractions}
+        elapsedSeconds={elapsedSeconds}
+        onOpenDriverFlow={handleOpenDriverFlow}
+      />
+    </div>
+  );
+}

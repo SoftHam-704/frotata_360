@@ -38,6 +38,9 @@ desktop.ini
 # Persistencia local de runtime
 .data/
 
+# Rascunhos externos de design (codigo oficial migrado para apps/web/)
+design-system/
+
 # IDEs
 .vscode/*
 !.vscode/extensions.json

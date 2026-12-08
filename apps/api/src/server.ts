@@ -24,6 +24,7 @@ import {
 } from './infra/security.ts';
 import type { FrotasStore } from './infra/store.ts';
 import { getClockHealthSummary } from './infra/ntp-health.ts';
+import { askIrisPhaseA, getIrisPhaseAHealth } from './infra/iris-phase-a.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,6 +43,7 @@ function sendJson(res: ServerResponse, statusCode: number, body: unknown): void 
   const payload = JSON.stringify(body);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Cache-Control': 'no-store',
@@ -133,6 +135,7 @@ export function createFrotasServer(store: FrotasStore): http.Server {
           tenantStrategy: 'schema-per-tenant',
           targetDatabase: 'basefrotas',
           clock: getClockHealthSummary(),
+          iris: getIrisPhaseAHealth(),
           renaveActiveUfsLoaded: Object.values(UF_CAPABILITIES_2026).filter(
             (u) => u.renaveUsedStatus === 'ACTIVE',
           ).length,
@@ -588,6 +591,99 @@ export function createFrotasServer(store: FrotasStore): http.Server {
             auth.sub,
           );
           sendJson(res, 201, created);
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/iris/health') {
+          sendJson(res, 200, getIrisPhaseAHealth());
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/iris/ask') {
+          const body = await readJsonBody<{ question?: string }>(req);
+          if (!body.question || !body.question.trim()) {
+            sendJson(res, 400, { error: 'Informe o campo question.' });
+            return;
+          }
+          // Escopo do tenant vem exclusivamente do token JWT, nunca do prompt (PLY-006)
+          sendJson(res, 200, askIrisPhaseA({ question: body.question, tenantId }));
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/reports/rankings') {
+          const tenant = store.getTenant(tenantId);
+          const vehicles = store.listVehicles(tenantId);
+          const fines = store.listFines(tenantId);
+          const auditedSavings = store.listAuditedSavings(tenantId);
+
+          const openFines = fines
+            .filter((f) => f.status !== 'PAID_SNE' && f.status !== 'PAID_FULL')
+            .map((f) => ({
+              originalAmountCents: f.originalAmountCents,
+              sneDiscount40Eligible: f.sneDiscount40Eligible,
+              daysToSneDeadline: daysUntil(f.sneDeadlineIso),
+              driverIdentificationPending: f.driverIdentificationPending,
+              daysToDriverIdDeadline: daysUntil(f.driverIdDeadlineIso),
+            }));
+
+          const financialSummary = calculateFleetRiskAndSavings({
+            activeVehiclesCount: vehicles.length,
+            pricePerVehicleCents: tenant?.pricePerVehicleCents ?? 2490,
+            openFines,
+            auditedEvents: auditedSavings.map((s) => ({
+              type: s.type,
+              avoidedCostCents: s.avoidedCostCents,
+            })),
+          });
+
+          const byPlateMap = new Map<
+            string,
+            { key: string; label: string; finesCount: number; totalOriginalCents: number; pendingNicRiskCents: number }
+          >();
+          const byDriverMap = new Map<
+            string,
+            { key: string; label: string; finesCount: number; totalOriginalCents: number; pendingNicRiskCents: number }
+          >();
+
+          for (const f of fines) {
+            const nicRisk = f.driverIdentificationPending ? f.originalAmountCents : 0;
+            const p = byPlateMap.get(f.plate) ?? {
+              key: f.plate,
+              label: f.plate,
+              finesCount: 0,
+              totalOriginalCents: 0,
+              pendingNicRiskCents: 0,
+            };
+            p.finesCount += 1;
+            p.totalOriginalCents += f.originalAmountCents;
+            p.pendingNicRiskCents += nicRisk;
+            byPlateMap.set(f.plate, p);
+
+            const dKey = f.nominatedDriverId ?? 'UNASSIGNED';
+            const dLabel = f.nominatedDriverName ?? 'Sem condutor indicado';
+            const d = byDriverMap.get(dKey) ?? {
+              key: dKey,
+              label: dLabel,
+              finesCount: 0,
+              totalOriginalCents: 0,
+              pendingNicRiskCents: 0,
+            };
+            d.finesCount += 1;
+            d.totalOriginalCents += f.originalAmountCents;
+            d.pendingNicRiskCents += nicRisk;
+            byDriverMap.set(dKey, d);
+          }
+
+          const sortDesc = (a: { totalOriginalCents: number }, b: { totalOriginalCents: number }) =>
+            b.totalOriginalCents - a.totalOriginalCents;
+
+          sendJson(res, 200, {
+            financialSummary,
+            rankings: {
+              byDriver: [...byDriverMap.values()].sort(sortDesc),
+              byPlate: [...byPlateMap.values()].sort(sortDesc),
+            },
+          });
           return;
         }
 

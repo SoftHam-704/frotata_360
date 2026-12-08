@@ -1,0 +1,60 @@
+export interface IrisPhaseAApiResponse {
+  phase: 'A';
+  mode: 'disk';
+  category:
+    | 'DATA_BOUNDARY_REFUSAL'
+    | 'PRODUCT_BOUNDARY'
+    | 'REGULATORY_KNOWLEDGE'
+    | 'GENERAL_GUIDANCE';
+  refusedDataGuess: boolean;
+  suggestedView: 'control-tower' | 'driver-zero-app' | 'design-system';
+  answer: string;
+  sources: string[];
+}
+
+const API_BASE_URL =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL) ||
+  'http://127.0.0.1:4000';
+
+export async function fetchApiHealth(): Promise<Record<string, unknown>> {
+  const res = await fetch(`${API_BASE_URL}/health`);
+  if (!res.ok) {
+    throw new Error(`Healthcheck falhou (${res.status})`);
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
+
+export async function askIrisPhaseAApi(
+  question: string,
+  authToken?: string | null,
+): Promise<IrisPhaseAApiResponse> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (authToken) {
+    headers.Authorization = `Bearer ${authToken}`;
+  }
+
+  const res = await fetch(`${API_BASE_URL}/api/v1/iris/ask`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ question }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`IRIS API indisponivel (${res.status})`);
+  }
+
+  return (await res.json()) as IrisPhaseAApiResponse;
+}
+
+export async function fetchRankingsApi(authToken: string): Promise<Record<string, unknown>> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/reports/rankings`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!res.ok) {
+    throw new Error(`Rankings API falhou (${res.status})`);
+  }
+  return (await res.json()) as Record<string, unknown>;
+}
