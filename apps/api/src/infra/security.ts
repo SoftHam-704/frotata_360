@@ -15,15 +15,44 @@ const DEFAULT_DEV_VAULT_KEY_HEX =
   '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
 function getJwtSecret(): string {
-  return process.env.JWT_ACCESS_SECRET || DEFAULT_DEV_JWT_SECRET;
+  const secret = process.env.JWT_ACCESS_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    if (!secret || secret.length < 64 || secret === DEFAULT_DEV_JWT_SECRET) {
+      throw new Error(
+        'JWT_ACCESS_SECRET obrigatoria em producao (minimo 64 caracteres e diferente do default de dev).',
+      );
+    }
+    return secret;
+  }
+  return secret || DEFAULT_DEV_JWT_SECRET;
 }
 
 function getVaultMasterKey(): Buffer {
-  const hex = process.env.VAULT_MASTER_KEY_HEX || DEFAULT_DEV_VAULT_KEY_HEX;
+  const envHex = process.env.VAULT_MASTER_KEY_HEX;
+  if (process.env.NODE_ENV === 'production') {
+    if (
+      !envHex ||
+      !/^[0-9a-fA-F]{64}$/.test(envHex) ||
+      envHex === DEFAULT_DEV_VAULT_KEY_HEX ||
+      /^0+$/.test(envHex)
+    ) {
+      throw new Error(
+        'VAULT_MASTER_KEY_HEX obrigatoria em producao (64 hex chars de 256 bits, nao-zero e diferente do default).',
+      );
+    }
+    return Buffer.from(envHex, 'hex');
+  }
+
+  const hex = envHex || DEFAULT_DEV_VAULT_KEY_HEX;
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
     throw new Error('VAULT_MASTER_KEY_HEX invalida: informe 64 caracteres hexadecimais (256 bits).');
   }
   return Buffer.from(hex, 'hex');
+}
+
+export function assertProductionSecurityConfig(): void {
+  getJwtSecret();
+  getVaultMasterKey();
 }
 
 export function hashPassword(plain: string, saltHex?: string): string {
