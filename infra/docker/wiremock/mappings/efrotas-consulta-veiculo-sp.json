@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/efrotas/api/v1/veiculos/RJT4E82"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "placa": "RJT4E82",
+      "renavam": "00123456789",
+      "chassi": "9BWZZZ377VT004251",
+      "uf": "SP",
+      "marcaModelo": "VOLVO FH 540 6X4",
+      "anoFabricacao": 2024,
+      "anoModelo": 2025,
+      "exercicioLicenciamento": 2026,
+      "possuiRestricaoBloqueante": false,
+      "possuiGravameAtivo": false,
+      "possuiRecallPendente": false
+    }
+  }
+}

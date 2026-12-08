@@ -1,0 +1,32 @@
+{
+  "request": {
+    "method": "GET",
+    "urlPath": "/efrotas/api/v1/webhooks/sample/nova-infracao"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "jsonBody": {
+      "eventId": "evt_wiremock_prf_2026_001",
+      "eventType": "NOVA_INFRACAO_RENAINF",
+      "occurredAtIso": "2026-12-08T14:22:00.000Z",
+      "cnpjProprietario": "12345678000195",
+      "placa": "RJT4E82",
+      "renavam": "00123456789",
+      "payload": {
+        "numeroAit": "PRF-2026-8841209",
+        "orgaoAutuador": "PRF",
+        "codigoInfracao": "745-50",
+        "descricaoInfracao": "Transitar em velocidade superior a maxima permitida em ate 20%",
+        "dataHoraInfracaoIso": "2026-12-08T14:22:00.000Z",
+        "dataVencimentoIso": "2026-12-28T23:59:59.000Z",
+        "prazoIndicacaoCondutorIso": "2026-12-23T23:59:59.000Z",
+        "valorOriginalCentavos": 19523,
+        "elegivelDescontoSne40": true,
+        "valorComDescontoSneCentavos": 11714
+      }
+    }
+  }
+}
