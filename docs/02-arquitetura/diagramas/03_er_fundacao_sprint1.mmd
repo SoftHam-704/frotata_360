@@ -1,0 +1,73 @@
+erDiagram
+  TENANTS ||--o{ LEGAL_ENTITIES : possui
+  TENANTS ||--o{ USERS : autoriza
+  LEGAL_ENTITIES ||--o{ CERTIFICATES_A1 : protege
+  TENANTS ||--o{ EFROTAS_WEBHOOK_INBOX : recebe
+  TENANTS ||--o{ AUDIT_EVENTS : registra
+  UF_CAPABILITIES ||--o{ LEGAL_ENTITIES : enquadra
+
+  TENANTS {
+    uuid id PK
+    varchar trade_name
+    varchar plan_tier
+    boolean demobilization_addon_enabled
+    varchar renave_provider_preference
+    varchar status
+  }
+
+  LEGAL_ENTITIES {
+    uuid id PK
+    uuid tenant_id FK
+    char14 cnpj
+    varchar primary_cnae
+    char2 uf FK
+    boolean is_vehicle_dealer_cnae
+    boolean efrotas_enabled
+  }
+
+  USERS {
+    uuid id PK
+    uuid tenant_id FK
+    varchar email
+    varchar role
+    boolean is_active
+  }
+
+  CERTIFICATES_A1 {
+    uuid id PK
+    uuid tenant_id FK
+    uuid legal_entity_id FK
+    char64 thumbprint_sha256
+    timestamptz valid_to
+    bytea encrypted_pfx_blob
+    bytea encrypted_dek
+    varchar status
+  }
+
+  EFROTAS_WEBHOOK_INBOX {
+    uuid id PK
+    uuid tenant_id FK
+    varchar provider_event_id
+    varchar event_type
+    jsonb payload_json
+    timestamptz received_at_ntp
+    varchar processing_status
+  }
+
+  AUDIT_EVENTS {
+    uuid id PK
+    uuid tenant_id
+    varchar module_name
+    varchar action_name
+    timestamptz ntp_timestamp_utc
+    integer ntp_drift_ms
+    char64 prev_hash
+    char64 event_hash
+  }
+
+  UF_CAPABILITIES {
+    char2 uf PK
+    varchar renave_used_status
+    boolean atpv_digital_supported
+    boolean dispenses_entry_inspection_1032
+  }

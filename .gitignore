@@ -1,0 +1,46 @@
+# Dependencias e caches
+node_modules/
+.pnpm-store/
+.turbo/
+.next/
+.expo/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Variaveis de ambiente e segredos
+.env
+.env.local
+.env.*.local
+*.env.production
+
+# SEGURANCA CRITICA: Certificados digitais e chaves privadas (e-CNPJ / mTLS / SEFAZ)
+*.pfx
+*.p12
+*.pem
+*.key
+*.crt
+*.cer
+*.jks
+certs/
+secrets/
+
+# Logs e arquivos temporarios
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Persistencia local de runtime
+.data/
+
+# IDEs
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp

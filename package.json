@@ -1,0 +1,28 @@
+{
+  "name": "softham-frotas-360",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SoftHam Frotas 360 — Plataforma independente de gestao de frotas, compliance SERPRO e-Frotas/SNE/NIC, TCO e desmobilizacao RENAVE/ATPV-e.",
+  "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "start:mvp": "node apps/api/src/main.ts",
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "node --test tests/contract/compliance-contran-2026.test.mjs tests/integration/api-mvp.test.mjs",
+    "clean": "turbo run clean",
+    "db:up": "docker compose -f infra/docker/docker-compose.dev.yml up -d",
+    "db:down": "docker compose -f infra/docker/docker-compose.dev.yml down",
+    "check:env": "pwsh -File scripts/setup-dev.ps1",
+    "check:ntp": "pwsh -File scripts/check-ntp-br.ps1"
+  },
+  "devDependencies": {
+    "turbo": "^2.5.0",
+    "typescript": "^5.8.2"
+  }
+}

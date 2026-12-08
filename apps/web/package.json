@@ -1,0 +1,15 @@
+{
+  "name": "@frotas360/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "echo \"Instale Next.js na Sprint 1 via pnpm --filter @frotas360/web add next react react-dom\"",
+    "build": "echo \"Build web pronto para inicializacao Next.js 15 na Sprint 1\"",
+    "typecheck": "echo \"Typecheck web aguardando instalacao Next.js na Sprint 1\""
+  },
+  "dependencies": {
+    "@frotas360/shared-domain": "workspace:*",
+    "@frotas360/ui": "workspace:*"
+  }
+}

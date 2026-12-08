@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<title>Fluxo de Dados Criticos Sprint 1 - SoftHam Frotas 360</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    background: #F1F5F9;
+    color: #0F172A;
+    padding: 28px;
+    width: 1480px;
+  }
+  .canvas {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 14px;
+    padding: 28px 32px;
+    box-shadow: 0 8px 24px rgba(15, 37, 55, 0.08);
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    border-bottom: 3px solid #0F2537;
+    padding-bottom: 14px;
+    margin-bottom: 22px;
+  }
+  .header h1 { font-size: 24px; color: #0F2537; }
+  .header p { font-size: 13.5px; color: #475569; margin-top: 4px; }
+  .sla-box {
+    background: #0F2537;
+    color: #FFFFFF;
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .flow-block {
+    border: 1.5px solid #CBD5E1;
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 18px;
+  }
+  .flow-a { background: #F0F6FC; border-color: #1E5A8A; }
+  .flow-b { background: #FEF2F2; border-color: #B91C1C; }
+  .flow-c { background: #FFFBEB; border-color: #D97706; }
+
+  .flow-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  .flow-head h2 { font-size: 15px; font-weight: 800; }
+  .flow-a .flow-head h2 { color: #0F2537; }
+  .flow-b .flow-head h2 { color: #991B1B; }
+  .flow-c .flow-head h2 { color: #92400E; }
+
+  .flow-meta {
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    color: #334155;
+  }
+
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 12px;
+    align-items: stretch;
+  }
+  .steps-6 {
+    grid-template-columns: repeat(6, 1fr);
+  }
+  .step {
+    background: #FFFFFF;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 10px 12px;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .step-num {
+    display: inline-block;
+    font-size: 10.5px;
+    font-weight: 800;
+    padding: 2px 7px;
+    border-radius: 4px;
+    margin-bottom: 6px;
+    width: fit-content;
+  }
+  .flow-a .step-num { background: #DBEAFE; color: #1E40AF; }
+  .flow-b .step-num { background: #FEE2E2; color: #991B1B; }
+  .flow-c .step-num { background: #FEF3C7; color: #92400E; }
+
+  .step h3 { font-size: 12.5px; color: #0F172A; margin-bottom: 4px; }
+  .step p { font-size: 11.5px; color: #475569; line-height: 1.38; }
+  .step-foot {
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px dashed #E2E8F0;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: #0E7C7B;
+  }
+  .step-foot.warn { color: #B45309; }
+  .step-foot.crit { color: #B91C1C; }
+
+  .budget-strip {
+    background: #F8FAFC;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    padding: 12px 16px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .budget-item strong { display: block; font-size: 13px; color: #0F2537; }
+  .budget-item span { font-size: 11.5px; color: #475569; }
+
+  .footer {
+    margin-top: 14px;
+    padding-top: 10px;
+    border-top: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: #64748B;
+  }
+</style>
+</head>
+<body>
+<main class="canvas">
+  <div class="header">
+    <div>
+      <h1>SoftHam Frotas 360 — Fluxo de Dados Críticos e Fronteiras de Segurança (Sprint 1)</h1>
+      <p>Três pipelines obrigatórios validados antes da Sprint 2: Isolamento RLS, Cofre Criptográfico A1 e Webhook e-Frotas &lt; 150 ms</p>
+    </div>
+    <div class="sla-box">Orçamento Webhook SERPRO: p99 ≤ 150 ms (Teto legal: 1.000 ms)</div>
+  </div>
+
+  <!-- FLUXO A -->
+  <section class="flow-block flow-a">
+    <div class="flow-head">
+      <h2>FLUXO A — Requisição Autenticada Multi-Tenant com PostgreSQL FORCE RLS</h2>
+      <span class="flow-meta">Módulo: iam-tenants • Garantia: Zero vazamento entre clientes</span>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 1</span>
+          <h3>Login e Emissão JWT</h3>
+          <p>Usuário autentica com senha Argon2id; API gera Access Token (15 min) com <code>tenant_id</code> e <code>role</code>.</p>
+        </div>
+        <div class="step-foot">TLS 1.3 obrigatório</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 2</span>
+          <h3>Middleware RBAC</h3>
+          <p>Valida assinatura JWT, verifica revogação de sessão e autoriza o perfil (Admin, Gestor, Financeiro, Pátio, Motorista).</p>
+        </div>
+        <div class="step-foot">Rejeita 401/403 imediato</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 3</span>
+          <h3>Injeção de Contexto RLS</h3>
+          <p>Wrapper transacional abre <code>BEGIN</code> e injeta <code>SET LOCAL app.current_tenant_id</code> na conexão do pool.</p>
+        </div>
+        <div class="step-foot">Papel sem BYPASSRLS</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 4</span>
+          <h3>Filtro Nativo no Postgres</h3>
+          <p>Motor do PostgreSQL aplica <code>tenant_id = app_current_tenant()</code> automaticamente em todas as 18 tabelas.</p>
+        </div>
+        <div class="step-foot">Imune a erro de WHERE</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 5</span>
+          <h3>Commit + Trilha</h3>
+          <p>Ações de escrita gravam evento imutável em <code>audit_events</code> na mesma transação ACID antes do commit.</p>
+        </div>
+        <div class="step-foot">Atomicidade garantida</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FLUXO B -->
+  <section class="flow-block flow-b">
+    <div class="flow-head">
+      <h2>FLUXO B — Upload de Certificado e-CNPJ A1 (Envelope Encryption KMS) e Trava Art. 30</h2>
+      <span class="flow-meta">Módulo: certificates-vault • Norma: Res. CONTRAN 1.026/2026 Art. 30</span>
+    </div>
+    <div class="steps">
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 1</span>
+          <h3>Recepção em Memória</h3>
+          <p>Admin envia <code>.pfx/.p12</code> + senha via HTTPS. Arquivo nunca toca disco local nem logs de aplicação.</p>
+        </div>
+        <div class="step-foot crit">Zero gravação em tmp</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 2</span>
+          <h3>Inspeção X.509</h3>
+          <p>Extrai CNPJ titular, valida vínculo com <code>legal_entities</code>, lê <code>valid_from</code>/<code>valid_to</code> e gera thumbprint SHA-256.</p>
+        </div>
+        <div class="step-foot crit">Rejeita se já vencido</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 3</span>
+          <h3>KMS GenerateDataKey</h3>
+          <p>Solicita chave DEK exclusiva (AES-256) ao AWS KMS em São Paulo (<code>sa-east-1</code>).</p>
+        </div>
+        <div class="step-foot">Chave mestre no HSM</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 4</span>
+          <h3>Cifragem AES-256-GCM</h3>
+          <p>Cifra o binário PFX e a senha em memória volátil, limpa buffers (<code>fill(0)</code>) e persiste apenas blobs cifrados + <code>encrypted_dek</code>.</p>
+        </div>
+        <div class="step-foot">Integridade AEAD</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 5</span>
+          <h3>Watchdog e Trava Art. 30</h3>
+          <p>Worker diário alerta em 60/30/15/7/1 dias. Ao expirar <code>valid_to</code>, altera status para <code>EXPIRED_BLOCKED</code> e trava integrações.</p>
+        </div>
+        <div class="step-foot crit">Evita multa R$ 293,47</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FLUXO C -->
+  <section class="flow-block flow-c">
+    <div class="flow-head">
+      <h2>FLUXO C — Ingestão Assíncrona de Webhook SERPRO e-Frotas (&lt; 150 ms) e Auditoria WORM 5 Anos</h2>
+      <span class="flow-meta">Módulos: efrotas-monitor + apps/worker + compliance-audit • ADR-003 e ADR-005</span>
+    </div>
+    <div class="steps steps-6">
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 1 (~15 ms)</span>
+          <h3>Recepção HTTP</h3>
+          <p>SERPRO envia evento (multa, CRLV-e ou gravame) para <code>/v1/webhooks/serpro/efrotas</code>.</p>
+        </div>
+        <div class="step-foot warn">Valida mTLS / HMAC</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 2 (~35 ms)</span>
+          <h3>Transactional Inbox</h3>
+          <p>Insere payload bruto em <code>efrotas_webhook_inbox</code> com chave única <code>provider_event_id</code> e carimbo NTP.br.</p>
+        </div>
+        <div class="step-foot warn">Idempotência nativa</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 3 (~15 ms)</span>
+          <h3>Enqueue + 200 OK</h3>
+          <p>Publica <code>inbox_id</code> na fila BullMQ/Redis e devolve <strong>HTTP 200 OK</strong> ao SERPRO imediatamente.</p>
+        </div>
+        <div class="step-foot warn">Total síncrono &lt; 80 ms</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 4 (Async)</span>
+          <h3>Worker Idempotente</h3>
+          <p><code>apps/worker</code> processa evento, atualiza estado do veículo/multa e recalcula o Índice de Saúde.</p>
+        </div>
+        <div class="step-foot">5 retries + DLQ</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 5 (Async)</span>
+          <h3>Hash Chain SHA-256</h3>
+          <p>Grava <code>audit_events</code> ligando <code>prev_hash</code> + payload + <code>ntp_drift_ms</code> na partição do ano corrente.</p>
+        </div>
+        <div class="step-foot">Append-only imutável</div>
+      </div>
+      <div class="step">
+        <div>
+          <span class="step-num">PASSO 6 (Diário)</span>
+          <h3>Selo S3 WORM</h3>
+          <p>Job noturno exporta o lote assinado do dia para bucket S3 com Object Lock de <strong>1.830 dias</strong> (5 anos).</p>
+        </div>
+        <div class="step-foot">Pronto p/ auditoria</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ORÇAMENTO DE LATENCIA E RESILIENCIA -->
+  <div class="budget-strip">
+    <div class="budget-item">
+      <strong>Orçamento Webhook p99: ≤ 150 ms</strong>
+      <span>TLS/Auth (15 ms) + Insert Inbox Postgres (35 ms) + Redis Enqueue (15 ms) + Folga de rede (85 ms).</span>
+    </div>
+    <div class="budget-item">
+      <strong>Reconciliação contra queda do Redis</strong>
+      <span>Job a cada 5 min re-enfileira registros com status <code>RECEIVED</code> sem confirmação de fila.</span>
+    </div>
+    <div class="budget-item">
+      <strong>Guarda de Deriva NTP.br</strong>
+      <span>Alerta crítico se desvio contra <code>a.st1.ntp.br</code> ultrapassar 500 ms.</span>
+    </div>
+    <div class="budget-item">
+      <strong>RTO ≤ 4h e RPO ≤ 15 min</strong>
+      <span>Infraestrutura replicada Multi-AZ em São Paulo com restauração automatizada via Terraform.</span>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>SoftHam Frotas 360 • Diagrama de Fluxo de Dados — Sprint 1</span>
+    <span>Fontes editáveis em docs/02-arquitetura/diagramas/*.mmd</span>
+  </div>
+</main>
+</body>
+</html>

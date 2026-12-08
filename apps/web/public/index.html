@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SoftHam Frotas 360 — Torre de Controle, Multas SNE/NIC e Desmobilização</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="login-view" class="login-shell">
+      <div class="login-card">
+        <div class="brand-badge">SoftHam Frotas 360</div>
+        <h1>Acesso à Torre de Controle</h1>
+        <p class="muted">
+          Plataforma independente de gestão de multas (e-Frotas, SNE 40%, NIC), frota, CNH e
+          desmobilização RENAVE / ATPV-e.
+        </p>
+        <form id="login-form" class="stack">
+          <label>
+            E-mail corporativo
+            <input type="email" id="login-email" value="admin@frotas360.local" required />
+          </label>
+          <label>
+            Senha
+            <input type="password" id="login-password" value="Frotas@2026" required />
+          </label>
+          <button type="submit" class="btn btn-primary">Entrar no painel</button>
+          <div id="login-error" class="alert alert-error hidden"></div>
+        </form>
+        <p class="hint">Ambiente local de desenvolvimento • Credencial inicial pré-preenchida</p>
+      </div>
+    </div>
+
+    <div id="app-shell" class="app-shell hidden">
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <div class="brand-title">SoftHam Frotas 360</div>
+          <div id="tenant-label" class="brand-sub">Carregando...</div>
+        </div>
+        <nav class="nav">
+          <button class="nav-item active" data-view="dashboard">Torre de Controle</button>
+          <button class="nav-item" data-view="fines">Multas, SNE &amp; NIC</button>
+          <button class="nav-item" data-view="fleet">Frota &amp; Condutores</button>
+          <button class="nav-item" data-view="demobilization">Desmobilização RENAVE</button>
+          <button class="nav-item" data-view="audit">Auditoria WORM (5 anos)</button>
+        </nav>
+        <div class="sidebar-footer">
+          <div id="user-label" class="user-meta"></div>
+          <button id="logout-btn" class="btn btn-ghost btn-sm">Sair</button>
+        </div>
+      </aside>
+
+      <main class="content">
+        <header class="topbar">
+          <div>
+            <h2 id="page-title">Torre de Controle</h2>
+            <p id="page-subtitle" class="muted">Visão consolidada de compliance, multas e risco financeiro.</p>
+          </div>
+          <div class="topbar-actions">
+            <span id="worm-badge" class="pill pill-ok">WORM SHA-256 íntegro</span>
+            <button id="refresh-btn" class="btn btn-secondary btn-sm">Atualizar</button>
+          </div>
+        </header>
+
+        <div id="toast-bar" class="toast hidden"></div>
+
+        <!-- VIEW: DASHBOARD -->
+        <section id="view-dashboard" class="view active">
+          <div id="kpi-grid" class="kpi-grid"></div>
+          <div class="panel-grid">
+            <div class="card">
+              <h3>Exposição Monitorada vs. Economia Realmente Auditada</h3>
+              <p class="muted small">
+                O desconto legal de 40% do SNE (governo) é exibido apenas como referência. A economia
+                auditada registra somente eventos efetivamente concluídos no sistema (indicação de condutor
+                no prazo evitando NIC e liquidação em janela crítica de SNE).
+              </p>
+              <div id="financial-breakdown" class="metric-list"></div>
+            </div>
+            <div class="card">
+              <h3>Ações Rápidas de Operação</h3>
+              <p class="muted small">
+                Simule a chegada de uma autuação push do SERPRO e-Frotas ou acesse a fila de multas com
+                prazo crítico.
+              </p>
+              <div class="action-stack">
+                <button id="simulate-webhook-btn" class="btn btn-primary">
+                  Simular Push SERPRO e-Frotas (Nova Multa)
+                </button>
+                <button class="btn btn-secondary" data-jump="fines">Abrir Fila de Multas SNE / NIC</button>
+                <button class="btn btn-secondary" data-jump="demobilization">
+                  Simular Desmobilização (27 UFs)
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: FINES -->
+        <section id="view-fines" class="view">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Fila de Multas, Desconto SNE 40% e Prevenção de NIC</h3>
+                <p class="muted small">Indique o condutor antes do vencimento para evitar multa NIC em dobro.</p>
+              </div>
+              <button id="simulate-webhook-btn-2" class="btn btn-primary btn-sm">
+                + Simular Push e-Frotas
+              </button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Placa / AIT</th>
+                    <th>Órgão / Infração</th>
+                    <th>Valor Original</th>
+                    <th>Prazo SNE 40%</th>
+                    <th>Condutor (NIC)</th>
+                    <th>Status</th>
+                    <th>Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="fines-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Registro Auditado de Economia Comprovada</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Data</th>
+                    <th>Tipo de Evento</th>
+                    <th>Valor Evitado</th>
+                    <th>Justificativa Auditada</th>
+                  </tr>
+                </thead>
+                <tbody id="savings-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: FLEET -->
+        <section id="view-fleet" class="view">
+          <div class="panel-grid">
+            <div class="card">
+              <h3>Cadastrar Veículo</h3>
+              <form id="vehicle-form" class="form-grid">
+                <label>Placa Mercosul / Antiga <input name="plate" placeholder="ABC1D23" required /></label>
+                <label>RENAVAM <input name="renavam" placeholder="01234567891" required /></label>
+                <label>Marca / Modelo <input name="brandModel" placeholder="Scania R 450" required /></label>
+                <label>UF <input name="uf" value="SP" maxlength="2" required /></label>
+                <label>Ano <input name="year" type="number" value="2025" required /></label>
+                <label>Odômetro (km) <input name="odometerKm" type="number" value="12000" /></label>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="hasActiveGravame" />
+                  Possui gravame de financiamento ativo
+                </label>
+                <button type="submit" class="btn btn-primary">Salvar Veículo</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <h3>Cadastrar Condutor</h3>
+              <form id="driver-form" class="form-grid">
+                <label>Nome Completo <input name="name" placeholder="João da Silva" required /></label>
+                <label>CPF <input name="cpf" placeholder="000.000.000-00" required /></label>
+                <label>Nº CNH <input name="cnhNumber" placeholder="01234567890" required /></label>
+                <label>Categoria <input name="cnhCategory" value="E" maxlength="3" required /></label>
+                <label>Validade CNH <input name="cnhExpiresAtIso" type="date" required /></label>
+                <label>Telefone <input name="phone" placeholder="11999998888" /></label>
+                <button type="submit" class="btn btn-primary">Salvar Condutor</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Veículos Cadastrados</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Placa</th>
+                    <th>Modelo / Ano</th>
+                    <th>UF</th>
+                    <th>RENAVAM</th>
+                    <th>CRLV-e</th>
+                    <th>Gravame</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="vehicles-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Condutores e Situação da CNH</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Condutor</th>
+                    <th>CPF</th>
+                    <th>CNH / Cat.</th>
+                    <th>Validade</th>
+                    <th>Situação</th>
+                  </tr>
+                </thead>
+                <tbody id="drivers-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: DEMOBILIZATION -->
+        <section id="view-demobilization" class="view">
+          <div class="panel-grid">
+            <div class="card">
+              <h3>Simulador de Trilha Legal (Res. CONTRAN 1.026 e 1.027/2026)</h3>
+              <form id="demob-sim-form" class="form-grid">
+                <label>
+                  UF do Veículo
+                  <select name="vehicleUf" id="sim-uf"></select>
+                </label>
+                <label>
+                  CNAE Principal do Vendedor
+                  <input name="sellerPrimaryCnae" value="45.12-9/02" required />
+                </label>
+                <label>
+                  CNAEs Secundários (opcional, separados por vírgula)
+                  <input name="sellerSecondaryCnaes" placeholder="45.11-1/04" />
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="isIteBodybuilder" />
+                  Estabelecimento ITE (encarroçador / transformador)
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="hasActiveFinancingGravame" />
+                  Veículo com gravame ativo (Circular 2/2026)
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="isCertificateExpired" />
+                  Certificado e-CNPJ vencido (Art. 30)
+                </label>
+                <button type="submit" class="btn btn-primary">Simular Roteamento</button>
+              </form>
+              <div id="demob-sim-result" class="result-box hidden"></div>
+            </div>
+
+            <div class="card">
+              <h3>Abrir Processo de Desmobilização</h3>
+              <form id="demob-case-form" class="stack">
+                <label>
+                  Veículo da Frota
+                  <select name="vehicleId" id="case-vehicle-select"></select>
+                </label>
+                <label>
+                  CNPJ Vendedor (Entidade Legal)
+                  <select name="sellerLegalEntityId" id="case-entity-select"></select>
+                </label>
+                <button type="submit" class="btn btn-primary">Gerar Processo Auditado</button>
+              </form>
+              <p class="muted small">
+                O motor valida gravame ativo, vencimento de e-CNPJ, adesão da UF (27 estados) e CNAE
+                automaticamente.
+              </p>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Processos de Desmobilização Registrados</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Placa</th>
+                    <th>UF</th>
+                    <th>CNPJ / CNAE</th>
+                    <th>Trilha Definida</th>
+                    <th>Dispensa Vistoria</th>
+                    <th>Motivo</th>
+                  </tr>
+                </thead>
+                <tbody id="demob-cases-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: AUDIT -->
+        <section id="view-audit" class="view">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3>Trilha de Auditoria Imutável (Cadeia SHA-256 — Retenção 5 anos)</h3>
+                <p class="muted small">Cada evento encadeia o hash anterior, detectando qualquer adulteração.</p>
+              </div>
+              <button id="verify-worm-btn" class="btn btn-primary btn-sm">
+                Verificar Cadeia SHA-256 Agora
+              </button>
+            </div>
+            <div id="worm-verify-result" class="result-box hidden"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Data/Hora (UTC)</th>
+                    <th>Ação</th>
+                    <th>Entidade</th>
+                    <th>Ator</th>
+                    <th>Hash SHA-256</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

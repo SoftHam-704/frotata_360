@@ -1,0 +1,621 @@
+import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_SALE_NOTIFICATION_DAYS,
+  UF_CAPABILITIES_2026,
+  decideDemobilizationTrack,
+  type BrazilianUf,
+} from '../../../packages/shared-domain/src/uf-capabilities.ts';
+import { calculateFleetRiskAndSavings } from '../../../packages/shared-domain/src/roi-engine.ts';
+import {
+  normalizeCnpj,
+  normalizeCpf,
+  normalizePlate,
+  normalizeRenavam,
+} from '../../../packages/shared-domain/src/value-objects/br-identifiers.ts';
+import {
+  signAuthToken,
+  verifyAuthToken,
+  verifyPassword,
+  verifyWebhookHmac,
+  type AuthTokenPayload,
+} from './infra/security.ts';
+import type { FrotasStore } from './infra/store.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const WEB_PUBLIC_DIR = path.resolve(__dirname, '../../web/public');
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+};
+
+function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Cache-Control': 'no-store',
+  });
+  res.end(payload);
+}
+
+async function readRawBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > 1024 * 1024) {
+      throw new Error('Payload excede o limite de 1 MB.');
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
+  const raw = await readRawBody(req);
+  if (!raw.trim()) return {} as T;
+  return JSON.parse(raw) as T;
+}
+
+function daysUntil(isoDate: string): number {
+  const diffMs = new Date(isoDate).getTime() - Date.now();
+  return Math.ceil(diffMs / (24 * 60 * 60 * 1000));
+}
+
+function getCnhStatus(expiresAtIso: string): 'VALIDA' | 'VENCENDO_30D' | 'VENCIDA' {
+  const days = daysUntil(expiresAtIso);
+  if (days < 0) return 'VENCIDA';
+  if (days <= 30) return 'VENCENDO_30D';
+  return 'VALIDA';
+}
+
+function extractAuth(req: IncomingMessage): AuthTokenPayload | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  return verifyAuthToken(token);
+}
+
+function serveStaticFile(urlPath: string, res: ServerResponse): boolean {
+  const cleanPath = urlPath === '/' ? '/index.html' : urlPath;
+  const normalized = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
+  const fullPath = path.join(WEB_PUBLIC_DIR, normalized);
+  if (!fullPath.startsWith(WEB_PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    return false;
+  }
+  const ext = path.extname(fullPath).toLowerCase();
+  const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'X-Content-Type-Options': 'nosniff',
+  });
+  fs.createReadStream(fullPath).pipe(res);
+  return true;
+}
+
+export function createFrotasServer(store: FrotasStore): http.Server {
+  return http.createServer(async (req, res) => {
+    try {
+      const method = req.method ?? 'GET';
+      const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+      const pathname = parsedUrl.pathname;
+
+      if (method === 'OPTIONS') {
+        res.writeHead(204, {
+          'Access-Control-Allow-Origin': '*',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Efrotas-Signature',
+        });
+        res.end();
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/health') {
+        const audit = store.verifyAuditChain('tnt_softham_demo');
+        sendJson(res, 200, {
+          status: 'ok',
+          service: 'softham-frotas-360-api',
+          hostingProvider: process.env.HOSTING_PROVIDER ?? 'hostinger-nuvion',
+          region: process.env.APP_REGION ?? 'br-sp',
+          storageMode: process.env.STORAGE_MODE ?? 'local-file',
+          renaveActiveUfsLoaded: Object.values(UF_CAPABILITIES_2026).filter(
+            (u) => u.renaveUsedStatus === 'ACTIVE',
+          ).length,
+          totalUfsLoaded: Object.keys(UF_CAPABILITIES_2026).length,
+          auditChainValid: audit.valid,
+          timestampIso: new Date().toISOString(),
+        });
+        return;
+      }
+
+      // Login independente multi-tenant
+      if (method === 'POST' && pathname === '/api/v1/auth/login') {
+        const body = await readJsonBody<{ email?: string; password?: string }>(req);
+        if (!body.email || !body.password) {
+          sendJson(res, 400, { error: 'Informe email e senha.' });
+          return;
+        }
+        const user = store.findUserByEmail(body.email);
+        if (!user || !verifyPassword(body.password, user.passwordHash)) {
+          sendJson(res, 401, { error: 'Credenciais invalidas.' });
+          return;
+        }
+        const tenant = store.getTenant(user.tenantId);
+        const token = signAuthToken({
+          sub: user.id,
+          tenantId: user.tenantId,
+          role: user.role,
+          email: user.email,
+          name: user.name,
+        });
+        sendJson(res, 200, {
+          accessToken: token,
+          user: {
+            id: user.id,
+            name: user.name,
+            email: user.email,
+            role: user.role,
+            tenantId: user.tenantId,
+            tenantName: tenant?.name ?? user.tenantId,
+          },
+        });
+        return;
+      }
+
+      // Webhook SERPRO e-Frotas (ingestao rapida <1s + idempotencia por eventId)
+      if (method === 'POST' && pathname === '/api/v1/webhooks/efrotas') {
+        const rawBody = await readRawBody(req);
+        const webhookSecret = process.env.SERPRO_EFROTAS_WEBHOOK_SECRET;
+        const signatureHeader = String(req.headers['x-efrotas-signature'] ?? '');
+        if (webhookSecret && signatureHeader) {
+          if (!verifyWebhookHmac(rawBody, signatureHeader, webhookSecret)) {
+            sendJson(res, 401, { error: 'Assinatura HMAC do webhook invalida.' });
+            return;
+          }
+        }
+
+        const payload = JSON.parse(rawBody || '{}') as {
+          eventId?: string;
+          tenantId?: string;
+          plate?: string;
+          aitNumber?: string;
+          issuingAgency?: string;
+          infractionCode?: string;
+          description?: string;
+          originalAmountCents?: number;
+          sneDeadlineDays?: number;
+          driverIdDeadlineDays?: number;
+        };
+
+        if (!payload.eventId || !payload.plate || !payload.aitNumber) {
+          sendJson(res, 400, { error: 'Campos obrigatorios no webhook: eventId, plate e aitNumber.' });
+          return;
+        }
+
+        if (store.hasProcessedWebhook(payload.eventId)) {
+          sendJson(res, 202, {
+            accepted: true,
+            duplicate: true,
+            eventId: payload.eventId,
+            message: 'Evento ja processado anteriormente (idempotente).',
+          });
+          return;
+        }
+
+        const tenantId = payload.tenantId ?? 'tnt_softham_demo';
+        const normalizedPlate = normalizePlate(payload.plate);
+        const vehicle = store.findVehicleByPlate(tenantId, normalizedPlate);
+        if (!vehicle) {
+          sendJson(res, 404, { error: `Placa ${normalizedPlate} nao cadastrada neste tenant.` });
+          return;
+        }
+
+        const now = Date.now();
+        const sneDays = payload.sneDeadlineDays ?? 5;
+        const drvDays = payload.driverIdDeadlineDays ?? 7;
+
+        const createdFine = store.createFine(
+          {
+            tenantId,
+            vehicleId: vehicle.id,
+            plate: vehicle.plate,
+            aitNumber: payload.aitNumber,
+            issuingAgency: payload.issuingAgency ?? 'SERPRO e-Frotas / Orgao Autuador',
+            infractionCode: payload.infractionCode ?? '745-50',
+            description: payload.description ?? 'Autuacao recebida via push SERPRO e-Frotas',
+            infractionDateIso: new Date(now).toISOString(),
+            sneDeadlineIso: new Date(now + sneDays * 86400000).toISOString(),
+            driverIdDeadlineIso: new Date(now + drvDays * 86400000).toISOString(),
+            originalAmountCents: payload.originalAmountCents ?? 19523,
+            sneDiscount40Eligible: true,
+            driverIdentificationPending: true,
+            nominatedDriverId: null,
+            nominatedDriverName: null,
+            status: 'OPEN',
+            paidAmountCents: null,
+            paidAtIso: null,
+            source: 'EFROTAS_WEBHOOK',
+            externalEventId: payload.eventId,
+          },
+          'webhook:efrotas',
+        );
+
+        sendJson(res, 202, {
+          accepted: true,
+          duplicate: false,
+          eventId: payload.eventId,
+          fineId: createdFine.id,
+          plate: createdFine.plate,
+        });
+        return;
+      }
+
+      // Rotas protegidas por JWT (tenantId sempre extraido do token)
+      if (pathname.startsWith('/api/v1/')) {
+        const auth = extractAuth(req);
+        if (!auth) {
+          sendJson(res, 401, { error: 'Autenticacao obrigatoria. Envie Bearer token.' });
+          return;
+        }
+
+        const tenantId = auth.tenantId;
+
+        if (method === 'GET' && pathname === '/api/v1/auth/me') {
+          const tenant = store.getTenant(tenantId);
+          sendJson(res, 200, {
+            id: auth.sub,
+            name: auth.name,
+            email: auth.email,
+            role: auth.role,
+            tenantId,
+            tenantName: tenant?.name ?? tenantId,
+          });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/legal-entities') {
+          sendJson(res, 200, { items: store.listLegalEntities(tenantId) });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/dashboard/summary') {
+          const tenant = store.getTenant(tenantId);
+          const vehicles = store.listVehicles(tenantId);
+          const drivers = store.listDrivers(tenantId);
+          const fines = store.listFines(tenantId);
+          const savings = store.listAuditedSavings(tenantId);
+          const auditCheck = store.verifyAuditChain(tenantId);
+
+          const openFines = fines.filter((f) => f.status === 'OPEN' || f.status === 'DRIVER_NOMINATED');
+          const riskAndSavings = calculateFleetRiskAndSavings({
+            activeVehiclesCount: vehicles.filter((v) => v.status !== 'SOLD').length,
+            pricePerVehicleCents: tenant?.pricePerVehicleCents ?? 2490,
+            openFines: openFines.map((f) => ({
+              originalAmountCents: f.originalAmountCents,
+              sneDiscount40Eligible: f.sneDiscount40Eligible,
+              daysToSneDeadline: daysUntil(f.sneDeadlineIso),
+              driverIdentificationPending: f.driverIdentificationPending,
+              daysToDriverIdDeadline: daysUntil(f.driverIdDeadlineIso),
+            })),
+            auditedEvents: savings.map((s) => ({
+              type: s.type,
+              avoidedCostCents: s.avoidedCostCents,
+            })),
+          });
+
+          const cnhAlerts = drivers.filter((d) => getCnhStatus(d.cnhExpiresAtIso) !== 'VALIDA');
+          const crlvPending = vehicles.filter((v) => !v.crlvValid);
+
+          sendJson(res, 200, {
+            tenantName: tenant?.name ?? tenantId,
+            fleet: {
+              totalVehicles: vehicles.length,
+              activeVehicles: vehicles.filter((v) => v.status === 'ACTIVE').length,
+              demobilizingVehicles: vehicles.filter((v) => v.status === 'DEMOBILIZING').length,
+              vehiclesWithGravame: vehicles.filter((v) => v.hasActiveGravame).length,
+              crlvPendingCount: crlvPending.length,
+            },
+            drivers: {
+              totalDrivers: drivers.length,
+              cnhExpiringOrExpiredCount: cnhAlerts.length,
+            },
+            fines: {
+              totalCount: fines.length,
+              openCount: openFines.length,
+              pendingNominationCount: openFines.filter((f) => f.driverIdentificationPending).length,
+              paidSneCount: fines.filter((f) => f.status === 'PAID_SNE').length,
+            },
+            financial: riskAndSavings,
+            audit: auditCheck,
+          });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/vehicles') {
+          sendJson(res, 200, { items: store.listVehicles(tenantId) });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/vehicles') {
+          const body = await readJsonBody<{
+            legalEntityId?: string;
+            plate?: string;
+            renavam?: string;
+            vinChassi?: string;
+            brandModel?: string;
+            year?: number;
+            uf?: BrazilianUf;
+            odometerKm?: number;
+            hasActiveGravame?: boolean;
+          }>(req);
+
+          if (!body.plate || !body.renavam || !body.brandModel || !body.uf) {
+            sendJson(res, 400, { error: 'Campos obrigatorios: plate, renavam, brandModel e uf.' });
+            return;
+          }
+          if (!(body.uf in UF_CAPABILITIES_2026)) {
+            sendJson(res, 400, { error: `UF invalida: ${body.uf}` });
+            return;
+          }
+
+          const plate = normalizePlate(body.plate);
+          const renavam = normalizeRenavam(body.renavam);
+          if (store.findVehicleByPlate(tenantId, plate)) {
+            sendJson(res, 409, { error: `Ja existe veiculo cadastrado com a placa ${plate}.` });
+            return;
+          }
+
+          const entities = store.listLegalEntities(tenantId);
+          const legalEntityId = body.legalEntityId ?? entities[0]?.id ?? 'le_default';
+          const created = store.createVehicle(
+            {
+              tenantId,
+              legalEntityId,
+              plate,
+              renavam,
+              vinChassi: (body.vinChassi ?? '9BWZZZ377VT000000').toUpperCase(),
+              brandModel: body.brandModel.trim(),
+              year: Number(body.year ?? new Date().getFullYear()),
+              uf: body.uf,
+              odometerKm: Math.max(0, Number(body.odometerKm ?? 0)),
+              status: 'ACTIVE',
+              crlvYear: new Date().getFullYear(),
+              crlvValid: true,
+              hasActiveGravame: Boolean(body.hasActiveGravame),
+              assignedDriverId: null,
+            },
+            auth.sub,
+          );
+          sendJson(res, 201, created);
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/drivers') {
+          const items = store.listDrivers(tenantId).map((d) => ({
+            ...d,
+            cnhStatus: getCnhStatus(d.cnhExpiresAtIso),
+            cnhDaysRemaining: daysUntil(d.cnhExpiresAtIso),
+          }));
+          sendJson(res, 200, { items });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/drivers') {
+          const body = await readJsonBody<{
+            name?: string;
+            cpf?: string;
+            cnhNumber?: string;
+            cnhCategory?: string;
+            cnhExpiresAtIso?: string;
+            phone?: string;
+          }>(req);
+
+          if (!body.name || !body.cpf || !body.cnhNumber || !body.cnhExpiresAtIso) {
+            sendJson(res, 400, {
+              error: 'Campos obrigatorios: name, cpf, cnhNumber e cnhExpiresAtIso.',
+            });
+            return;
+          }
+
+          const created = store.createDriver(
+            {
+              tenantId,
+              name: body.name.trim(),
+              cpf: normalizeCpf(body.cpf),
+              cnhNumber: body.cnhNumber.replace(/\D/g, ''),
+              cnhCategory: (body.cnhCategory ?? 'B').toUpperCase(),
+              cnhExpiresAtIso: new Date(body.cnhExpiresAtIso).toISOString(),
+              phone: (body.phone ?? '').replace(/\D/g, ''),
+              active: true,
+            },
+            auth.sub,
+          );
+          sendJson(res, 201, {
+            ...created,
+            cnhStatus: getCnhStatus(created.cnhExpiresAtIso),
+            cnhDaysRemaining: daysUntil(created.cnhExpiresAtIso),
+          });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/fines') {
+          const items = store.listFines(tenantId).map((f) => ({
+            ...f,
+            daysToSneDeadline: daysUntil(f.sneDeadlineIso),
+            daysToDriverIdDeadline: daysUntil(f.driverIdDeadlineIso),
+            sneDiscount40Cents: f.sneDiscount40Eligible
+              ? Math.round(f.originalAmountCents * 0.4)
+              : 0,
+          }));
+          sendJson(res, 200, { items, auditedSavings: store.listAuditedSavings(tenantId) });
+          return;
+        }
+
+        const nominateMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/nominate-driver$/);
+        if (method === 'POST' && nominateMatch) {
+          const fineId = nominateMatch[1];
+          const body = await readJsonBody<{ driverId?: string }>(req);
+          if (!body.driverId) {
+            sendJson(res, 400, { error: 'Informe driverId.' });
+            return;
+          }
+          const result = store.nominateDriverForFine({
+            tenantId,
+            fineId,
+            driverId: body.driverId,
+            actorUserId: auth.sub,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        const paySneMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/pay-sne$/);
+        if (method === 'POST' && paySneMatch) {
+          const fineId = paySneMatch[1];
+          const result = store.payFineWithSne({
+            tenantId,
+            fineId,
+            actorUserId: auth.sub,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/demobilization/simulate') {
+          const body = await readJsonBody<{
+            vehicleUf?: BrazilianUf;
+            sellerPrimaryCnae?: string;
+            sellerSecondaryCnaes?: string[];
+            isIteBodybuilder?: boolean;
+            hasActiveFinancingGravame?: boolean;
+            isCertificateExpired?: boolean;
+          }>(req);
+
+          if (!body.vehicleUf || !(body.vehicleUf in UF_CAPABILITIES_2026) || !body.sellerPrimaryCnae) {
+            sendJson(res, 400, { error: 'Informe vehicleUf valida (2 letras) e sellerPrimaryCnae.' });
+            return;
+          }
+
+          const decision = decideDemobilizationTrack({
+            vehicleUf: body.vehicleUf,
+            sellerPrimaryCnae: body.sellerPrimaryCnae,
+            sellerSecondaryCnaes: body.sellerSecondaryCnaes,
+            isIteBodybuilder: Boolean(body.isIteBodybuilder),
+            hasActiveFinancingGravame: Boolean(body.hasActiveFinancingGravame),
+            isCertificateExpired: Boolean(body.isCertificateExpired),
+          });
+
+          sendJson(res, 200, {
+            ...decision,
+            ufCapability: UF_CAPABILITIES_2026[body.vehicleUf],
+            saleNotificationDeadlineDays: DEFAULT_SALE_NOTIFICATION_DAYS,
+          });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/demobilization/cases') {
+          sendJson(res, 200, {
+            items: store.listDemobilizationCases(tenantId),
+            ufCapabilities: UF_CAPABILITIES_2026,
+          });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/demobilization/cases') {
+          const body = await readJsonBody<{
+            vehicleId?: string;
+            sellerLegalEntityId?: string;
+          }>(req);
+
+          if (!body.vehicleId || !body.sellerLegalEntityId) {
+            sendJson(res, 400, { error: 'Informe vehicleId e sellerLegalEntityId.' });
+            return;
+          }
+
+          const vehicle = store.listVehicles(tenantId).find((v) => v.id === body.vehicleId);
+          if (!vehicle) {
+            sendJson(res, 404, { error: 'Veiculo nao encontrado.' });
+            return;
+          }
+
+          const seller = store
+            .listLegalEntities(tenantId)
+            .find((e) => e.id === body.sellerLegalEntityId);
+          if (!seller) {
+            sendJson(res, 404, { error: 'CNPJ vendedor nao encontrado.' });
+            return;
+          }
+
+          const decision = decideDemobilizationTrack({
+            vehicleUf: vehicle.uf,
+            sellerPrimaryCnae: seller.primaryCnae,
+            sellerSecondaryCnaes: seller.secondaryCnaes,
+            isIteBodybuilder: seller.isIteBodybuilder,
+            hasActiveFinancingGravame: vehicle.hasActiveGravame,
+            isCertificateExpired: seller.certificateStatus === 'EXPIRED',
+          });
+
+          const created = store.createDemobilizationCase(
+            {
+              tenantId,
+              vehicleId: vehicle.id,
+              plate: vehicle.plate,
+              vehicleUf: vehicle.uf,
+              sellerLegalEntityId: seller.id,
+              sellerCnpj: normalizeCnpj(seller.cnpj),
+              sellerPrimaryCnae: seller.primaryCnae,
+              recommendedTrack: decision.track,
+              reason: decision.reason,
+              dispensesPhysicalEntryInspection: decision.dispensesPhysicalEntryInspection,
+              saleNotificationDeadlineDays: DEFAULT_SALE_NOTIFICATION_DAYS,
+              status: 'READY_FOR_DISPATCH',
+            },
+            auth.sub,
+          );
+          sendJson(res, 201, created);
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/audit/events') {
+          const events = store.listAuditEvents(tenantId).slice().reverse();
+          sendJson(res, 200, { items: events });
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/audit/verify') {
+          sendJson(res, 200, store.verifyAuditChain(tenantId));
+          return;
+        }
+
+        sendJson(res, 404, { error: `Rota nao encontrada: ${method} ${pathname}` });
+        return;
+      }
+
+      // Frontend Web App (apps/web/public)
+      if (method === 'GET') {
+        if (serveStaticFile(pathname, res)) return;
+        if (serveStaticFile('/index.html', res)) return;
+      }
+
+      sendJson(res, 404, { error: 'Recurso nao encontrado.' });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Erro interno inesperado.';
+      const status =
+        /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori/i.test(message)
+          ? 422
+          : 500;
+      sendJson(res, status, { error: message });
+    }
+  });
+}

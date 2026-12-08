@@ -1,0 +1,53 @@
+flowchart TB
+  subgraph Clients["Clientes e Simulador Local (Sprint 1)"]
+    WEB["Portal Web (apps/web)\nLogin Multi-Tenant + Gestao Cofre A1"]
+    SERPRO["SERPRO e-Frotas / WireMock Local\nEventos Push (<1s SLA)"]
+    NTP["Hora Legal Brasileira\nObservatorio Nacional (a.st1.ntp.br)"]
+  end
+
+  subgraph Edge["Camada HTTP Segura (apps/api - Node.js 22)"]
+    AUTH["Middleware Auth JWT + RBAC\nExtrai tenant_id e role"]
+    TX["Contexto Transacional RLS\nSET LOCAL app.current_tenant_id"]
+    WH["POST /v1/webhooks/serpro/efrotas\nValida HMAC/mTLS + Idempotencia (<150ms)"]
+  end
+
+  subgraph Modules["Modulos Fundacionais da Sprint 1"]
+    IAM["iam-tenants\nContas, CNPJs, CNAE e Usuarios"]
+    VAULT["certificates-vault\nUpload A1, Envelope Encryption\nTrava Art. 30 (e-CNPJ vencido)"]
+    AUDIT["compliance-audit\nHash Chain SHA-256 + NTP Drift Guard"]
+    INBOX["efrotas-monitor (Inbox)\nRecepcao Bruta + Reconciliador 5 min"]
+  end
+
+  subgraph Async["Processamento Assincrono (apps/worker)"]
+    REDIS[("Redis 7 + BullMQ\nFilas: efrotas-webhooks,\ncert-expiry-watchdog, audit-worm-export")]
+    WRK["Workers Idempotentes\nRetry Exponencial + DLQ"]
+  end
+
+  subgraph Data["Persistencia e Seguranca (AWS sa-east-1 - Brasil)"]
+    PG[("PostgreSQL 16 (Multi-AZ)\nFORCE ROW LEVEL SECURITY\naudit_events particionada 2026-2031")]
+    KMS["AWS KMS / HSM\nCifragem de DEK (AES-256-GCM)"]
+    S3WORM[("S3 Object Lock WORM\nRetencao Imutavel 1.830 dias (5 anos)")]
+  end
+
+  WEB -->|HTTPS TLS 1.3| AUTH
+  SERPRO -->|HTTPS Webhook Push| WH
+  NTP -.->|Sincronismo <=500ms| AUDIT
+
+  AUTH --> TX
+  TX --> IAM
+  TX --> VAULT
+  TX --> AUDIT
+  WH --> INBOX
+
+  IAM --> PG
+  VAULT --> KMS
+  VAULT --> PG
+  VAULT --> AUDIT
+  INBOX --> PG
+  INBOX -->|Enqueue job_id| REDIS
+  AUDIT --> PG
+
+  REDIS --> WRK
+  WRK --> PG
+  WRK --> KMS
+  WRK -->|Lote diario assinado| S3WORM

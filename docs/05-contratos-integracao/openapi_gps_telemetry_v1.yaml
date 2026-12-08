@@ -1,0 +1,459 @@
+openapi: 3.1.0
+info:
+  title: SoftHam Frotas 360 — API de Integracao com Rastreadores GPS e Telemetria
+  version: 1.0.0-draft
+  description: |
+    API agnostica de ingestao de posicoes GNSS, odometro, ignicao, cercas eletronicas e
+    correlacao de provas para gestao de TCO, manutencao preventiva, desmobilizacao e
+    indicacao de condutor (NIC) no SoftHam Frotas 360.
+  contact:
+    name: Engenharia SoftHam Frotas 360
+servers:
+  - url: https://api.frotas360.softham.com.br/v1
+    description: Producao (AWS sa-east-1 - Sao Paulo)
+  - url: http://localhost:4000/v1
+    description: Desenvolvimento local
+
+security:
+  - TenantApiKey: []
+    HmacSignature: []
+
+tags:
+  - name: Ingestao
+    description: Recepcao assincrona em lote e webhooks de plataformas de rastreamento
+  - name: Dispositivos
+    description: Cadastro de rastreadores (IMEI/Serial) e vinculo com veiculos da frota
+  - name: Consultas
+    description: Posicao atual, odometro consolidado e correlacao com multas SNE/NIC
+  - name: Cercas
+    description: Cercas eletronicas de patios, oficinas e pontos de desmobilizacao
+
+paths:
+  /telemetry/ingest/batch:
+    post:
+      tags: [Ingestao]
+      summary: Ingerir lote de posicoes e eventos de telemetria (ate 500 pontos)
+      description: |
+        Endpoint principal consumido pelo Gateway TCP/UDP proprio (Suntech, Teltonika, Queclink)
+        ou por integradores de rastreamento. Persiste no buffer de ingestao e responde HTTP 202
+        de forma assincrona com idempotencia por `deviceSerial + packetId`.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 16
+            maxLength: 128
+          description: Chave unica do lote gerada pelo transmissor para retry seguro.
+        - name: X-Frotas360-Timestamp
+          in: header
+          required: true
+          schema:
+            type: string
+            format: date-time
+          description: Carimbo UTC da requisicao (janela anti-replay de +-300 segundos).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelemetryBatchIngestRequest'
+      responses:
+        '202':
+          description: Lote aceito para processamento assincrono
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryBatchIngestResponse'
+        '400':
+          description: Payload invalido ou lote acima de 500 pontos
+        '401':
+          description: API Key ausente ou assinatura HMAC-SHA256 invalida
+        '429':
+          description: Limite de taxa excedido para o tenant
+
+  /telemetry/webhooks/{provider}:
+    post:
+      tags: [Ingestao]
+      summary: Receber eventos push de plataformas SaaS de rastreamento
+      description: |
+        Adapta automaticamente payloads nativos de plataformas parceiras (Traccar, Sascar,
+        Autotrac, Cobli, Omnilink ou webhook generico) para o formato canonico interno.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [traccar, sascar, autotrac, cobli, omnilink, generic]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '202':
+          description: Evento recebido e enfileirado em menos de 150 ms
+        '401':
+          description: Segredo de webhook invalido
+
+  /telemetry/devices:
+    post:
+      tags: [Dispositivos]
+      summary: Cadastrar rastreador GPS/OBD no inventario do tenant
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeviceRequest'
+      responses:
+        '201':
+          description: Dispositivo cadastrado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryDevice'
+
+  /telemetry/devices/{deviceId}/bind:
+    patch:
+      tags: [Dispositivos]
+      summary: Vincular ou desvincular rastreador a um veiculo da frota
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [vehicleId, effectiveAtUtc]
+              properties:
+                vehicleId:
+                  type: string
+                  format: uuid
+                  nullable: true
+                effectiveAtUtc:
+                  type: string
+                  format: date-time
+                initialOdometerKm:
+                  type: integer
+                  minimum: 0
+      responses:
+        '200':
+          description: Vinculo atualizado com historico preservado
+
+  /telemetry/vehicles/{vehicleId}/latest:
+    get:
+      tags: [Consultas]
+      summary: Consultar ultima posicao, odometro e status de ignicao do veiculo
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: vehicleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Ultimo estado conhecido de telemetria
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryPointInput'
+        '404':
+          description: Veiculo sem rastreador vinculado ou sem sinal recente
+
+  /telemetry/vehicles/{vehicleId}/corroborate-fine:
+    get:
+      tags: [Consultas]
+      summary: Correlacionar telemetria e condutor no instante exato de uma multa SNE/NIC
+      description: |
+        Busca o ponto GNSS mais proximo da data/hora da autuacao (janela padrao de +-10 min)
+        e cruza com o historico de alocacao de motoristas para subsidiar indicacao NIC ou recurso.
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: vehicleId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: occurredAtUtc
+          in: query
+          required: true
+          schema:
+            type: string
+            format: date-time
+        - name: infractionLat
+          in: query
+          required: false
+          schema:
+            type: number
+        - name: infractionLon
+          in: query
+          required: false
+          schema:
+            type: number
+      responses:
+        '200':
+          description: Relatorio de correlacao de evidencia
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FineTelemetryCorroboration'
+
+  /telemetry/geofences:
+    post:
+      tags: [Cercas]
+      summary: Cadastrar cerca eletronica (patio de desmobilizacao, oficina ou base)
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGeofenceRequest'
+      responses:
+        '201':
+          description: Cerca criada
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    TenantApiKey:
+      type: apiKey
+      in: header
+      name: X-Frotas360-Api-Key
+    HmacSignature:
+      type: apiKey
+      in: header
+      name: X-Frotas360-Signature
+      description: Assinatura hex HMAC-SHA256 de "{X-Frotas360-Timestamp}.{rawBody}"
+
+  schemas:
+    TelemetryBatchIngestRequest:
+      type: object
+      required: [provider, sentAtUtc, points]
+      properties:
+        provider:
+          type: string
+          enum:
+            - HARDWARE_GATEWAY_SUNTECH
+            - HARDWARE_GATEWAY_TELTONIKA
+            - HARDWARE_GATEWAY_QUECLINK
+            - PLATFORM_WEBHOOK_TRACCAR
+            - PLATFORM_WEBHOOK_SASCAR
+            - PLATFORM_WEBHOOK_COBLI
+            - PLATFORM_WEBHOOK_AUTOTRAC
+            - PLATFORM_WEBHOOK_GENERIC
+        sentAtUtc:
+          type: string
+          format: date-time
+        points:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/TelemetryPointInput'
+
+    TelemetryPointInput:
+      type: object
+      required: [packetId, deviceSerial, capturedAtUtc, latitude, longitude, speedKmh, ignitionOn, eventKind]
+      properties:
+        packetId:
+          type: string
+          maxLength: 80
+        deviceSerial:
+          type: string
+          description: IMEI de 15 digitos ou serial do equipamento
+        plate:
+          type: string
+          pattern: '^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$'
+        capturedAtUtc:
+          type: string
+          format: date-time
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        speedKmh:
+          type: number
+          minimum: 0
+          maximum: 260
+        headingDeg:
+          type: number
+          minimum: 0
+          maximum: 360
+        odometerKm:
+          type: integer
+          minimum: 0
+        ignitionOn:
+          type: boolean
+        batteryVolts:
+          type: number
+        satellites:
+          type: integer
+          minimum: 0
+        eventKind:
+          type: string
+          enum:
+            - POSITION_HEARTBEAT
+            - IGNITION_ON
+            - IGNITION_OFF
+            - GEOFENCE_ENTER
+            - GEOFENCE_EXIT
+            - OVERSPEED
+            - HARSH_BRAKING
+            - POWER_DISCONNECT
+            - SOS_PANIC
+        driverIdentifierToken:
+          type: string
+        geofenceCode:
+          type: string
+
+    TelemetryBatchIngestResponse:
+      type: object
+      required: [batchId, acceptedCount, duplicatedCount, rejectedCount]
+      properties:
+        batchId:
+          type: string
+          format: uuid
+        acceptedCount:
+          type: integer
+        duplicatedCount:
+          type: integer
+        rejectedCount:
+          type: integer
+        rejectedItems:
+          type: array
+          items:
+            type: object
+            properties:
+              packetId:
+                type: string
+              reason:
+                type: string
+
+    CreateDeviceRequest:
+      type: object
+      required: [deviceSerial, manufacturer, model, protocol]
+      properties:
+        deviceSerial:
+          type: string
+        manufacturer:
+          type: string
+          example: Teltonika
+        model:
+          type: string
+          example: FMC130
+        protocol:
+          type: string
+          enum: [SUNTECH, TELTONIKA_CODEC8, QUECLINK, PLATFORM_WEBHOOK]
+        simIccid:
+          type: string
+
+    TelemetryDevice:
+      allOf:
+        - $ref: '#/components/schemas/CreateDeviceRequest'
+        - type: object
+          properties:
+            id:
+              type: string
+              format: uuid
+            vehicleId:
+              type: string
+              format: uuid
+              nullable: true
+            status:
+              type: string
+              enum: [ACTIVE, UNBOUND, INACTIVE]
+
+    FineTelemetryCorroboration:
+      type: object
+      required: [vehicleId, plate, infractionOccurredAtUtc, evidenceConfidence]
+      properties:
+        vehicleId:
+          type: string
+          format: uuid
+        plate:
+          type: string
+        infractionOccurredAtUtc:
+          type: string
+          format: date-time
+        evidenceConfidence:
+          type: string
+          enum: [HIGH, MEDIUM, LOW, NO_SIGNAL]
+        matchedPoint:
+          type: object
+          properties:
+            capturedAtUtc:
+              type: string
+              format: date-time
+            timeDeltaSeconds:
+              type: integer
+            latitude:
+              type: number
+            longitude:
+              type: number
+            speedKmh:
+              type: number
+            ignitionOn:
+              type: boolean
+            distanceMetersFromInfraction:
+              type: integer
+        allocatedDriverAtTimestamp:
+          type: object
+          properties:
+            driverId:
+              type: string
+              format: uuid
+            fullName:
+              type: string
+            source:
+              type: string
+              enum: [VEHICLE_ASSIGNMENT, DRIVER_RFID_TOKEN]
+
+    CreateGeofenceRequest:
+      type: object
+      required: [code, name, kind, centerLat, centerLon, radiusMeters]
+      properties:
+        code:
+          type: string
+          example: PATIO-DESMOB-SP
+        name:
+          type: string
+        kind:
+          type: string
+          enum: [OPERATIONAL_BASE, WORKSHOP, DEMOBILIZATION_YARD, CLIENT_SITE]
+        centerLat:
+          type: number
+        centerLon:
+          type: number
+        radiusMeters:
+          type: integer
+          minimum: 30
+          maximum: 50000

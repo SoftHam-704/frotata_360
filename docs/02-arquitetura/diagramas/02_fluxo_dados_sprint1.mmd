@@ -1,0 +1,42 @@
+sequenceDiagram
+  autonumber
+  participant U as Usuario / Admin Tenant
+  participant API as apps/api (Node 22)
+  participant KMS as AWS KMS / HSM
+  participant PG as PostgreSQL 16 (RLS)
+  participant SERPRO as SERPRO e-Frotas
+  participant REDIS as Redis 7 / BullMQ
+  participant WRK as apps/worker
+  participant WORM as S3 WORM (5 anos)
+
+  rect rgb(238, 245, 252)
+    Note over U,PG: FLUXO A — Requisicao Multi-Tenant com Isolamento RLS
+    U->>API: GET /v1/legal-entities (Bearer JWT)
+    API->>API: Valida assinatura JWT e extrai tenant_id + role
+    API->>PG: BEGIN; SET LOCAL app.current_tenant_id = tenant_id
+    PG-->>API: Retorna exclusivamente registros do tenant_id (FORCE RLS)
+    API-->>U: HTTP 200 OK (Zero risco de vazamento cruzado)
+  end
+
+  rect rgb(240, 250, 247)
+    Note over U,PG: FLUXO B — Guarda de Certificado e-CNPJ A1 + Bloqueio Art. 30
+    U->>API: POST /v1/certificates (PFX + senha via TLS 1.3)
+    API->>API: Valida CNPJ, extrai valid_from/valid_to e thumbprint SHA-256
+    API->>KMS: GenerateDataKey(AES_256)
+    KMS-->>API: DEK em memoria + DEK cifrada (encrypted_dek)
+    API->>API: Cifra PFX e senha em memoria (AES-256-GCM) e zera buffers
+    API->>PG: INSERT certificates_a1 + INSERT audit_events (hash SHA-256 + NTP.br)
+    API-->>U: HTTP 201 Created (Chave privada nunca gravada em texto claro)
+  end
+
+  rect rgb(254, 247, 237)
+    Note over SERPRO,WORM: FLUXO C — Ingestao Webhook e-Frotas (<150ms) e Exportacao WORM 5 Anos
+    SERPRO->>API: POST /v1/webhooks/serpro/efrotas (mTLS / HMAC)
+    API->>API: Valida assinatura e calcula chave de idempotencia
+    API->>PG: INSERT efrotas_webhook_inbox (status=RECEIVED, ntp_timestamp)
+    API->>REDIS: Enfileira job efrotas-webhooks
+    API-->>SERPRO: HTTP 200 OK (p99 < 150ms — cumpre limite <1s do SERPRO)
+    REDIS->>WRK: Entrega job ao worker idempotente
+    WRK->>PG: Processa payload, atualiza status=PROCESSED e grava audit_events
+    WRK->>WORM: Exportacao diaria fechada com hash encadeado (Object Lock 1.830 dias)
+  end

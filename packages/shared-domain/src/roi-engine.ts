@@ -1,0 +1,117 @@
+export interface OpenFineSnapshot {
+  originalAmountCents: number;
+  sneDiscount40Eligible: boolean;
+  /** Dias restantes para perda do prazo do desconto SNE 40% (opcional). */
+  daysToSneDeadline?: number;
+  driverIdentificationPending: boolean;
+  /** Dias restantes para fim do prazo de indicacao de condutor (evita NIC). */
+  daysToDriverIdDeadline?: number;
+}
+
+export interface AuditedSavingsEvent {
+  type: 'SNE_DEADLINE_RESCUED' | 'NIC_AVOIDED_BY_NOMINATION';
+  avoidedCostCents: number;
+}
+
+export interface FleetRiskAndSavingsSummary {
+  totalOpenFinesCents: number;
+  /** Desconto legal de 40% concedido pelo governo via SNE (referencia informativa; NAO creditado como ganho do software). */
+  governmentSneDiscountReferenceCents: number;
+  /** Valor de desconto SNE em janela critica (<= criticalDaysThreshold) monitorado por alerta do sistema. */
+  sneDeadlineRiskProtectedCents: number;
+  /** Exposicao maxima de multa NIC por ausencia de indicacao de condutor no prazo. */
+  nicPenaltyExposureCents: number;
+  /**
+   * Maior exposicao monitorada sem dupla contagem:
+   * para cada multa, separa o risco de perda de desconto SNE e o risco de NIC sem somar o desconto do governo como ganho garantido.
+   */
+  totalMonitoredRiskExposureCents: number;
+  /** Economia efetivamente comprovada por eventos auditados concluidos dentro da plataforma. */
+  measuredAvoidedCostCents: number;
+  estimatedMonthlySubscriptionCents: number;
+  /** Razao entre economia REALMENTE medida e assinatura mensal (0 ate haver eventos auditados). */
+  measuredRoiMultiple: number;
+  /** Razao informativa entre risco monitorado (prazo SNE critico + NIC) e assinatura mensal. */
+  monitoredRiskCoverageMultiple: number;
+}
+
+/**
+ * Motor financeiro honesto de frotas (Multas, SNE e NIC):
+ * - NAO atribui ao software o desconto de 40% do SNE concedido pelo governo (CTB art. 284).
+ * - Separa exposicao de risco monitorada (prazo critico de SNE e risco de NIC por art. 257 par. 8o)
+ *   de economia realmente medida e auditada pelo sistema.
+ */
+export function calculateFleetRiskAndSavings(params: {
+  activeVehiclesCount: number;
+  pricePerVehicleCents: number;
+  minimumMonthlyFeeCents?: number;
+  criticalDaysThreshold?: number;
+  openFines: OpenFineSnapshot[];
+  auditedEvents?: AuditedSavingsEvent[];
+}): FleetRiskAndSavingsSummary {
+  const minimumFee = params.minimumMonthlyFeeCents ?? 29900; // R$ 299,00 piso minimo
+  const criticalDays = params.criticalDaysThreshold ?? 7;
+  const estimatedMonthlySubscriptionCents = Math.max(
+    minimumFee,
+    params.activeVehiclesCount * params.pricePerVehicleCents,
+  );
+
+  let totalOpenFinesCents = 0;
+  let governmentSneDiscountReferenceCents = 0;
+  let sneDeadlineRiskProtectedCents = 0;
+  let nicPenaltyExposureCents = 0;
+
+  for (const fine of params.openFines) {
+    totalOpenFinesCents += fine.originalAmountCents;
+
+    const sneDiscountCents = fine.sneDiscount40Eligible
+      ? Math.round(fine.originalAmountCents * 0.4)
+      : 0;
+    governmentSneDiscountReferenceCents += sneDiscountCents;
+
+    const isSneCritical =
+      fine.sneDiscount40Eligible &&
+      typeof fine.daysToSneDeadline === 'number' &&
+      fine.daysToSneDeadline >= 0 &&
+      fine.daysToSneDeadline <= criticalDays;
+
+    if (isSneCritical) {
+      sneDeadlineRiskProtectedCents += sneDiscountCents;
+    }
+
+    if (fine.driverIdentificationPending) {
+      // NIC corresponde no minimo ao valor integral adicional da infracao originaria (CTB art. 257 par. 8o)
+      nicPenaltyExposureCents += fine.originalAmountCents;
+    }
+  }
+
+  const totalMonitoredRiskExposureCents =
+    sneDeadlineRiskProtectedCents + nicPenaltyExposureCents;
+
+  const measuredAvoidedCostCents = (params.auditedEvents ?? []).reduce(
+    (acc, ev) => acc + Math.max(0, ev.avoidedCostCents),
+    0,
+  );
+
+  const measuredRoiMultiple =
+    estimatedMonthlySubscriptionCents > 0
+      ? Number((measuredAvoidedCostCents / estimatedMonthlySubscriptionCents).toFixed(2))
+      : 0;
+
+  const monitoredRiskCoverageMultiple =
+    estimatedMonthlySubscriptionCents > 0
+      ? Number((totalMonitoredRiskExposureCents / estimatedMonthlySubscriptionCents).toFixed(2))
+      : 0;
+
+  return {
+    totalOpenFinesCents,
+    governmentSneDiscountReferenceCents,
+    sneDeadlineRiskProtectedCents,
+    nicPenaltyExposureCents,
+    totalMonitoredRiskExposureCents,
+    measuredAvoidedCostCents,
+    estimatedMonthlySubscriptionCents,
+    measuredRoiMultiple,
+    monitoredRiskCoverageMultiple,
+  };
+}

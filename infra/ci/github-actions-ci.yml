@@ -1,0 +1,42 @@
+name: CI - SoftHam Frotas 360
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  quality-gate:
+    name: Typecheck, Build e Testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout codigo
+        uses: actions/checkout@v4
+
+      - name: Instalar pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.17.1
+
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Checagem de tipos (TypeScript strict)
+        run: pnpm typecheck
+
+      - name: Build do monorepo
+        run: pnpm build
+
+      - name: Verificar ausencia de certificados versionados (.pfx/.p12/.key)
+        run: |
+          if find . -type f \( -name "*.pfx" -o -name "*.p12" -o -name "*.key" \) | grep -q .; then
+            echo "ERRO CRITICO DE SEGURANCA: certificado ou chave privada detectado no repositorio!"
+            exit 1
+          fi
