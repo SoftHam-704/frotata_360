@@ -500,3 +500,89 @@ export function sendWhatsappTestApi(
     { method: 'POST', body: JSON.stringify(payload) },
   );
 }
+
+export interface CertificateA1Item {
+  id: string;
+  legalEntityId: string;
+  thumbprintSha256: string;
+  subjectCnpj: string;
+  validFromIso: string;
+  validToIso: string;
+  status: 'ACTIVE' | 'EXPIRED' | 'REVOKED';
+  createdAtIso: string;
+  compliance: {
+    status: 'VALID' | 'EXPIRING_SOON' | 'EXPIRED';
+    daysRemaining: number;
+    alertTier: 'NONE' | '60D' | '30D' | '15D' | '7D' | '1D' | 'EXPIRED';
+    operationAllowed: boolean;
+  };
+}
+
+export interface SerproReadinessStep {
+  id: string;
+  label: string;
+  detail: string;
+  ok: boolean;
+}
+
+export interface SerproReadinessResponse {
+  readyForHomologation: boolean;
+  mode: 'SIMULATED_HOMOLOG' | 'SERPRO_CONNECTED';
+  activeCertificate: CertificateA1Item | null;
+  clockHealth: {
+    offsetMs: number;
+    status: string;
+    checkedAtIso?: string;
+  };
+  credentials: {
+    serproClientConfigured: boolean;
+    serproWebhookSecretConfigured: boolean;
+  };
+  inboxCount: number;
+  lastWebhookAtIso: string | null;
+  steps: SerproReadinessStep[];
+}
+
+export function fetchCertificatesApi(authToken: string) {
+  return authedJson<{ items: CertificateA1Item[] }>('/api/v1/certificates', authToken);
+}
+
+export function uploadCertificateApi(
+  authToken: string,
+  payload: { pfxBase64: string; passphrase: string; fileName?: string },
+) {
+  return authedJson<CertificateA1Item>('/api/v1/certificates', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeCertificateApi(authToken: string, certId: string) {
+  return authedJson<{ id: string; status: 'REVOKED' }>(
+    `/api/v1/certificates/${encodeURIComponent(certId)}/revoke`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export function fetchSerproReadinessApi(authToken: string) {
+  return authedJson<SerproReadinessResponse>('/api/v1/serpro/readiness', authToken);
+}
+
+export function simulateSerproWebhookApi(
+  authToken: string,
+  payload?: { plate?: string; aitNumber?: string },
+) {
+  return authedJson<{
+    accepted: true;
+    durationMs: number;
+    withinSla1s: boolean;
+    eventId: string;
+    fineId: string;
+    aitNumber: string;
+    plate: string;
+  }>('/api/v1/serpro/simulate-webhook', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload ?? {}),
+  });
+}

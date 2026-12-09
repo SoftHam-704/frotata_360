@@ -60,6 +60,14 @@ import {
   sendWhatsappTextPg,
   validateEvolutionWebhookSecret,
 } from './infra/whatsapp-evolution.ts';
+import {
+  CertificateComplianceError,
+  getSerproHomologReadinessPg,
+  listCertificatesA1RlsPg,
+  revokeCertificateA1RlsPg,
+  simulateSerproWebhookPg,
+  uploadCertificateA1RlsPg,
+} from './infra/certificate-vault.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -865,6 +873,63 @@ export function createFrotasServer(
             return;
           }
 
+          if (method === 'GET' && pathname === '/api/v1/certificates') {
+            const items = await listCertificatesA1RlsPg(appPool, pgEmpresaId);
+            sendJson(res, 200, { items });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/certificates') {
+            const body = await readJsonBody<{
+              pfxBase64?: string;
+              passphrase?: string;
+              subjectCnpjOverride?: string;
+              fileName?: string;
+            }>(req);
+            if (!body.pfxBase64 || !body.passphrase) {
+              sendJson(res, 400, {
+                error: 'Informe o arquivo do certificado (.pfx/.p12) e a senha.',
+              });
+              return;
+            }
+            const created = await uploadCertificateA1RlsPg(appPool, pgEmpresaId, auth.sub, {
+              pfxBase64: body.pfxBase64,
+              passphrase: body.passphrase,
+              subjectCnpjOverride: body.subjectCnpjOverride,
+              fileName: body.fileName,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const certRevokeMatch = pathname.match(/^\/api\/v1\/certificates\/([^/]+)\/revoke$/);
+          if (method === 'POST' && certRevokeMatch) {
+            const revoked = await revokeCertificateA1RlsPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              certRevokeMatch[1],
+            );
+            sendJson(res, 200, revoked);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/serpro/readiness') {
+            const readiness = await getSerproHomologReadinessPg(appPool, pgEmpresaId);
+            sendJson(res, 200, readiness);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/serpro/simulate-webhook') {
+            const body = await readJsonBody<{ plate?: string; aitNumber?: string }>(req);
+            const result = await simulateSerproWebhookPg(appPool, pgEmpresaId, auth.sub, {
+              plate: body.plate,
+              aitNumber: body.aitNumber,
+            });
+            sendJson(res, 201, result);
+            return;
+          }
+
           if (method === 'GET' && pathname === '/api/v1/audit/events') {
             const items = await withTenantContext(appPool, pgEmpresaId, async (client) => {
               const r = await client.query(
@@ -1302,6 +1367,10 @@ export function createFrotasServer(
       if (err instanceof AuthServiceError) {
         const status = err.code === 'DUPLICATE_USER_NAME' ? 409 : 422;
         sendJson(res, status, { error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof CertificateComplianceError) {
+        sendJson(res, 422, { error: err.message, code: err.code });
         return;
       }
       const pgCode = (err as { code?: string } | null)?.code;

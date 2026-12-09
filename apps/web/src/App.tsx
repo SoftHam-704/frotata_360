@@ -10,6 +10,7 @@ import {
   Palette,
   QrCode,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Sun,
   Truck,
@@ -23,6 +24,7 @@ import { DesignSystemShowcase } from './components/DesignSystemShowcase';
 import { DriverZeroApp } from './components/DriverZeroApp';
 import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
 import { WhatsappChannelView } from './components/WhatsappChannelView';
+import { CertificateVaultView } from './components/CertificateVaultView';
 import { DriversCrud } from './components/crud/modules/DriversCrud';
 import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
@@ -61,6 +63,7 @@ type ActiveView =
   | 'crud-fines'
   | 'crud-users'
   | 'whatsapp-channel'
+  | 'certificates-serpro'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -303,6 +306,12 @@ export default function App() {
       icon: <QrCode className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
     {
+      id: 'certificates-serpro',
+      label: 'Cofre e-CNPJ A1',
+      caption: 'SERPRO e-Frotas · Art. 30',
+      icon: <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
       id: 'design-system',
       label: 'Design System Oficial',
       caption: 'Tokens, Tipografia & UI',
@@ -318,6 +327,7 @@ export default function App() {
     'crud-fines': 'Cadastros · Multas / AITs',
     'crud-users': 'Cadastros · Usuários da Empresa',
     'whatsapp-channel': 'Integrações · Canal WhatsApp',
+    'certificates-serpro': 'Segurança · Cofre e-CNPJ A1 & SERPRO',
     'design-system': 'Design System Oficial',
   };
 
@@ -681,6 +691,14 @@ export default function App() {
                 <WhatsappChannelView
                   authToken={session.accessToken}
                   companyCnpj={companyCnpjDisplay}
+                />
+              )}
+
+              {activeView === 'certificates-serpro' && (
+                <CertificateVaultView
+                  authToken={session.accessToken}
+                  companyCnpj={companyCnpjDisplay}
+                  onDataChanged={() => reloadAll(session.accessToken)}
                 />
               )}
 
