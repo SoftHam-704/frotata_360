@@ -2,7 +2,10 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRightLeft,
+  BellRing,
+  CalendarClock,
   FileWarning,
+  Gauge,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -13,6 +16,7 @@ import {
   QrCode,
   RefreshCw,
   ShieldCheck,
+  Sliders,
   Smartphone,
   Sun,
   Truck,
@@ -30,6 +34,18 @@ import { CertificateVaultView } from './components/CertificateVaultView';
 import { DemobilizationView } from './components/DemobilizationView';
 import { AuditWormView } from './components/AuditWormView';
 import { PublicDriverZeroAppView } from './components/PublicDriverZeroAppView';
+import { FleetScaleAndDocsView } from './components/FleetScaleAndDocsView';
+import { TcoOperationsView } from './components/TcoOperationsView';
+import { AlertAutomationView } from './components/AlertAutomationView';
+import { CompanySettingsView } from './components/CompanySettingsView';
+import { RenaveDealerDashboardView } from './components/renave/RenaveDealerDashboardView';
+import { RenaveDealerOperationsView } from './components/renave/RenaveDealerOperationsView';
+import {
+  RepOneSidebar,
+  SIDEBAR_CATEGORY_ICONS,
+  type SidebarCategoryDef,
+} from './components/layout/RepOneSidebar';
+import { RepOneStatusBar } from './components/layout/RepOneStatusBar';
 import { DriversCrud } from './components/crud/modules/DriversCrud';
 import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
@@ -49,12 +65,15 @@ import {
   dispatchFineBatchApi,
   dispatchFineLinkApi,
   fetchControlTowerOverviewApi,
+  fetchCompanySettingsApi,
   fetchCurrentUserApi,
   fetchUsersApi,
   updateDriverApi,
   updateFineApi,
   updateUserApi,
   updateVehicleApi,
+  type BusinessProfile,
+  type CompanySettingsApiRecord,
   type CompanyUserApiItem,
   type ControlTowerOverviewResponse,
   type LoginByNameResponse,
@@ -63,6 +82,8 @@ import {
 type ActiveView =
   | 'control-tower'
   | 'driver-zero-app'
+  | 'scale-docs'
+  | 'tco-ops'
   | 'crud-vehicles'
   | 'crud-drivers'
   | 'crud-fines'
@@ -71,6 +92,10 @@ type ActiveView =
   | 'certificates-serpro'
   | 'demobilization'
   | 'audit-worm'
+  | 'alert-engine'
+  | 'company-settings'
+  | 'renave-dealer-dashboard'
+  | 'renave-dealer-ops'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -112,8 +137,12 @@ export default function App() {
       : null;
 
   const [session, setSession] = useState<LoginByNameResponse | null>(loadStoredSession);
+  const [companySettings, setCompanySettings] = useState<CompanySettingsApiRecord | null>(null);
   const [lastPublicLink, setLastPublicLink] = useState<string>('');
-  const [activeView, setActiveView] = useState<ActiveView>('control-tower');
+  const [activeView, setActiveView] = useState<ActiveView>(() => {
+    const initialProfile = loadStoredSession()?.user?.businessProfile;
+    return initialProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower';
+  });
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_THEME);
@@ -136,12 +165,16 @@ export default function App() {
     setLoadingOverview(true);
     setOverviewError('');
     try {
-      const [ov, usrRes] = await Promise.all([
+      const [ov, usrRes, cfgRes] = await Promise.all([
         fetchControlTowerOverviewApi(token),
         fetchUsersApi(token).catch(() => ({ items: [] as CompanyUserApiItem[] })),
+        fetchCompanySettingsApi(token).catch(() => null),
       ]);
       setOverview(ov);
       setUsers(usrRes.items);
+      if (cfgRes) {
+        setCompanySettings(cfgRes);
+      }
       setElapsedSeconds(0);
       setSelectedInfractionId((prev) =>
         ov.infractions.some((i) => i.id === prev) ? prev : ov.infractions[0]?.id ?? '',
@@ -201,6 +234,18 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // Atalho global Ctrl+K (padrão RepOne v2) abre/fecha a IRIS
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIrisOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const handleLoginSuccess = (nextSession: LoginByNameResponse) => {
     try {
       sessionStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(nextSession));
@@ -208,6 +253,11 @@ export default function App() {
       // ignore
     }
     setSession(nextSession);
+    setActiveView(
+      nextSession.user.businessProfile === 'GARAGEM_RENAVE'
+        ? 'renave-dealer-dashboard'
+        : 'control-tower',
+    );
   };
 
   const handleLogout = () => {
@@ -281,6 +331,18 @@ export default function App() {
       caption: 'PWA Motorista & CRLV-e',
       icon: <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
+    {
+      id: 'scale-docs',
+      label: 'Escala, SNE & CRLV-e',
+      caption: 'Vínculos · Pagamentos · PDFs',
+      icon: <CalendarClock className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'tco-ops',
+      label: 'TCO, Combustível & OS',
+      caption: 'R$/km · Abastec. · Manutenção',
+      icon: <Gauge className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
   ];
 
   const crudNavItems: SidebarNavItem[] = [
@@ -340,6 +402,18 @@ export default function App() {
       icon: <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
     {
+      id: 'alert-engine',
+      label: 'Robô de Alertas',
+      caption: 'CNH · CRLV-e · 72h · WPP',
+      icon: <BellRing className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'company-settings',
+      label: 'Configurações',
+      caption: 'Ramo de Atividade · Boot',
+      icon: <Sliders className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
       id: 'design-system',
       label: 'Design System Oficial',
       caption: 'Tokens, Tipografia & UI',
@@ -350,6 +424,8 @@ export default function App() {
   const currentBreadcrumb: Record<ActiveView, string> = {
     'control-tower': 'Torre de Controle 360°',
     'driver-zero-app': 'Fluxo Zero-App do Motorista',
+    'scale-docs': 'Operação · Escala, Liquidação SNE & CRLV-e',
+    'tco-ops': 'Operação · TCO, Abastecimentos & Manutenção',
     'crud-vehicles': 'Cadastros · Veículos',
     'crud-drivers': 'Cadastros · Motoristas',
     'crud-fines': 'Cadastros · Multas / AITs',
@@ -358,6 +434,10 @@ export default function App() {
     'certificates-serpro': 'Segurança · Cofre e-CNPJ A1 & SERPRO',
     'demobilization': 'Operação · Desmobilização RENAVE / ATPV-e',
     'audit-worm': 'Compliance · Auditoria Forense WORM',
+    'alert-engine': 'Automação · Robô de Alertas Automáticos',
+    'company-settings': 'Configurações · Ramo de Atividade & Boot',
+    'renave-dealer-dashboard': 'RENAVE · Painel da Garagem & Concessionária',
+    'renave-dealer-ops': 'RENAVE · Estoque, Entradas, Vendas & Livro Art. 330',
     'design-system': 'Design System Oficial',
   };
 
@@ -377,6 +457,136 @@ export default function App() {
 
   const companyCnpjDisplay =
     overview?.company.cnpj || formatCnpjDisplay(session.user.cnpj) || '55.360.360/0001-96';
+  const companyDisplayName =
+    overview?.company.name || session.user.tenantName || 'SoftHam Frotas 360';
+
+  const activeProfile: BusinessProfile =
+    companySettings?.businessProfile ?? session.user.businessProfile ?? 'FROTA';
+
+  const profileBadgeLabel =
+    activeProfile === 'GARAGEM_RENAVE'
+      ? 'GARAGEM RENAVE'
+      : activeProfile === 'HIBRIDO'
+        ? 'HÍBRIDO'
+        : 'FROTA';
+
+  const renaveDealerCategory: SidebarCategoryDef = {
+    label: 'RENAVE · Garagem & Loja',
+    tone: 'cyan',
+    icon: SIDEBAR_CATEGORY_ICONS.executive,
+    items: [
+      {
+        id: 'renave-dealer-dashboard',
+        label: 'Painel RENAVE da Loja',
+        caption: 'KPIs · Adesão · Fronteiras',
+      },
+      {
+        id: 'renave-dealer-ops',
+        label: 'Operação RENAVE (Bloco 1)',
+        caption: 'Estoque · Entrada · Venda · Livro',
+      },
+      {
+        id: 'demobilization',
+        label: 'Mapa 27 UFs & Simulador',
+        caption: 'RENAVE Usados vs ATPV-e',
+      },
+      {
+        id: 'crud-users',
+        label: 'Usuários & Despachantes',
+        caption: 'Admin · Vendedor · Despachante',
+        counter: String(users.length),
+      },
+    ],
+  };
+
+  const repOneCategories: SidebarCategoryDef[] =
+    activeProfile === 'GARAGEM_RENAVE'
+      ? [
+          renaveDealerCategory,
+          {
+            label: 'Sistema & Compliance',
+            tone: 'emerald',
+            icon: SIDEBAR_CATEGORY_ICONS.sistema,
+            items: systemNavItems.map((i) => ({
+              id: i.id,
+              label: i.label,
+              caption: i.caption,
+              counter: i.counter,
+            })),
+          },
+        ]
+      : activeProfile === 'HIBRIDO'
+        ? [
+            renaveDealerCategory,
+            {
+              label: 'Operação Executiva',
+              tone: 'cyan',
+              icon: SIDEBAR_CATEGORY_ICONS.executive,
+              items: executiveNavItems.map((i) => ({
+                id: i.id,
+                label: i.label,
+                caption: i.caption,
+                counter: i.counter,
+              })),
+            },
+            {
+              label: 'Cadastros (2 Abas)',
+              tone: 'amber',
+              icon: SIDEBAR_CATEGORY_ICONS.cadastros,
+              items: crudNavItems.map((i) => ({
+                id: i.id,
+                label: i.label,
+                caption: i.caption,
+                counter: i.counter,
+              })),
+            },
+            {
+              label: 'Sistema & Compliance',
+              tone: 'emerald',
+              icon: SIDEBAR_CATEGORY_ICONS.sistema,
+              items: systemNavItems.map((i) => ({
+                id: i.id,
+                label: i.label,
+                caption: i.caption,
+                counter: i.counter,
+              })),
+            },
+          ]
+        : [
+            {
+              label: 'Operação Executiva',
+              tone: 'cyan',
+              icon: SIDEBAR_CATEGORY_ICONS.executive,
+              items: executiveNavItems.map((i) => ({
+                id: i.id,
+                label: i.label,
+                caption: i.caption,
+                counter: i.counter,
+              })),
+            },
+            {
+              label: 'Cadastros (2 Abas)',
+              tone: 'amber',
+              icon: SIDEBAR_CATEGORY_ICONS.cadastros,
+              items: crudNavItems.map((i) => ({
+                id: i.id,
+                label: i.label,
+                caption: i.caption,
+                counter: i.counter,
+              })),
+            },
+            {
+              label: 'Sistema & Compliance',
+              tone: 'emerald',
+              icon: SIDEBAR_CATEGORY_ICONS.sistema,
+              items: systemNavItems.map((i) => ({
+                id: i.id,
+                label: i.label,
+                caption: i.caption,
+                counter: i.counter,
+              })),
+            },
+          ];
 
   const renderNavGroup = (heading: string, items: SidebarNavItem[]) => (
     <div className="flex flex-col gap-1">
@@ -503,11 +713,18 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen softham-ambient-canvas text-[var(--text-primary)] flex">
-      {/* Desktop Sidebar (260px) */}
-      <aside className="hidden lg:flex lg:flex-col w-[260px] shrink-0 glass-chrome border-r border-[var(--border-subtle)] sticky top-0 h-screen">
-        {renderSidebarContent()}
-      </aside>
+    <div className="min-h-screen softham-ambient-canvas text-[var(--text-primary)] flex flex-col">
+      {/* Desktop Sidebar Padrão RepOne v2 (Trilho 64px ↔ 260px auto-ocultável) */}
+      <RepOneSidebar
+        activeView={activeView}
+        onSelectView={(id) => setActiveView(id as ActiveView)}
+        onOpenIris={() => setIrisOpen(true)}
+        onLogout={handleLogout}
+        companyName={companyDisplayName}
+        userName={session.user.name}
+        userRole={session.user.role}
+        categories={repOneCategories}
+      />
 
       {/* Mobile Drawer Overlay */}
       <AnimatePresence>
@@ -535,8 +752,8 @@ export default function App() {
       </AnimatePresence>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-16 px-4 sm:px-6 lg:px-8 glass-chrome border-b border-[var(--border-subtle)] sticky top-0 z-30 flex items-center justify-between gap-4">
+      <div className="flex-1 min-w-0 flex flex-col lg:pl-[var(--sb-w,64px)] pb-10 transition-[padding] duration-200 ease-[cubic-bezier(.2,.8,.2,1)]">
+        <header className="h-14 px-4 sm:px-6 lg:px-8 glass-chrome border-b border-[var(--border-subtle)] sticky top-0 z-30 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -546,6 +763,9 @@ export default function App() {
             >
               <Menu className="w-5 h-5" />
             </button>
+            <div className="hidden lg:flex items-center mr-2">
+              <SoftHamLogo />
+            </div>
             <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
               <span className="text-[var(--text-muted)] hidden sm:inline whitespace-nowrap">
                 SoftHam Frotas 360
@@ -560,6 +780,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveView('company-settings')}
+              title="Alterar ramo de atividade no boot"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-2.5 py-1 text-[10px] font-bold tracking-[0.1em] text-[#2DD4BF] hover:bg-[#2DD4BF]/20 transition-colors cursor-pointer"
+            >
+              <Sliders className="w-3 h-3" />
+              {profileBadgeLabel}
+            </button>
             <button
               type="button"
               onClick={() => setIrisOpen(true)}
@@ -590,7 +819,7 @@ export default function App() {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+        <main className="flex-1 w-full px-4 sm:px-5 lg:px-6 py-4 lg:py-5">
           {lastPublicLink && (
             <div className="mb-4 rounded-xl px-4 py-3 bg-[#033744]/85 border border-[#68ACBF]/45 text-xs text-[#FDFEFF] flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
@@ -743,6 +972,25 @@ export default function App() {
                 />
               )}
 
+              {activeView === 'scale-docs' && (
+                <FleetScaleAndDocsView
+                  authToken={session.accessToken}
+                  vehicles={overview?.vehicles ?? []}
+                  drivers={overview?.drivers ?? []}
+                  infractions={infractions}
+                  onDataChanged={() => reloadAll(session.accessToken)}
+                />
+              )}
+
+              {activeView === 'tco-ops' && (
+                <TcoOperationsView
+                  authToken={session.accessToken}
+                  vehicles={overview?.vehicles ?? []}
+                  drivers={overview?.drivers ?? []}
+                  onDataChanged={() => reloadAll(session.accessToken)}
+                />
+              )}
+
               {activeView === 'whatsapp-channel' && (
                 <WhatsappChannelView
                   authToken={session.accessToken}
@@ -773,6 +1021,52 @@ export default function App() {
                 />
               )}
 
+              {activeView === 'alert-engine' && (
+                <AlertAutomationView authToken={session.accessToken} />
+              )}
+
+              {activeView === 'company-settings' && (
+                <CompanySettingsView
+                  authToken={session.accessToken}
+                  userRole={session.user.role}
+                  companyName={companyDisplayName}
+                  currentSettings={companySettings}
+                  onSettingsSaved={(saved) => {
+                    setCompanySettings(saved);
+                    const updatedSession: LoginByNameResponse = {
+                      ...session,
+                      user: {
+                        ...session.user,
+                        businessProfile: saved.businessProfile,
+                      },
+                    };
+                    setSession(updatedSession);
+                    try {
+                      sessionStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(updatedSession));
+                    } catch {
+                      // ignore
+                    }
+                    setActiveView(
+                      saved.businessProfile === 'GARAGEM_RENAVE'
+                        ? 'renave-dealer-dashboard'
+                        : 'control-tower',
+                    );
+                  }}
+                />
+              )}
+
+              {activeView === 'renave-dealer-dashboard' && (
+                <RenaveDealerDashboardView
+                  authToken={session.accessToken}
+                  companyName={companyDisplayName}
+                  onNavigate={(target) => setActiveView(target)}
+                />
+              )}
+
+              {activeView === 'renave-dealer-ops' && (
+                <RenaveDealerOperationsView authToken={session.accessToken} />
+              )}
+
               {activeView === 'design-system' && (
                 <DesignSystemShowcase
                   theme={theme}
@@ -793,6 +1087,13 @@ export default function App() {
         elapsedSeconds={elapsedSeconds}
         onOpenDriverFlow={handleOpenDriverFlow}
         authToken={session.accessToken}
+      />
+
+      <RepOneStatusBar
+        cnpj={companyCnpjDisplay}
+        companyName={companyDisplayName}
+        dbMode="cloud"
+        versionLabel="1.0.0"
       />
     </div>
   );

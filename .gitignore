@@ -47,3 +47,6 @@ design-system/
 !.vscode/settings.json
 .idea/
 *.swp
+
+# Videos temporarios de demonstracao
+video-demo/

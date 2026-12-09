@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>War Game v2 — SoftHam Dual-Profile (FROTA + GARAGEM_RENAVE)</title>
+<style>
+  :root{--bg:#080d18;--card:#0f192b;--card2:#132238;--border:#233856;--fg:#f1f5f9;--muted:#94a3b8;--cyan:#2dd4bf;--blue:#38bdf8;--amber:#f59e0b;--red:#ef4444;--green:#10b981}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(120% 80% at 80% 0%,#0f293d 0%,#080d18 65%);color:var(--fg);line-height:1.5;padding:32px}
+  .wrap{max-width:1280px;margin:0 auto}
+  header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;border-bottom:1px solid var(--border);padding-bottom:20px;margin-bottom:28px;flex-wrap:wrap}
+  .badge{display:inline-block;padding:4px 12px;border-radius:99px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;background:rgba(45,212,191,.15);color:var(--cyan);border:1px solid rgba(45,212,191,.35)}
+  h1{font-size:28px;margin-top:8px;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:14px;margin-top:4px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px;margin-bottom:28px}
+  .kpi{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px}
+  .kpi .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+  .kpi .val{font-size:30px;font-weight:800;margin-top:6px;color:var(--cyan)}
+  .kpi .note{font-size:12px;color:var(--muted);margin-top:4px}
+  h2{font-size:19px;margin:28px 0 14px;display:flex;align-items:center;gap:10px}
+  h2::before{content:"";width:4px;height:20px;border-radius:4px;background:var(--cyan)}
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:18px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:20px}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:var(--card);border-radius:14px;overflow:hidden;border:1px solid var(--border)}
+  th,td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--border);vertical-align:top}
+  th{background:var(--card2);color:var(--blue);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+  tr:last-child td{border-bottom:none}
+  .pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:11px;font-weight:700}
+  .crit{background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.4)}
+  .high{background:rgba(245,158,11,.18);color:#fcd34d;border:1px solid rgba(245,158,11,.4)}
+  .med{background:rgba(56,189,248,.18);color:#7dd3fc;border:1px solid rgba(56,189,248,.4)}
+  .ok{background:rgba(16,185,129,.18);color:#6ee7b7;border:1px solid rgba(16,185,129,.4)}
+  .phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+  .phase{background:var(--card);border:1px solid var(--border);border-left:4px solid var(--cyan);border-radius:12px;padding:16px}
+  .phase h3{font-size:15px;color:var(--fg);margin-bottom:6px}
+  .phase p{font-size:13px;color:var(--muted);margin-bottom:8px}
+  .meta{font-size:11px;color:var(--blue);font-family:ui-monospace,Consolas,monospace}
+  .gate{background:linear-gradient(135deg,rgba(45,212,191,.12),rgba(56,189,248,.08));border:1px solid rgba(45,212,191,.45);border-radius:14px;padding:20px;margin-top:24px}
+  footer{margin-top:32px;text-align:center;font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <span class="badge">War Game v2 · Planejamento Puro (Zero Código Alterado)</span>
+      <h1>SoftHam Dual-Profile: FROTA + GARAGEM_RENAVE</h1>
+      <div class="sub">Inventário real de impacto, arquitetura aditiva sem quebrar a versão boa e plano em 6 fases (R0–R5) · 09/12/2026</div>
+    </div>
+    <div class="pill ok">86/86 testes FROTA protegidos</div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="lbl">Reuso da Infraestrutura</div><div class="val">~85%</div><div class="note">Banco RLS, Login, Cofre A1, 27 UFs, WORM, WhatsApp, IRIS</div></div>
+    <div class="kpi"><div class="lbl">Quebra no Perfil FROTA</div><div class="val" style="color:var(--green)">0%</div><div class="note">21/21 tabelas intactas · 0 DROP · ramo_negocio DEFAULT 'FROTA'</div></div>
+    <div class="kpi"><div class="lbl">Novas Tabelas RENAVE</div><div class="val">+4</div><div class="note">Estoque, Consignação, Venda/ATPV-e, Integradora (25/25 RLS+FORCE)</div></div>
+    <div class="kpi"><div class="lbl">Novas Telas de Garagem</div><div class="val">+4</div><div class="note">Painel RENAVE, Estoque, Consignação, Venda/ATPV-e</div></div>
+    <div class="kpi"><div class="lbl">Credenciais nas Fases R0–R4</div><div class="val">0</div><div class="note">Tudo testado offline/homologação; reais só na Fase R5</div></div>
+  </section>
+
+  <h2>1. Matriz de Impacto Real (Reuso vs. Aditivo vs. Novo)</h2>
+  <table>
+    <thead><tr><th>Camada</th><th>100% Reutilizado</th><th>Alteração Cirúrgica (Aditiva)</th><th>Novo (Isolado `GARAGEM_RENAVE`)</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Banco (`renave.frotas`)</strong></td><td>21/21 tabelas intactas</td><td><code>frotas.empresa.ramo_negocio DEFAULT 'FROTA'</code></td><td><code>renave_stock_vehicles</code>, <code>renave_consignments</code>, <code>renave_sales_exits</code>, <code>renave_partner_credentials</code></td></tr>
+      <tr><td><strong>Backend (`apps/api`)</strong></td><td>23/28 arquivos intactos</td><td><code>auth-service.ts</code> (JWT claim) + <code>server.ts</code> (guarda <code>403</code>)</td><td><code>renave-dealer-pg.ts</code>, <code>renave-partner-adapter.ts</code>, <code>renave-dealer-alerts.ts</code></td></tr>
+      <tr><td><strong>Frontend (`apps/web`)</strong></td><td>24/28 componentes intactos</td><td><code>App.tsx</code> (menu/home por perfil) + <code>/m/:token</code> comprador</td><td><code>RenaveDealerDashboardView</code>, <code>RenaveStockEntryView</code>, <code>RenaveConsignmentView</code>, <code>RenaveSaleExitView</code></td></tr>
+      <tr><td><strong>Testes (`tests/`)</strong></td><td>86/86 testes (gate de regressão)</td><td>0 testes quebrados</td><td>Suítes <code>fase17</code>–<code>fase20</code> (RLS 25/25, perfil 403, CNAE, NF-e 44d, WORM)</td></tr>
+    </tbody>
+  </table>
+
+  <h2>2. Caminho Crítico — Fases R0 a R5</h2>
+  <div class="phases">
+    <div class="phase"><h3>Fase R0 · Baseline + Migration 008</h3><p>Tag <code>v1.0-frotas-baseline</code>, coluna <code>ramo_negocio</code>, 4 tabelas RENAVE com RLS+FORCE e claim no JWT.</p><div class="meta">executor · flash · max 2 tent. · 25 min</div></div>
+    <div class="phase"><h3>Fase R1 · Porta Integradora + Validadores</h3><p><code>RenavePartnerPort</code> (mock/homolog) + validação CNAE Principal (bloqueia 7490-1/04), 27 UFs, NF-e 44d e Art. 30 A1.</p><div class="meta">executor · flash · max 2 tent. · 20 min</div></div>
+    <div class="phase"><h3>Fase R2 · Backend Estoque & Venda</h3><p>API <code>/api/renave-dealer/*</code>: Entrada, Consignação Eletrônica, Saída/ATPV-e, Margem Líquida, trava gravame e Alertas 30d/Art.330.</p><div class="meta">executor · flash · max 2 tent. · 35 min</div></div>
+    <div class="phase"><h3>Fase R3 · UI Dual-Profile (4 Telas)</h3><p><code>App.tsx</code> chaveando menu/home por perfil + 4 telas dark premium de Garagem & Concessionária.</p><div class="meta">executor · flash · max 2 tent. · 40 min</div></div>
+    <div class="phase"><h3>Fase R4 · Zero-App Comprador + IRIS</h3><p>Link WhatsApp <code>/m/:token</code> para comprador/consignante, IRIS RENAVE 2026 e seed tenant demo Garagem.</p><div class="meta">executor · flash · max 2 tent. · 30 min</div></div>
+    <div class="phase" style="border-left-color:var(--amber)"><h3>Fase R5 · Auditoria Pro + Piloto</h3><p>Auditoria adversarial (<code>revisor pro</code> read-only) + homologação SERPRO/Integradora + 3 garagens piloto.</p><div class="meta">revisor · pro · read-only · Gate Produção</div></div>
+  </div>
+
+  <h2>3. Principais Riscos Simulados (R-19 a R-32)</h2>
+  <table>
+    <thead><tr><th>Código</th><th>Risco</th><th>Impacto</th><th>Mitigação / Recuperação</th></tr></thead>
+    <tbody>
+      <tr><td><code>R-19</code></td><td>Regressão nos 86 testes ou 21 tabelas do perfil FROTA</td><td><span class="pill crit">Crítico</span></td><td>Tag <code>v1.0-frotas-baseline</code> + rodar <code>node --test</code> completo ao fim de cada fase</td></tr>
+      <tr><td><code>R-20</code></td><td>Vazamento entre perfis (FROTA acessar rotas de Garagem)</td><td><span class="pill crit">Crítico</span></td><td>Middleware <code>requireBusinessProfile</code> + testes negativos HTTP <code>403</code></td></tr>
+      <tr><td><code>R-21</code></td><td>Vazamento cross-tenant nas 4 novas tabelas RENAVE</td><td><span class="pill crit">Crítico</span></td><td><code>ENABLE + FORCE RLS</code> em 25/25 tabelas + FKs compostas <code>(empresa_id, id)</code></td></tr>
+      <tr><td><code>R-22</code></td><td>Aceitar CNAE secundário ou código bloqueado <code>7490-1/04</code></td><td><span class="pill high">Alto</span></td><td>Validador estrito Res. CONTRAN 1.026/2026 + testes negativos</td></tr>
+      <tr><td><code>R-23</code></td><td>Enviar RENAVE Usados para UF não aderida (ex.: RJ/DF)</td><td><span class="pill high">Alto</span></td><td>Roteamento dinâmico obrigatório em <code>public.uf_capabilities</code> → ATPV-e</td></tr>
+      <tr><td><code>R-24</code></td><td>Liberar venda com gravame ativo ou multa aberta</td><td><span class="pill high">Alto</span></td><td>Trava dura no backend antes de mudar status para <code>VENDIDO</code></td></tr>
+      <tr><td><code>R-27</code></td><td>Operação RENAVE com e-CNPJ A1 vencido (Art. 30 CONTRAN)</td><td><span class="pill crit">Crítico</span></td><td>Gate <code>valid_to &gt; now_ntp()</code> + alertas 60/30/15/7/1d</td></tr>
+      <tr><td><code>R-28</code></td><td>Lock-in ou queda da Integradora RENAVE parceira</td><td><span class="pill high">Alto</span></td><td>Porta hexagonal <code>RenavePartnerPort</code> (troca &lt;= 60 dias)</td></tr>
+    </tbody>
+  </table>
+
+  <div class="gate">
+    <h2 style="margin-top:0">4. Gate Humano — Decisões D-07 a D-12 (Aprovação Necessária Antes da Fase R0)</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:12px">Nenhuma linha de código de produção é alterada até o Hamilton aprovar estas 6 decisões no <code>ledger-v2-renave.md</code>:</p>
+    <ul style="padding-left:20px;font-size:13px;display:grid;gap:6px">
+      <li><strong>D-07:</strong> Suportar <code>FROTA</code> (default) + <code>GARAGEM_RENAVE</code> + <code>HIBRIDO</code> em <code>frotas.empresa.ramo_negocio</code>.</li>
+      <li><strong>D-08:</strong> Manter no domínio atual com subtítulo RENAVE ou já definir nome/subdomínio próprio para Garagens.</li>
+      <li><strong>D-09:</strong> Rodar Fases R0–R4 em <code>RenavePartnerPort</code> offline/homologação e escolher integradora parceira (Datastock/B3) na Fase R5.</li>
+      <li><strong>D-10:</strong> NF-e 44 dígitos por digitação/XML nas Fases R2–R3; conector automático <strong>MeuDFe</strong> na etapa seguinte.</li>
+      <li><strong>D-11:</strong> Exibir aba enxuta de <em>Preparação &amp; Multas em Consignado</em> na Garagem para margem líquida real.</li>
+      <li><strong>D-12:</strong> Fazer <code>git commit</code> + tag <code>v1.0-frotas-baseline</code> das Fases 12–16 antes de iniciar a Fase R0.</li>
+    </ul>
+  </div>
+
+  <footer>SoftHam Sistemas · War Game v2 (Metodologia war-game-gemini) · Planejamento Puro — Nenhuma execução realizada</footer>
+</div>
+</body>
+</html>

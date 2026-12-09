@@ -259,18 +259,31 @@ export function KpiCard({
 export function SoftHamLogo({ compact = false }: { compact?: boolean }) {
   return (
     <div className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 group">
-      <div className="w-9 h-9 rounded-xl bg-[#0C1114] border border-[#68ACBF]/35 shadow-[0_6px_18px_-8px_rgba(4,124,148,0.7),inset_0_1px_0_rgba(253,254,255,0.12)] flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-[1.04]">
-        <SoftHamEmblem size={28} variant="sculpted" />
-      </div>
+      <img
+        src="/frotas360-icon.png"
+        alt="Frotas 360"
+        className="w-9 h-9 rounded-[9px] shrink-0 shadow-[0_6px_18px_-6px_rgba(0,216,255,0.45)] transition-transform duration-200 group-hover:scale-[1.04]"
+      />
       {!compact && (
-        <div className="flex flex-col leading-none">
-          <span className="text-[15px] font-bold tracking-[-0.025em] text-[var(--text-primary)]">
-            SoftHam
-          </span>
-          <span className="mt-0.5 font-data text-[10px] font-bold tracking-[0.16em] text-[#047C94] dark:text-[#68ACBF]">
-            FROTAS 360°
-          </span>
-        </div>
+        <>
+          <span
+            className="h-6 w-px bg-gradient-to-b from-transparent via-[#00D8FF]/70 to-transparent"
+            aria-hidden="true"
+          />
+          <div className="flex flex-col leading-none">
+            <span className="text-[10px] font-medium tracking-[0.06em] text-[var(--text-secondary)]">
+              SoftHam
+            </span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className="text-[17px] font-bold tracking-[-0.03em] text-[var(--text-primary)]">
+                Frotas
+              </span>
+              <span className="text-[17px] font-bold tracking-[-0.03em] text-[#047C94] dark:text-[#00D4FF]">
+                360
+              </span>
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

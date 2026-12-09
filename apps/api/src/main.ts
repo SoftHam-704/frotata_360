@@ -9,6 +9,7 @@ import {
   type PgPoolLike,
 } from './infra/tenant-schema.ts';
 import { createFrotasServer, type FrotasServerOptions } from './server.ts';
+import { startAlertScheduler } from './infra/alert-engine-pg.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,6 +64,13 @@ export async function startFrotasApi() {
       console.log(
         `[SoftHam Frotas 360] Auth Postgres RLS+FORCE ativo (role: ${serverOptions.authPools.dbRoleName}, banco: ${process.env.DB_NAME ?? 'renave'}, schema: frotas)`,
       );
+      if (process.env.ALERT_SCHEDULER_ENABLED !== 'false') {
+        startAlertScheduler({
+          masterPool: serverOptions.authPools.masterPool,
+          appPool: serverOptions.authPools.appPool,
+        });
+        console.log('[SoftHam Frotas 360] Motor de Alertas Automaticos ligado (ciclo 15 min, anti-spam RLS).');
+      }
     } else {
       console.log(`[SoftHam Frotas 360] Persistencia local: ${store.getDataFilePath()}`);
     }

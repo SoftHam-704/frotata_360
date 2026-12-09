@@ -417,7 +417,7 @@ export function ControlTower({
   ];
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4 w-full">
       {/* ====================================================================
        * 1. Clean Executive Command Strip (Title + Global Controls)
        * ==================================================================== */}
@@ -569,9 +569,9 @@ export function ControlTower({
        * ==================================================================== */}
       <section
         aria-label="Painel executivo de economia, risco NIC e saúde da frota"
-        className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch"
+        className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
       >
-        {/* LEFT FOCAL ANCHOR (7 cols): Obsidian Silk Card — Economia Real Auditada + Interactive Dual-Spline */}
+        {/* LEFT FOCAL ANCHOR (7 cols / 6 on 2xl): Obsidian Silk Card — Economia Real Auditada + Interactive Dual-Spline */}
         <motion.article
           ref={heroCardRef}
           onMouseMove={handleHeroMouseMove}
@@ -579,7 +579,7 @@ export function ControlTower({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
-          className="xl:col-span-7 relative rounded-2xl overflow-hidden bg-[#0C1114] border border-[#9CB9C1]/22 p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_24px_54px_-28px_rgba(1,1,1,0.95)]"
+          className="lg:col-span-7 2xl:col-span-6 relative rounded-2xl overflow-hidden bg-[#0C1114] border border-[#9CB9C1]/22 p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_24px_54px_-28px_rgba(1,1,1,0.95)]"
         >
           {/* Ambient Dot Matrix + Deep Petrol Silk + Subtle Cursor Spotlight */}
           <div className="absolute inset-0 softham-dot-matrix opacity-55 pointer-events-none" />
@@ -665,7 +665,7 @@ export function ControlTower({
         </motion.article>
 
         {/* RIGHT TELEMETRY TRIAD (5 cols): Health Cockpit Dial + NIC Risk + 72h Critical Clock */}
-        <div className="xl:col-span-5 flex flex-col gap-4 justify-between">
+        <div className="lg:col-span-5 2xl:col-span-6 flex flex-col gap-4 justify-between">
           {/* Top Card: Índice de Saúde da Frota (Calibrated 220° Cockpit Gauge) */}
           <motion.article
             initial={{ opacity: 0, y: 10 }}
@@ -1009,9 +1009,9 @@ export function ControlTower({
             </Button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 xl:grid-cols-12">
-            {/* LEFT MASTER LIST (7 cols) */}
-            <div className="xl:col-span-7 divide-y divide-[var(--border-subtle)] xl:border-r xl:border-[var(--border-subtle)]">
+          <div className="grid grid-cols-1 lg:grid-cols-12">
+            {/* LEFT MASTER LIST (7 cols / 8 on 2xl) */}
+            <div className="lg:col-span-7 2xl:col-span-8 divide-y divide-[var(--border-subtle)] lg:border-r lg:border-[var(--border-subtle)]">
               {filteredQueue.map((item) => {
                 const remaining = Math.max(0, item.initialSecondsRemaining - elapsedSeconds);
                 const isResolved = item.status === 'driver_confirmed';
@@ -1169,9 +1169,9 @@ export function ControlTower({
               })}
             </div>
 
-            {/* RIGHT LIVE TACTICAL DOSSIER (5 cols) */}
-            <div className="xl:col-span-5 bg-[var(--bg-surface-elevated)]/25">
-              <div className="xl:sticky xl:top-20">
+            {/* RIGHT LIVE TACTICAL DOSSIER (5 cols / 4 on 2xl) */}
+            <div className="lg:col-span-5 2xl:col-span-4 bg-[var(--bg-surface-elevated)]/25">
+              <div className="lg:sticky lg:top-20">
                 <TacticalDossierPanel
                   item={selectedInfraction}
                   elapsedSeconds={elapsedSeconds}
@@ -1187,14 +1187,14 @@ export function ControlTower({
       {/* ====================================================================
        * 4. INTELLIGENCE ROW: Regional Exposure & Organs (7 cols) + Compliance (5 cols)
        * ==================================================================== */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Regional Filial Exposure Matrix + Autuador Organ Ring */}
         <motion.section
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.34, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
           aria-label="Pressão por filial e órgão autuador"
-          className="xl:col-span-7 rounded-2xl glass-surface p-5 flex flex-col justify-between gap-5"
+          className="lg:col-span-7 rounded-2xl glass-surface p-5 flex flex-col justify-between gap-5"
         >
           <div className="flex flex-wrap items-start justify-between gap-2 pb-3.5 border-b border-[var(--border-subtle)]">
             <div>
@@ -1280,7 +1280,7 @@ export function ControlTower({
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.34, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
           aria-label="Compliance documental CONTRAN"
-          className="xl:col-span-5 rounded-2xl glass-surface overflow-hidden flex flex-col justify-between"
+          className="lg:col-span-5 rounded-2xl glass-surface overflow-hidden flex flex-col justify-between"
         >
           <div>
             <div className="p-5 border-b border-[var(--border-subtle)] flex flex-col gap-3">

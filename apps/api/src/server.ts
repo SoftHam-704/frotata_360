@@ -80,10 +80,71 @@ import {
   decidePublicNominationPg,
   getPublicNominationPreviewPg,
 } from './infra/public-zero-app-pg.ts';
+import {
+  closeAssignmentPg,
+  createAssignmentPg,
+  deleteVehicleDocumentPg,
+  downloadVehicleDocumentPg,
+  listAssignmentsPg,
+  listVehicleDocumentsPg,
+  settleFinePg,
+  uploadVehicleDocumentPg,
+  type AssignmentSource,
+  type VehicleDocType,
+} from './infra/fleet-operations-pg.ts';
+import {
+  createFuelLogPg,
+  createMaintenanceOrderPg,
+  deleteFuelLogPg,
+  getTcoOverviewPg,
+  updateMaintenanceStatusPg,
+  type FuelType,
+  type MaintenanceOrderStatus,
+  type MaintenanceOrderType,
+} from './infra/tco-operations-pg.ts';
+import {
+  acknowledgeAlertDispatchPg,
+  getAlertOverviewPg,
+  runAlertSweepForTenantPg,
+  updateAlertConfigPg,
+} from './infra/alert-engine-pg.ts';
+import {
+  buildDefaultCompanySettings,
+  CompanySettingsValidationError,
+  getCompanySettingsPg,
+  upsertCompanySettingsPg,
+  validateCompanySettingsInput,
+  type BusinessProfile,
+  type CompanySettingsRecord,
+  type RenaveIntegratorProvider,
+} from './infra/company-settings-pg.ts';
+import {
+  confirmNewCrvIssuedPg,
+  createInMemoryRenaveDealerService,
+  createStockVehicleEvaluationPg,
+  flagLinkedStockPg,
+  getElectronicBookArt330Pg,
+  getRenaveDealerOverviewPg,
+  RenaveDealerError,
+  runAptitudeCheckPg,
+  submitRenaveSaleExitPg,
+  submitRenaveStockEntryPg,
+  upsertDealerPersonPg,
+  upsertUfFeeConfigPg,
+  type RenaveUfFeeConfig,
+} from './infra/renave-dealer-pg.ts';
+
+const fallbackCompanySettings = new Map<string, CompanySettingsRecord>();
+const fallbackRenaveDealer = createInMemoryRenaveDealerService();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const WEB_DIST_DIR = path.resolve(__dirname, '../../web/dist');
 const WEB_PUBLIC_DIR = path.resolve(__dirname, '../../web/public');
+
+function resolveWebRootDir(): string {
+  return fs.existsSync(path.join(WEB_DIST_DIR, 'index.html')) ? WEB_DIST_DIR : WEB_PUBLIC_DIR;
+}
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -92,6 +153,13 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.map': 'application/json; charset=utf-8',
 };
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
@@ -112,8 +180,8 @@ async function readRawBody(req: IncomingMessage): Promise<string> {
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
-    if (totalBytes > 1024 * 1024) {
-      throw new Error('Payload excede o limite de 1 MB.');
+    if (totalBytes > 5 * 1024 * 1024) {
+      throw new Error('Payload excede o limite de 5 MB.');
     }
     chunks.push(buf);
   }
@@ -146,10 +214,11 @@ function extractAuth(req: IncomingMessage): AuthTokenPayload | null {
 }
 
 function serveStaticFile(urlPath: string, res: ServerResponse): boolean {
+  const rootDir = resolveWebRootDir();
   const cleanPath = urlPath === '/' ? '/index.html' : urlPath;
   const normalized = path.normalize(cleanPath).replace(/^(\.\.[/\\])+/, '');
-  const fullPath = path.join(WEB_PUBLIC_DIR, normalized);
-  if (!fullPath.startsWith(WEB_PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+  const fullPath = path.join(rootDir, normalized);
+  if (!fullPath.startsWith(rootDir) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
     return false;
   }
   const ext = path.extname(fullPath).toLowerCase();
@@ -243,6 +312,10 @@ export function createFrotasServer(
               senha: body.senha,
               ipAddress,
             });
+            const pgSettings = await getCompanySettingsPg(
+              options.authPools.appPool,
+              pgAuth.tenant.empresaId,
+            );
             sendJson(res, 200, {
               accessToken: pgAuth.accessToken,
               user: {
@@ -256,6 +329,7 @@ export function createFrotasServer(
                 tenantName: pgAuth.tenant.razaoSocial,
                 cnpj: pgAuth.tenant.cnpj,
                 deveTrocarSenha: pgAuth.user.deveTrocarSenha,
+                businessProfile: pgSettings.businessProfile,
               },
             });
             return;
@@ -320,6 +394,8 @@ export function createFrotasServer(
           email: user.email,
           name: user.name,
         });
+        const localSettings =
+          fallbackCompanySettings.get(user.tenantId) ?? buildDefaultCompanySettings(user.tenantId);
         sendJson(res, 200, {
           accessToken: token,
           user: {
@@ -329,6 +405,7 @@ export function createFrotasServer(
             role: user.role,
             tenantId: user.tenantId,
             tenantName: tenant?.name ?? user.tenantId,
+            businessProfile: localSettings.businessProfile,
           },
         });
         return;
@@ -513,6 +590,10 @@ export function createFrotasServer(
 
         if (method === 'GET' && pathname === '/api/v1/auth/me') {
           const tenant = store.getTenant(tenantId);
+          const currentSettings =
+            pgEmpresaId !== null && options?.authPools
+              ? await getCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
+              : fallbackCompanySettings.get(tenantId) ?? buildDefaultCompanySettings(tenantId);
           sendJson(res, 200, {
             id: auth.sub,
             name: auth.name,
@@ -521,8 +602,269 @@ export function createFrotasServer(
             tenantId,
             tenantName: auth.tenantName ?? tenant?.name ?? tenantId,
             cnpj: auth.cnpj ?? null,
+            businessProfile: currentSettings.businessProfile,
           });
           return;
+        }
+
+        if (method === 'GET' && pathname === '/api/v1/settings/company') {
+          const currentSettings =
+            pgEmpresaId !== null && options?.authPools
+              ? await getCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
+              : fallbackCompanySettings.get(tenantId) ?? buildDefaultCompanySettings(tenantId);
+          sendJson(res, 200, currentSettings);
+          return;
+        }
+
+        if (method === 'PUT' && pathname === '/api/v1/settings/company') {
+          if (auth.role !== 'ADMIN') {
+            sendJson(res, 403, {
+              error: 'Somente administradores podem alterar o ramo de atividade da empresa.',
+            });
+            return;
+          }
+          const body = await readJsonBody<{
+            businessProfile?: BusinessProfile;
+            brandSubtitle?: string;
+            dealerCnaePrincipal?: string | null;
+            dealerUf?: string | null;
+            renaveIntegratorProvider?: RenaveIntegratorProvider;
+            showDealerPrepCosts?: boolean;
+          }>(req);
+          if (!body.businessProfile) {
+            sendJson(res, 400, { error: 'Informe businessProfile (FROTA, GARAGEM_RENAVE ou HIBRIDO).' });
+            return;
+          }
+          try {
+            if (pgEmpresaId !== null && options?.authPools) {
+              const saved = await upsertCompanySettingsPg(
+                options.authPools.appPool,
+                pgEmpresaId,
+                auth.sub,
+                {
+                  businessProfile: body.businessProfile,
+                  brandSubtitle: body.brandSubtitle,
+                  dealerCnaePrincipal: body.dealerCnaePrincipal,
+                  dealerUf: body.dealerUf,
+                  renaveIntegratorProvider: body.renaveIntegratorProvider,
+                  showDealerPrepCosts: body.showDealerPrepCosts,
+                },
+              );
+              sendJson(res, 200, saved);
+              return;
+            }
+            const clean = validateCompanySettingsInput({
+              businessProfile: body.businessProfile,
+              brandSubtitle: body.brandSubtitle,
+              dealerCnaePrincipal: body.dealerCnaePrincipal,
+              dealerUf: body.dealerUf,
+              renaveIntegratorProvider: body.renaveIntegratorProvider,
+              showDealerPrepCosts: body.showDealerPrepCosts,
+            });
+            const localSaved: CompanySettingsRecord = {
+              empresaId: tenantId,
+              ...clean,
+              updatedByUserId: auth.sub,
+              updatedAt: new Date().toISOString(),
+              isDefault: false,
+            };
+            fallbackCompanySettings.set(tenantId, localSaved);
+            sendJson(res, 200, localSaved);
+            return;
+          } catch (err) {
+            if (err instanceof CompanySettingsValidationError) {
+              sendJson(res, err.statusCode, { error: err.message });
+              return;
+            }
+            throw err;
+          }
+        }
+
+        // Modulo Garagens & Concessionarias RENAVE (Bloco 1) — protegido por guarda de perfil
+        if (pathname.startsWith('/api/v1/renave-dealer/')) {
+          const activeSettings =
+            pgEmpresaId !== null && options?.authPools
+              ? await getCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
+              : fallbackCompanySettings.get(tenantId) ?? buildDefaultCompanySettings(tenantId);
+
+          if (activeSettings.businessProfile === 'FROTA') {
+            sendJson(res, 403, {
+              error:
+                'Ative o ramo GARAGEM_RENAVE ou HIBRIDO em Configuracoes para acessar o modulo RENAVE de Garagens e Concessionarias.',
+            });
+            return;
+          }
+
+          const usePg = pgEmpresaId !== null && Boolean(options?.authPools);
+          const appPool = options?.authPools?.appPool;
+
+          try {
+            if (method === 'GET' && pathname === '/api/v1/renave-dealer/overview') {
+              const ov = usePg
+                ? await getRenaveDealerOverviewPg(appPool!, pgEmpresaId!)
+                : fallbackRenaveDealer.getOverview(
+                    tenantId,
+                    activeSettings.dealerUf || 'PE',
+                    activeSettings.dealerCnaePrincipal,
+                    activeSettings.renaveIntegratorProvider,
+                  );
+              sendJson(res, 200, ov);
+              return;
+            }
+
+            if (method === 'POST' && pathname === '/api/v1/renave-dealer/people') {
+              const body = await readJsonBody<{
+                personType: 'PF' | 'PJ';
+                document: string;
+                fullName: string;
+                phone?: string | null;
+                email?: string | null;
+                city?: string | null;
+                uf?: string | null;
+                roleTags?: string[];
+              }>(req);
+              const saved = usePg
+                ? await upsertDealerPersonPg(appPool!, pgEmpresaId!, auth.sub, body)
+                : fallbackRenaveDealer.upsertPerson(tenantId, body);
+              sendJson(res, 201, saved);
+              return;
+            }
+
+            if (method === 'POST' && pathname === '/api/v1/renave-dealer/vehicles') {
+              const body = await readJsonBody<{
+                vinChassi: string;
+                plate: string;
+                renavam: string;
+                brand: string;
+                model: string;
+                version?: string | null;
+                yearFab: number;
+                yearModel: number;
+                color?: string;
+                odometerKm?: number;
+                crvNumber?: string | null;
+                crvType?: 'DIGITAL' | 'PAPEL';
+                crvSecurityCode?: string | null;
+                uf?: string;
+                purchaseValueCents?: number;
+                prepCostCents?: number;
+              }>(req);
+              const saved = usePg
+                ? await createStockVehicleEvaluationPg(appPool!, pgEmpresaId!, auth.sub, body)
+                : fallbackRenaveDealer.createVehicle(tenantId, body);
+              sendJson(res, 201, saved);
+              return;
+            }
+
+            const aptMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/aptitude$/.exec(pathname);
+            if (method === 'POST' && aptMatch) {
+              const body = await readJsonBody<{
+                hasOpenDebts?: boolean;
+                hasActiveGravame?: boolean;
+                notes?: string;
+              }>(req);
+              const result = usePg
+                ? await runAptitudeCheckPg(appPool!, pgEmpresaId!, auth.sub, aptMatch[1], body)
+                : fallbackRenaveDealer.runAptitude(tenantId, auth.sub, aptMatch[1], body);
+              sendJson(res, 200, result);
+              return;
+            }
+
+            const entryMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/entry$/.exec(pathname);
+            if (method === 'POST' && entryMatch) {
+              const body = await readJsonBody<{
+                entryMode: 'USADO_TERCEIRO' | 'VEICULO_PROPRIO';
+                sellerPersonId?: string | null;
+                purchaseValueCents: number;
+                prepCostCents?: number;
+                nfeEntryNumber?: string | null;
+                nfeEntryKey?: string | null;
+                sellerSignedAt?: string | null;
+                idempotencyKey?: string;
+              }>(req);
+              const result = usePg
+                ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, entryMatch[1], body)
+                : fallbackRenaveDealer.submitEntry(tenantId, auth.sub, entryMatch[1], body);
+              sendJson(res, 200, result);
+              return;
+            }
+
+            const saleMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/sale-exit$/.exec(pathname);
+            if (method === 'POST' && saleMatch) {
+              const body = await readJsonBody<{
+                buyerPersonId: string;
+                saleValueCents: number;
+                nfeExitNumber: string;
+                nfeExitKey: string;
+                crvNumber?: string | null;
+                crvSecurityCode?: string | null;
+                idempotencyKey?: string;
+              }>(req);
+              const result = usePg
+                ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, saleMatch[1], body)
+                : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, saleMatch[1], body);
+              sendJson(res, 200, result);
+              return;
+            }
+
+            const crvMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/confirm-crv$/.exec(pathname);
+            if (method === 'POST' && crvMatch) {
+              const result = usePg
+                ? await confirmNewCrvIssuedPg(appPool!, pgEmpresaId!, auth.sub, crvMatch[1])
+                : fallbackRenaveDealer.confirmCrv(tenantId, crvMatch[1]);
+              sendJson(res, 200, result);
+              return;
+            }
+
+            const linkedMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/flag-linked$/.exec(pathname);
+            if (method === 'POST' && linkedMatch) {
+              const body = await readJsonBody<{ reason?: string }>(req);
+              const result = usePg
+                ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, linkedMatch[1], body.reason || '')
+                : fallbackRenaveDealer.flagLinked(tenantId, linkedMatch[1], body.reason || '');
+              sendJson(res, 200, result);
+              return;
+            }
+
+            if (method === 'GET' && pathname === '/api/v1/renave-dealer/electronic-book') {
+              if (usePg) {
+                const book = await getElectronicBookArt330Pg(appPool!, pgEmpresaId!);
+                sendJson(res, 200, book);
+                return;
+              }
+              const ov = fallbackRenaveDealer.getOverview(
+                tenantId,
+                activeSettings.dealerUf || 'PE',
+                activeSettings.dealerCnaePrincipal,
+                activeSettings.renaveIntegratorProvider,
+              );
+              sendJson(res, 200, {
+                legalBasis: 'Art. 330 do CTB + Resolucao CONTRAN 1.026/2026 (Livro Eletronico RENAVE)',
+                generatedAtIso: new Date().toISOString(),
+                pilotUf: ov.pilotUf,
+                totalVehicles: ov.vehicles.length,
+                totalOperations: ov.operations.length,
+                divergences: ov.divergences,
+                entries: ov.operations,
+              });
+              return;
+            }
+
+            if (method === 'PUT' && pathname === '/api/v1/renave-dealer/uf-fees') {
+              const body = await readJsonBody<RenaveUfFeeConfig>(req);
+              const saved = usePg
+                ? await upsertUfFeeConfigPg(appPool!, pgEmpresaId!, auth.sub, body)
+                : fallbackRenaveDealer.upsertUfFees(tenantId, body);
+              sendJson(res, 200, saved);
+              return;
+            }
+          } catch (err) {
+            if (err instanceof RenaveDealerError) {
+              sendJson(res, err.statusCode, { error: err.message });
+              return;
+            }
+            throw err;
+          }
         }
 
         // Rotas reais PostgreSQL (RLS+FORCE via frotas_app)
@@ -1042,6 +1384,271 @@ export function createFrotasServer(
           if (method === 'GET' && pathname === '/api/v1/audit/events') {
             const audit = await getAuditTrailWithVerificationPg(appPool, pgEmpresaId, 100);
             sendJson(res, 200, audit);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/assignments') {
+            const items = await listAssignmentsPg(appPool, pgEmpresaId);
+            sendJson(res, 200, { items });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/assignments') {
+            const body = await readJsonBody<{
+              vehicleId?: string;
+              driverId?: string;
+              startedAtIso?: string;
+              endedAtIso?: string | null;
+              source?: AssignmentSource;
+              closePreviousActive?: boolean;
+            }>(req);
+            if (!body.vehicleId || !body.driverId) {
+              sendJson(res, 400, { error: 'Informe vehicleId e driverId.' });
+              return;
+            }
+            const created = await createAssignmentPg(appPool, pgEmpresaId, auth.sub, {
+              vehicleId: body.vehicleId,
+              driverId: body.driverId,
+              startedAtIso: body.startedAtIso,
+              endedAtIso: body.endedAtIso,
+              source: body.source,
+              closePreviousActive: body.closePreviousActive,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const closeAssignMatch = pathname.match(/^\/api\/v1\/assignments\/([^/]+)\/close$/);
+          if (method === 'POST' && closeAssignMatch) {
+            const body = await readJsonBody<{ endedAtIso?: string }>(req);
+            const closed = await closeAssignmentPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              closeAssignMatch[1],
+              body.endedAtIso,
+            );
+            sendJson(res, 200, closed);
+            return;
+          }
+
+          const settleFineMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/settle$/);
+          if (method === 'POST' && settleFineMatch) {
+            const body = await readJsonBody<{
+              mode?: 'PAID_SNE' | 'PAID_FULL';
+              paidAmountCents?: number;
+              paidAtIso?: string;
+              receiptRef?: string;
+            }>(req);
+            if (body.mode !== 'PAID_SNE' && body.mode !== 'PAID_FULL') {
+              sendJson(res, 400, { error: 'Informe mode: PAID_SNE ou PAID_FULL.' });
+              return;
+            }
+            const settled = await settleFinePg(appPool, pgEmpresaId, auth.sub, settleFineMatch[1], {
+              mode: body.mode,
+              paidAmountCents: body.paidAmountCents,
+              paidAtIso: body.paidAtIso,
+              receiptRef: body.receiptRef,
+            });
+            sendJson(res, 200, settled);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/documents') {
+            const vehicleId = parsedUrl.searchParams.get('vehicleId') ?? undefined;
+            const items = await listVehicleDocumentsPg(appPool, pgEmpresaId, vehicleId);
+            sendJson(res, 200, { items });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/documents') {
+            const body = await readJsonBody<{
+              vehicleId?: string;
+              docType?: VehicleDocType;
+              exerciseYear?: number | null;
+              fileName?: string;
+              mimeType?: string;
+              contentBase64?: string;
+              expiresAtIso?: string | null;
+            }>(req);
+            if (!body.vehicleId || !body.docType || !body.fileName || !body.mimeType || !body.contentBase64) {
+              sendJson(res, 400, {
+                error: 'Informe vehicleId, docType, fileName, mimeType e contentBase64.',
+              });
+              return;
+            }
+            const created = await uploadVehicleDocumentPg(appPool, pgEmpresaId, auth.sub, {
+              vehicleId: body.vehicleId,
+              docType: body.docType,
+              exerciseYear: body.exerciseYear,
+              fileName: body.fileName,
+              mimeType: body.mimeType,
+              contentBase64: body.contentBase64,
+              expiresAtIso: body.expiresAtIso,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const docDownloadMatch = pathname.match(/^\/api\/v1\/documents\/([^/]+)\/download$/);
+          if (method === 'GET' && docDownloadMatch) {
+            const doc = await downloadVehicleDocumentPg(appPool, pgEmpresaId, docDownloadMatch[1]);
+            sendJson(res, 200, doc);
+            return;
+          }
+
+          const docIdMatch = pathname.match(/^\/api\/v1\/documents\/([^/]+)$/);
+          if (method === 'DELETE' && docIdMatch) {
+            const deleted = await deleteVehicleDocumentPg(appPool, pgEmpresaId, auth.sub, docIdMatch[1]);
+            sendJson(res, 200, deleted);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/tco/overview') {
+            const tco = await getTcoOverviewPg(appPool, pgEmpresaId);
+            sendJson(res, 200, tco);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/tco/fuel-logs') {
+            const body = await readJsonBody<{
+              vehicleId?: string;
+              driverId?: string | null;
+              fueledAtIso?: string;
+              odometerKm?: number;
+              fuelType?: FuelType;
+              liters?: number;
+              totalCostCents?: number;
+              stationName?: string | null;
+              notes?: string | null;
+            }>(req);
+            if (
+              !body.vehicleId ||
+              body.odometerKm === undefined ||
+              !body.fuelType ||
+              body.liters === undefined ||
+              body.totalCostCents === undefined
+            ) {
+              sendJson(res, 400, {
+                error: 'Informe vehicleId, odometerKm, fuelType, liters e totalCostCents.',
+              });
+              return;
+            }
+            const created = await createFuelLogPg(appPool, pgEmpresaId, auth.sub, {
+              vehicleId: body.vehicleId,
+              driverId: body.driverId,
+              fueledAtIso: body.fueledAtIso,
+              odometerKm: Number(body.odometerKm),
+              fuelType: body.fuelType,
+              liters: Number(body.liters),
+              totalCostCents: Number(body.totalCostCents),
+              stationName: body.stationName,
+              notes: body.notes,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const fuelIdMatch = pathname.match(/^\/api\/v1\/tco\/fuel-logs\/([^/]+)$/);
+          if (method === 'DELETE' && fuelIdMatch) {
+            const deleted = await deleteFuelLogPg(appPool, pgEmpresaId, auth.sub, fuelIdMatch[1]);
+            sendJson(res, 200, deleted);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/tco/maintenance') {
+            const body = await readJsonBody<{
+              vehicleId?: string;
+              orderType?: MaintenanceOrderType;
+              status?: MaintenanceOrderStatus;
+              description?: string;
+              providerName?: string | null;
+              odometerKm?: number;
+              nextDueKm?: number | null;
+              nextDueDateIso?: string | null;
+              costCents?: number;
+            }>(req);
+            if (!body.vehicleId || !body.orderType || !body.description) {
+              sendJson(res, 400, {
+                error: 'Informe vehicleId, orderType e description.',
+              });
+              return;
+            }
+            const created = await createMaintenanceOrderPg(appPool, pgEmpresaId, auth.sub, {
+              vehicleId: body.vehicleId,
+              orderType: body.orderType,
+              status: body.status,
+              description: body.description,
+              providerName: body.providerName,
+              odometerKm: body.odometerKm,
+              nextDueKm: body.nextDueKm,
+              nextDueDateIso: body.nextDueDateIso,
+              costCents: body.costCents,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const maintStatusMatch = pathname.match(/^\/api\/v1\/tco\/maintenance\/([^/]+)\/status$/);
+          if (method === 'PATCH' && maintStatusMatch) {
+            const body = await readJsonBody<{
+              status?: MaintenanceOrderStatus;
+              costCents?: number;
+            }>(req);
+            if (!body.status) {
+              sendJson(res, 400, { error: 'Informe o novo status da ordem de manutencao.' });
+              return;
+            }
+            const updated = await updateMaintenanceStatusPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              maintStatusMatch[1],
+              { status: body.status, costCents: body.costCents },
+            );
+            sendJson(res, 200, updated);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/alerts/overview') {
+            const overview = await getAlertOverviewPg(appPool, pgEmpresaId);
+            sendJson(res, 200, overview);
+            return;
+          }
+
+          if (method === 'PUT' && pathname === '/api/v1/alerts/config') {
+            const body = await readJsonBody<{
+              enabled?: boolean;
+              managerWhatsapp?: string | null;
+              notifyDriversWhatsapp?: boolean;
+              alertDaysTiers?: number[];
+              nicUrgentHours?: number;
+              checkIntervalMinutes?: number;
+            }>(req);
+            const saved = await updateAlertConfigPg(appPool, pgEmpresaId, auth.sub, body);
+            sendJson(res, 200, saved);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/alerts/sweep') {
+            const body = await readJsonBody<{ dryRun?: boolean }>(req);
+            const result = await runAlertSweepForTenantPg(appPool, pgEmpresaId, auth.sub, {
+              cnpjDigits: auth.cnpj,
+              dryRun: Boolean(body.dryRun),
+            });
+            sendJson(res, 200, result);
+            return;
+          }
+
+          const ackAlertMatch = pathname.match(/^\/api\/v1\/alerts\/([^/]+)\/ack$/);
+          if (method === 'POST' && ackAlertMatch) {
+            const out = await acknowledgeAlertDispatchPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              ackAlertMatch[1],
+            );
+            sendJson(res, 200, out);
             return;
           }
         }

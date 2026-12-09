@@ -20,10 +20,14 @@ export interface IrisPhaseAApiResponse {
   sources: string[];
 }
 
+const VITE_ENV =
+  typeof import.meta !== 'undefined'
+    ? (import.meta as unknown as { env?: Record<string, string | boolean> }).env
+    : undefined;
+
 const API_BASE_URL =
-  (typeof import.meta !== 'undefined' &&
-    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL) ||
-  'http://127.0.0.1:4000';
+  (typeof VITE_ENV?.VITE_API_BASE_URL === 'string' && VITE_ENV.VITE_API_BASE_URL) ||
+  (VITE_ENV?.PROD ? '' : 'http://127.0.0.1:4000');
 
 export async function fetchApiHealth(): Promise<Record<string, unknown>> {
   const res = await fetch(`${API_BASE_URL}/health`);
@@ -67,6 +71,31 @@ export async function fetchRankingsApi(authToken: string): Promise<Record<string
   return (await res.json()) as Record<string, unknown>;
 }
 
+export type BusinessProfile = 'FROTA' | 'GARAGEM_RENAVE' | 'HIBRIDO';
+export type RenaveIntegratorProvider = 'SERPRO_HOMOLOG' | 'DATASTOCK_TRILLIA' | 'B3' | 'OUTRA';
+
+export interface CompanySettingsApiRecord {
+  empresaId: string;
+  businessProfile: BusinessProfile;
+  brandSubtitle: string;
+  dealerCnaePrincipal: string | null;
+  dealerUf: string | null;
+  renaveIntegratorProvider: RenaveIntegratorProvider;
+  showDealerPrepCosts: boolean;
+  updatedByUserId: string | null;
+  updatedAt: string;
+  isDefault: boolean;
+}
+
+export interface UpdateCompanySettingsPayload {
+  businessProfile: BusinessProfile;
+  brandSubtitle?: string;
+  dealerCnaePrincipal?: string | null;
+  dealerUf?: string | null;
+  renaveIntegratorProvider?: RenaveIntegratorProvider;
+  showDealerPrepCosts?: boolean;
+}
+
 export interface LoginByNameResponse {
   accessToken: string;
   user: {
@@ -80,6 +109,7 @@ export interface LoginByNameResponse {
     tenantName: string;
     cnpj?: string;
     deveTrocarSenha?: boolean;
+    businessProfile?: BusinessProfile;
   };
 }
 
@@ -91,6 +121,43 @@ export interface CurrentUserResponse {
   tenantId: string;
   tenantName: string;
   cnpj?: string | null;
+  businessProfile?: BusinessProfile;
+}
+
+export async function fetchCompanySettingsApi(
+  authToken: string,
+): Promise<CompanySettingsApiRecord> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/settings/company`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as CompanySettingsApiRecord & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Falha ao carregar configuracoes (${res.status})`);
+  }
+  return data;
+}
+
+export async function updateCompanySettingsApi(
+  authToken: string,
+  payload: UpdateCompanySettingsPayload,
+): Promise<CompanySettingsApiRecord> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/settings/company`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as CompanySettingsApiRecord & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || `Falha ao salvar configuracoes (${res.status})`);
+  }
+  return data;
 }
 
 export async function fetchCurrentUserApi(authToken: string): Promise<CurrentUserResponse> {
@@ -755,4 +822,600 @@ export async function decidePublicNominationApi(
     throw new Error(errBody.error || `Não foi possível registrar sua resposta (${res.status}).`);
   }
   return (await res.json()) as PublicNominationDecisionResponse;
+}
+
+export interface VehicleDriverAssignmentItem {
+  id: string;
+  vehicleId: string;
+  plate: string;
+  modelName: string;
+  driverId: string;
+  driverName: string;
+  startedAtIso: string;
+  endedAtIso: string | null;
+  source: 'LOCAL' | 'TYRESCONTROL' | 'MEUDFE';
+  active: boolean;
+}
+
+export interface VehicleDocumentMeta {
+  id: string;
+  vehicleId: string;
+  plate: string;
+  modelName: string;
+  docType: 'CRLV_E' | 'APOLICE_SEGURO' | 'LAUDO_VISTORIA' | 'OUTRO';
+  exerciseYear: number | null;
+  fileName: string;
+  mimeType: string;
+  fileSizeBytes: number;
+  expiresAtIso: string | null;
+  uploadedBy: string;
+  createdAtIso: string;
+}
+
+export function fetchAssignmentsApi(authToken: string) {
+  return authedJson<{ items: VehicleDriverAssignmentItem[] }>('/api/v1/assignments', authToken);
+}
+
+export function createAssignmentApi(
+  authToken: string,
+  payload: {
+    vehicleId: string;
+    driverId: string;
+    startedAtIso?: string;
+    source?: 'LOCAL' | 'TYRESCONTROL' | 'MEUDFE';
+  },
+) {
+  return authedJson<{ id: string }>('/api/v1/assignments', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function closeAssignmentApi(authToken: string, assignmentId: string) {
+  return authedJson<{ id: string; endedAtIso: string }>(
+    `/api/v1/assignments/${encodeURIComponent(assignmentId)}/close`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export function settleFineApi(
+  authToken: string,
+  fineId: string,
+  payload: {
+    mode: 'PAID_SNE' | 'PAID_FULL';
+    paidAmountCents?: number;
+    receiptRef?: string;
+  },
+) {
+  return authedJson<{
+    fineId: string;
+    status: 'PAID_SNE' | 'PAID_FULL';
+    paidAmountCents: number;
+    paidAtIso: string;
+    sneSavingsReferenceCents: number;
+    auditedRescuedCents: number;
+  }>(`/api/v1/fines/${encodeURIComponent(fineId)}/settle`, authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchDocumentsApi(authToken: string, vehicleId?: string) {
+  const qs = vehicleId ? `?vehicleId=${encodeURIComponent(vehicleId)}` : '';
+  return authedJson<{ items: VehicleDocumentMeta[] }>(`/api/v1/documents${qs}`, authToken);
+}
+
+export function uploadDocumentApi(
+  authToken: string,
+  payload: {
+    vehicleId: string;
+    docType: 'CRLV_E' | 'APOLICE_SEGURO' | 'LAUDO_VISTORIA' | 'OUTRO';
+    exerciseYear?: number | null;
+    fileName: string;
+    mimeType: string;
+    contentBase64: string;
+    expiresAtIso?: string | null;
+  },
+) {
+  return authedJson<{ id: string; fileName: string; fileSizeBytes: number }>(
+    '/api/v1/documents',
+    authToken,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export function downloadDocumentApi(authToken: string, docId: string) {
+  return authedJson<{ id: string; fileName: string; mimeType: string; contentBase64: string }>(
+    `/api/v1/documents/${encodeURIComponent(docId)}/download`,
+    authToken,
+  );
+}
+
+export function deleteDocumentApi(authToken: string, docId: string) {
+  return authedJson<{ deleted: boolean; id: string }>(
+    `/api/v1/documents/${encodeURIComponent(docId)}`,
+    authToken,
+    { method: 'DELETE' },
+  );
+}
+
+export interface FuelLogItem {
+  id: string;
+  vehicleId: string;
+  plate: string;
+  modelName: string;
+  driverId: string | null;
+  driverName: string | null;
+  fueledAtIso: string;
+  odometerKm: number;
+  fuelType: 'DIESEL_S10' | 'DIESEL_S500' | 'GASOLINA' | 'ETANOL' | 'GNV' | 'ELETRICO' | 'ARLA32';
+  liters: number;
+  totalCostCents: number;
+  pricePerLiterCents: number;
+  stationName: string | null;
+  notes: string | null;
+}
+
+export interface MaintenanceOrderItem {
+  id: string;
+  vehicleId: string;
+  plate: string;
+  modelName: string;
+  orderType: 'PREVENTIVA' | 'CORRETIVA' | 'PNEUS' | 'SINISTRO' | 'DOCUMENTACAO';
+  status: 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+  description: string;
+  providerName: string | null;
+  odometerKm: number;
+  nextDueKm: number | null;
+  nextDueDateIso: string | null;
+  costCents: number;
+  openedAtIso: string;
+  completedAtIso: string | null;
+}
+
+export interface TcoVehicleMetric {
+  vehicleId: string;
+  plate: string;
+  modelName: string;
+  status: string;
+  minKm: number | null;
+  maxKm: number | null;
+  kmDriven: number;
+  litersTotal: number;
+  fuelCents: number;
+  maintenanceCents: number;
+  finesCents: number;
+  totalTcoCents: number;
+  avgKmPerLiter: number | null;
+  costPerKmCents: number | null;
+  corretivaCount: number;
+  sellTriggerAlert: boolean;
+}
+
+export interface TcoOverviewResponse {
+  summary: {
+    totalFuelCents: number;
+    totalMaintenanceCents: number;
+    totalFinesCents: number;
+    totalTcoCents: number;
+    totalLiters: number;
+    avgPricePerLiterCents: number;
+    fleetAvgKmPerLiter: number | null;
+    openMaintenanceCount: number;
+    sellTriggerCount: number;
+  };
+  byVehicle: TcoVehicleMetric[];
+  fuelLogs: FuelLogItem[];
+  maintenanceOrders: MaintenanceOrderItem[];
+}
+
+export function fetchTcoOverviewApi(authToken: string) {
+  return authedJson<TcoOverviewResponse>('/api/v1/tco/overview', authToken);
+}
+
+export function createFuelLogApi(
+  authToken: string,
+  payload: {
+    vehicleId: string;
+    driverId?: string | null;
+    odometerKm: number;
+    fuelType: FuelLogItem['fuelType'];
+    liters: number;
+    totalCostCents: number;
+    stationName?: string;
+  },
+) {
+  return authedJson<{ id: string }>('/api/v1/tco/fuel-logs', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFuelLogApi(authToken: string, fuelLogId: string) {
+  return authedJson<{ deleted: boolean; id: string }>(
+    `/api/v1/tco/fuel-logs/${encodeURIComponent(fuelLogId)}`,
+    authToken,
+    { method: 'DELETE' },
+  );
+}
+
+export function createMaintenanceOrderApi(
+  authToken: string,
+  payload: {
+    vehicleId: string;
+    orderType: MaintenanceOrderItem['orderType'];
+    description: string;
+    providerName?: string;
+    odometerKm?: number;
+    nextDueKm?: number | null;
+    costCents?: number;
+  },
+) {
+  return authedJson<{ id: string }>('/api/v1/tco/maintenance', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateMaintenanceStatusApi(
+  authToken: string,
+  orderId: string,
+  payload: { status: MaintenanceOrderItem['status']; costCents?: number },
+) {
+  return authedJson<{ id: string; status: string }>(
+    `/api/v1/tco/maintenance/${encodeURIComponent(orderId)}/status`,
+    authToken,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+  );
+}
+
+export interface AlertRulesConfig {
+  enabled: boolean;
+  managerWhatsapp: string | null;
+  notifyDriversWhatsapp: boolean;
+  alertDaysTiers: number[];
+  nicUrgentHours: number;
+  checkIntervalMinutes: number;
+  lastSweepAtIso: string | null;
+}
+
+export interface AlertDispatchItem {
+  id: string;
+  dedupKey: string;
+  category: 'CNH' | 'CRLV_E' | 'ECNPJ_A1' | 'NIC_72H' | 'SNE_7D' | 'MAINT_DUE';
+  severity: 'CRITICAL' | 'WARNING' | 'INFO';
+  entityId: string;
+  recipientRole: 'MANAGER' | 'DRIVER';
+  recipientPhone: string | null;
+  channel: 'WHATSAPP_EVOLUTION' | 'IN_APP_QUEUE';
+  status: 'SENT' | 'QUEUED' | 'FAILED' | 'ACKNOWLEDGED';
+  messageText: string;
+  errorDetail: string | null;
+  createdAtIso: string;
+}
+
+export interface AlertOverviewResponse {
+  config: AlertRulesConfig;
+  summary: {
+    total: number;
+    sent: number;
+    queued: number;
+    critical: number;
+    acknowledged: number;
+  };
+  dispatches: AlertDispatchItem[];
+}
+
+export interface AlertSweepResult {
+  dryRun: boolean;
+  detectedCount: number;
+  newDispatchesCount: number;
+  sentWhatsappCount: number;
+  queuedCount: number;
+  candidates: Array<{
+    dedupKey: string;
+    category: string;
+    severity: string;
+    messageText: string;
+  }>;
+}
+
+export function fetchAlertsOverviewApi(authToken: string) {
+  return authedJson<AlertOverviewResponse>('/api/v1/alerts/overview', authToken);
+}
+
+export function updateAlertConfigApi(authToken: string, payload: Partial<AlertRulesConfig>) {
+  return authedJson<AlertRulesConfig>('/api/v1/alerts/config', authToken, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runAlertSweepApi(authToken: string, dryRun: boolean) {
+  return authedJson<AlertSweepResult>('/api/v1/alerts/sweep', authToken, {
+    method: 'POST',
+    body: JSON.stringify({ dryRun }),
+  });
+}
+
+export function ackAlertApi(authToken: string, alertId: string) {
+  return authedJson<{ id: string; status: 'ACKNOWLEDGED' }>(
+    `/api/v1/alerts/${encodeURIComponent(alertId)}/ack`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+
+// ============================================================================
+// Modulo Garagens & Concessionarias RENAVE (Bloco 1 — Res. CONTRAN 1.026/2026)
+// ============================================================================
+export interface RenaveDealerPersonApi {
+  id: string;
+  personType: 'PF' | 'PJ';
+  document: string;
+  fullName: string;
+  phone: string | null;
+  email: string | null;
+  city: string | null;
+  uf: string | null;
+  roleTags: string[];
+  createdAt: string;
+}
+
+export interface RenaveStockVehicleApi {
+  id: string;
+  vinChassi: string;
+  plate: string;
+  renavam: string;
+  brand: string;
+  model: string;
+  version: string | null;
+  yearFab: number;
+  yearModel: number;
+  color: string;
+  odometerKm: number;
+  crvNumber: string | null;
+  crvType: 'DIGITAL' | 'PAPEL';
+  crvSecurityCode: string | null;
+  uf: string;
+  stockState: string;
+  renaveAnnotation: string | null;
+  aptitudeStatus: 'NAO_CONSULTADA' | 'APTO' | 'BLOQUEADO_DEBITO' | 'BLOQUEADO_RESTRICAO';
+  aptitudeNotes: string | null;
+  aptitudeCheckedAt: string | null;
+  entryTitle: string | null;
+  sellerPersonId: string | null;
+  buyerPersonId: string | null;
+  purchaseValueCents: number;
+  prepCostCents: number;
+  saleValueCents: number | null;
+  nfeEntryNumber: string | null;
+  nfeEntryKey: string | null;
+  nfeExitNumber: string | null;
+  nfeExitKey: string | null;
+  hasActiveGravame: boolean;
+  hasOpenDebts: boolean;
+  renaveStockCode: string | null;
+  renaveEntryProtocol: string | null;
+  renaveExitProtocol: string | null;
+  newCrvIssuedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RenaveOperationApi {
+  id: string;
+  stockVehicleId: string;
+  idempotencyKey: string;
+  operationType: string;
+  legalTitle: string | null;
+  providerId: string;
+  status: string;
+  operationValueCents: number;
+  nfeNumber: string | null;
+  nfeKey: string | null;
+  protocolId: string | null;
+  httpStatus: number | null;
+  errorMessageUser: string | null;
+  operatorUserId: string;
+  attempts: number;
+  occurredAt: string;
+}
+
+export interface RenaveUfFeeConfigApi {
+  uf: string;
+  serproOpFeeCents: number | null;
+  integratorFeeCents: number | null;
+  detranTransferFeeCents: number | null;
+  requiresLocalInspection: boolean;
+  localNotes: string | null;
+  sourceReference: string | null;
+  verifiedAt: string | null;
+}
+
+export interface RenaveDealerOverviewApi {
+  pilotUf: string;
+  kpis: {
+    emAvaliacao: number;
+    emEstoque: number;
+    estoqueVinculado: number;
+    vendidosAguardandoCrv: number;
+    baixadosCrvEmitido: number;
+    operacoesPendentesOuCritica: number;
+    divergenciasConciliacao: number;
+    valorEstoqueCents: number;
+    margemRealizadaCents: number;
+  };
+  onboardingChecklist: Array<{
+    id: string;
+    label: string;
+    ok: boolean;
+    detail: string;
+  }>;
+  vehicles: RenaveStockVehicleApi[];
+  people: RenaveDealerPersonApi[];
+  operations: RenaveOperationApi[];
+  divergences: Array<{
+    stockVehicleId: string;
+    plate: string;
+    vinChassi: string;
+    severity: 'CRITICAL' | 'WARNING';
+    code: string;
+    message: string;
+  }>;
+  ufFeeConfig: RenaveUfFeeConfigApi;
+}
+
+async function renaveDealerRequest<T>(
+  authToken: string,
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Erro na operacao RENAVE (${res.status})`);
+  }
+  return data;
+}
+
+export function fetchRenaveDealerOverviewApi(authToken: string) {
+  return renaveDealerRequest<RenaveDealerOverviewApi>(authToken, '/api/v1/renave-dealer/overview');
+}
+
+export function upsertRenaveDealerPersonApi(
+  authToken: string,
+  payload: {
+    personType: 'PF' | 'PJ';
+    document: string;
+    fullName: string;
+    phone?: string | null;
+    email?: string | null;
+    city?: string | null;
+    uf?: string | null;
+    roleTags?: string[];
+  },
+) {
+  return renaveDealerRequest<RenaveDealerPersonApi>(authToken, '/api/v1/renave-dealer/people', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createRenaveStockVehicleApi(
+  authToken: string,
+  payload: {
+    vinChassi: string;
+    plate: string;
+    renavam: string;
+    brand: string;
+    model: string;
+    version?: string | null;
+    yearFab: number;
+    yearModel: number;
+    color?: string;
+    odometerKm?: number;
+    crvNumber?: string | null;
+    crvType?: 'DIGITAL' | 'PAPEL';
+    crvSecurityCode?: string | null;
+    uf?: string;
+    purchaseValueCents?: number;
+    prepCostCents?: number;
+  },
+) {
+  return renaveDealerRequest<RenaveStockVehicleApi>(authToken, '/api/v1/renave-dealer/vehicles', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function runRenaveAptitudeApi(
+  authToken: string,
+  vehicleId: string,
+  payload: { hasOpenDebts?: boolean; hasActiveGravame?: boolean; notes?: string },
+) {
+  return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; operation: RenaveOperationApi }>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/aptitude`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export function submitRenaveEntryApi(
+  authToken: string,
+  vehicleId: string,
+  payload: {
+    entryMode: 'USADO_TERCEIRO' | 'VEICULO_PROPRIO';
+    sellerPersonId?: string | null;
+    purchaseValueCents: number;
+    prepCostCents?: number;
+    nfeEntryNumber?: string | null;
+    nfeEntryKey?: string | null;
+    idempotencyKey?: string;
+  },
+) {
+  return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; operation: RenaveOperationApi }>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/entry`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export function submitRenaveSaleExitApi(
+  authToken: string,
+  vehicleId: string,
+  payload: {
+    buyerPersonId: string;
+    saleValueCents: number;
+    nfeExitNumber: string;
+    nfeExitKey: string;
+    crvNumber?: string | null;
+    crvSecurityCode?: string | null;
+    idempotencyKey?: string;
+  },
+) {
+  return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; operation: RenaveOperationApi }>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/sale-exit`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export function confirmRenaveNewCrvApi(authToken: string, vehicleId: string) {
+  return renaveDealerRequest<RenaveStockVehicleApi>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/confirm-crv`,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export function flagRenaveLinkedStockApi(authToken: string, vehicleId: string, reason: string) {
+  return renaveDealerRequest<RenaveStockVehicleApi>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/flag-linked`,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
+}
+
+export function updateRenaveUfFeesApi(authToken: string, payload: RenaveUfFeeConfigApi) {
+  return renaveDealerRequest<RenaveUfFeeConfigApi>(authToken, '/api/v1/renave-dealer/uf-fees', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchRenaveElectronicBookApi(authToken: string) {
+  return renaveDealerRequest<Record<string, unknown>>(
+    authToken,
+    '/api/v1/renave-dealer/electronic-book',
+  );
 }

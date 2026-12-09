@@ -377,16 +377,27 @@ export function LoginBladeView({
       {/* Minimal Top Bar */}
       <header className="relative z-20 w-full max-w-[1120px] mx-auto flex items-center justify-between gap-3">
         <div className="inline-flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#0C1114] border border-[#68ACBF]/35 flex items-center justify-center shadow-[0_8px_22px_-8px_rgba(4,124,148,0.75)]">
-            <SoftHamEmblem size={26} variant="sculpted" />
-          </div>
+          <img
+            src="/frotas360-icon.png"
+            alt="Frotas 360"
+            className="w-9 h-9 rounded-[9px] shrink-0 shadow-[0_8px_22px_-6px_rgba(0,216,255,0.45)]"
+          />
+          <span
+            className="h-6 w-px bg-gradient-to-b from-transparent via-[#00D8FF]/70 to-transparent"
+            aria-hidden="true"
+          />
           <div className="flex flex-col leading-none">
-            <span className="text-[15px] font-bold tracking-[-0.025em] text-[var(--text-primary)]">
+            <span className="text-[10px] font-medium tracking-[0.06em] text-[var(--text-secondary)]">
               SoftHam
             </span>
-            <span className="mt-0.5 font-data text-[10px] font-bold tracking-[0.16em] text-[#047C94] dark:text-[#68ACBF]">
-              FROTAS 360°
-            </span>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className="text-[17px] font-bold tracking-[-0.03em] text-[var(--text-primary)]">
+                Frotas
+              </span>
+              <span className="text-[17px] font-bold tracking-[-0.03em] text-[#047C94] dark:text-[#00D4FF]">
+                360
+              </span>
+            </div>
           </div>
         </div>
 
@@ -852,19 +863,13 @@ export function LoginBladeView({
                   transition: 'opacity 0.28s ease',
                 }}
               >
-                {/* Top Brand Mark */}
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-[#0C1114]/90 border border-[#68ACBF]/45 flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(104,172,191,0.55)]">
-                    <SoftHamEmblem size={30} variant="sculpted" />
-                  </div>
-                  <div className="leading-none">
-                    <p className="text-sm font-bold tracking-[0.14em] uppercase text-[#FDFEFF]">
-                      SOFTHAM
-                    </p>
-                    <p className="mt-1 font-data text-[10px] font-bold tracking-[0.18em] text-[#68ACBF]">
-                      FROTAS 360°
-                    </p>
-                  </div>
+                {/* Official Neon Brand Banner */}
+                <div className="rounded-xl overflow-hidden border border-[#00D4FF]/25 bg-[#020A0E] shadow-[0_12px_32px_-12px_rgba(0,212,255,0.35)]">
+                  <img
+                    src="/frotas360-banner.png"
+                    alt="SoftHam Frotas 360"
+                    className="w-full h-auto block object-cover"
+                  />
                 </div>
 
                 {/* Editorial Value Headline */}

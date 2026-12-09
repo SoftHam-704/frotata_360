@@ -9,9 +9,10 @@ interface SoftHamEmblemProps {
 }
 
 /**
- * SoftHam Frotas 360 — Official Sculpted S-360 Orbital Ribbon Mark
- * Interlocking continuous highway / 360° radar loop forming a stylized "S"
- * inside an unbroken circular orbital ring.
+ * Frotas 360 — Emblema Oficial (Opção B aprovada)
+ * Anel orbital 360° com arcos externos opostos em branco puro (#FDFEFF),
+ * fita escultural em azul petróleo/ciano (#033744 / #047C94) e letra "F"
+ * geométrica integrada em ciano luminoso (#68ACBF).
  */
 export function SoftHamEmblem({
   size = 36,
@@ -19,9 +20,8 @@ export function SoftHamEmblem({
   className = '',
 }: SoftHamEmblemProps) {
   const uid = useId().replace(/:/g, '');
-  const upperGrad = `sh-upper-${uid}`;
-  const lowerGrad = `sh-lower-${uid}`;
-  const rimGrad = `sh-rim-${uid}`;
+  const cyanRibbonGrad = `f360-cyan-${uid}`;
+  const darkRibbonGrad = `f360-dark-${uid}`;
 
   if (variant === 'wireframe') {
     return (
@@ -34,35 +34,14 @@ export function SoftHamEmblem({
         className={className}
         aria-hidden="true"
       >
-        <defs>
-          <linearGradient id={rimGrad} x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FDFEFF" />
-            <stop offset="55%" stopColor="#68ACBF" />
-            <stop offset="100%" stopColor="#047C94" />
-          </linearGradient>
-        </defs>
-        {/* Outer continuous 360 orbital loop */}
+        <circle cx="32" cy="32" r="26" stroke="#FDFEFF" strokeWidth="2.2" strokeOpacity="0.9" />
+        <circle cx="32" cy="32" r="19" stroke="#68ACBF" strokeWidth="1.8" strokeDasharray="34 14" />
         <path
-          d="M44.5 11.5C39.2 7.8 32.3 6.8 25.6 9.1C15.1 12.7 9.5 24.1 13.1 34.6C15.5 41.6 21.8 46.2 28.8 47"
-          stroke={`url(#${rimGrad})`}
-          strokeWidth="2.4"
-          strokeLinecap="round"
+          d="M24 47V22L29 17H45L41 24H30V30H41L38 36H30V47H24Z"
+          stroke="#68ACBF"
+          strokeWidth="2.2"
+          strokeLinejoin="round"
         />
-        <path
-          d="M19.5 52.5C24.8 56.2 31.7 57.2 38.4 54.9C48.9 51.3 54.5 39.9 50.9 29.4C48.5 22.4 42.2 17.8 35.2 17"
-          stroke={`url(#${rimGrad})`}
-          strokeWidth="2.4"
-          strokeLinecap="round"
-        />
-        {/* Sculptural interlocking S-curve core */}
-        <path
-          d="M43 19.5C39.5 16.5 33.4 15.8 27.6 18.2C21.2 20.8 18.8 27.2 24.5 30.8C29.4 33.9 37.8 33.4 41.8 37.2C45.8 41 42.9 47.6 35.6 49.4C29.6 50.9 23.4 49.4 20 45.8"
-          stroke="#FDFEFF"
-          strokeWidth="2.6"
-          strokeLinecap="round"
-        />
-        {/* Precision telemetry node */}
-        <circle cx="45.5" cy="18.5" r="2.6" fill="#68ACBF" />
       </svg>
     );
   }
@@ -79,19 +58,18 @@ export function SoftHamEmblem({
         aria-hidden="true"
       >
         <path
-          d="M46.2 13.8C40.1 7.6 29.8 6.4 21.8 11.4C13.6 16.5 10.6 26.8 14.8 35.4C17.4 40.7 22.8 44.1 28.7 44.6C25.5 41.5 23.8 37.2 24.4 32.7C25.1 27.5 29.5 23.8 34.9 23.8C39.5 23.8 43.3 25.9 46.2 29.2C49.6 24.4 49.8 17.5 46.2 13.8Z"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M32 5C17.088 5 5 17.088 5 32C5 46.912 17.088 59 32 59C46.912 59 59 46.912 59 32C59 17.088 46.912 5 32 5ZM32 13C21.507 13 13 21.507 13 32C13 42.493 21.507 51 32 51C42.493 51 51 42.493 51 32C51 21.507 42.493 13 32 13Z"
           fill="currentColor"
+          fillOpacity="0.88"
         />
-        <path
-          d="M17.8 50.2C23.9 56.4 34.2 57.6 42.2 52.6C50.4 47.5 53.4 37.2 49.2 28.6C46.6 23.3 41.2 19.9 35.3 19.4C38.5 22.5 40.2 26.8 39.6 31.3C38.9 36.5 34.5 40.2 29.1 40.2C24.5 40.2 20.7 38.1 17.8 34.8C14.4 39.6 14.2 46.5 17.8 50.2Z"
-          fill="currentColor"
-          fillOpacity="0.72"
-        />
+        <path d="M23 48V22.5L29 17H45.5L41.5 24.5H30.5V30H41L38 36.5H30.5V48H23Z" fill="currentColor" />
       </svg>
     );
   }
 
-  // Default: Sculpted Dimensional Obsidian-Petrol-PureWhite Ribbon Emblem
+  // Default: Emblema Oficial Frotas 360 (Opção B)
   return (
     <svg
       width={size}
@@ -103,88 +81,67 @@ export function SoftHamEmblem({
       aria-hidden="true"
     >
       <defs>
-        <linearGradient id={upperGrad} x1="12" y1="10" x2="50" y2="42" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FDFEFF" />
-          <stop offset="48%" stopColor="#9CB9C1" />
-          <stop offset="85%" stopColor="#047C94" />
-          <stop offset="100%" stopColor="#033744" />
-        </linearGradient>
-        <linearGradient id={lowerGrad} x1="52" y1="54" x2="14" y2="22" gradientUnits="userSpaceOnUse">
+        <linearGradient id={cyanRibbonGrad} x1="10" y1="54" x2="54" y2="10" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#033744" />
-          <stop offset="38%" stopColor="#047C94" />
-          <stop offset="76%" stopColor="#68ACBF" />
-          <stop offset="100%" stopColor="#FDFEFF" />
+          <stop offset="48%" stopColor="#047C94" />
+          <stop offset="100%" stopColor="#0693B0" />
         </linearGradient>
-        <linearGradient id={rimGrad} x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FDFEFF" stopOpacity="0.65" />
-          <stop offset="50%" stopColor="#68ACBF" stopOpacity="0.3" />
-          <stop offset="100%" stopColor="#047C94" stopOpacity="0.55" />
+        <linearGradient id={darkRibbonGrad} x1="8" y1="12" x2="56" y2="52" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#047C94" />
+          <stop offset="100%" stopColor="#033744" />
         </linearGradient>
       </defs>
 
-      {/* Subtle 360 precision orbital hairline */}
-      <circle
-        cx="32"
-        cy="32"
-        r="27.5"
-        stroke={`url(#${rimGrad})`}
-        strokeWidth="1"
-        strokeDasharray="2 3.5"
-      />
-
-      {/* Lower interlocking Petrol-to-Cyan ribbon */}
+      {/* Base orbital petrol/cyan ring */}
       <path
-        d="M17.2 49.4C23.6 56.1 34.4 57.5 42.9 52.3C51.6 47 54.8 36 50.3 26.8C47.5 21.1 41.8 17.5 35.4 17C38.9 20.3 40.7 25 40 29.8C39.2 35.4 34.5 39.4 28.7 39.4C23.8 39.4 19.8 37.2 16.8 33.7C13.3 38.7 13.4 45.4 17.2 49.4Z"
-        fill={`url(#${lowerGrad})`}
+        d="M32 5.5C46.636 5.5 58.5 17.364 58.5 32C58.5 46.636 46.636 58.5 32 58.5C17.364 58.5 5.5 46.636 5.5 32C5.5 17.364 17.364 5.5 32 5.5ZM32 14.5C22.335 14.5 14.5 22.335 14.5 32C14.5 41.665 22.335 49.5 32 49.5C41.665 49.5 49.5 41.665 49.5 32C49.5 22.335 41.665 14.5 32 14.5Z"
+        fill={`url(#${cyanRibbonGrad})`}
       />
 
-      {/* Upper interlocking PureWhite-to-Teal ribbon */}
+      {/* Deep petrol inner shadow sweep for dimensional ribbon fold */}
       <path
-        d="M46.8 14.6C40.4 7.9 29.6 6.5 21.1 11.7C12.4 17 9.2 28 13.7 37.2C16.5 42.9 22.2 46.5 28.6 47C25.1 43.7 23.3 39 24 34.2C24.8 28.6 29.5 24.6 35.3 24.6C40.2 24.6 44.2 26.8 47.2 30.3C50.7 25.3 50.6 18.6 46.8 14.6Z"
-        fill={`url(#${upperGrad})`}
+        d="M14.5 32C14.5 22.335 22.335 14.5 32 14.5C36.8 14.5 41.1 16.4 44.3 19.5L49.8 14C45.2 9.4 38.9 6.5 32 6.5C17.9 6.5 6.5 17.9 6.5 32H14.5Z"
+        fill={`url(#${darkRibbonGrad})`}
+        fillOpacity="0.65"
       />
 
-      {/* Crisp center specular separation highlight */}
+      {/* Opposing Pure White (#FDFEFF) Outer Crescent Arc — Top-Left */}
       <path
-        d="M24.2 33.6C25.2 28.2 29.8 24.6 35.3 24.6C39.2 24.6 42.6 26.1 45.2 28.5"
-        stroke="#FDFEFF"
-        strokeOpacity="0.65"
-        strokeWidth="1.1"
-        strokeLinecap="round"
+        d="M6.2 35.5C5.2 21.8 15.2 8.8 29.4 5.8C35.2 4.6 41.2 5.9 45.8 9.1C39.2 7.8 31.6 9.3 24.4 13.7C15.8 19.0 9.6 27.2 6.2 35.5Z"
+        fill="#FDFEFF"
       />
 
-      {/* Active compliance beacon point on outer orbit */}
-      <circle cx="51.2" cy="13.2" r="2.4" fill="#68ACBF" />
-      <circle cx="51.2" cy="13.2" r="1.1" fill="#FDFEFF" />
+      {/* Opposing Pure White (#FDFEFF) Outer Crescent Arc — Bottom-Right */}
+      <path
+        d="M57.8 28.5C58.8 42.2 48.8 55.2 34.6 58.2C28.8 59.4 22.8 58.1 18.2 54.9C24.8 56.2 32.4 54.7 39.6 50.3C48.2 45.0 54.4 36.8 57.8 28.5Z"
+        fill="#FDFEFF"
+      />
+
+      {/* Stylized Geometric "F" — Vertical Stem seamlessly anchored into lower ribbon */}
+      <path d="M23.5 55.5V27.5L30.8 27.5V57.5C28.2 57.2 25.8 56.5 23.5 55.5Z" fill="#047C94" />
+      <path d="M23.5 38.5V27.5H30.8V38.5H23.5Z" fill="#033744" fillOpacity="0.45" />
+
+      {/* Stylized Geometric "F" — Upper Slanted Bar (#68ACBF) */}
+      <path d="M23.5 27.5L30.2 19.5H47.2L43.2 27.5H23.5Z" fill="#68ACBF" />
+
+      {/* Stylized Geometric "F" — Middle Bar (#68ACBF) */}
+      <path d="M23.5 39.2L29.6 32.2H42.4L39.0 39.2H23.5Z" fill="#68ACBF" />
     </svg>
   );
 }
 
 /**
- * Clean downloadable standalone SVG string for brand kit export
+ * Clean downloadable standalone SVG string for brand kit export (Opção B — Frotas 360)
  */
-export const SOFTHAM_LOGO_SVG_EXPORT = `<svg width="320" height="80" viewBox="0 0 320 80" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <rect width="320" height="80" rx="16" fill="#0C1114"/>
-  <defs>
-    <linearGradient id="u" x1="20" y1="16" x2="58" y2="50" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FDFEFF"/>
-      <stop offset="48%" stop-color="#9CB9C1"/>
-      <stop offset="85%" stop-color="#047C94"/>
-      <stop offset="100%" stop-color="#033744"/>
-    </linearGradient>
-    <linearGradient id="l" x1="60" y1="62" x2="22" y2="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#033744"/>
-      <stop offset="38%" stop-color="#047C94"/>
-      <stop offset="76%" stop-color="#68ACBF"/>
-      <stop offset="100%" stop-color="#FDFEFF"/>
-    </linearGradient>
-  </defs>
+export const SOFTHAM_LOGO_SVG_EXPORT = `<svg width="300" height="80" viewBox="0 0 300 80" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="300" height="80" rx="16" fill="#0C1114"/>
   <g transform="translate(14,8)">
-    <circle cx="32" cy="32" r="27.5" stroke="#68ACBF" stroke-opacity="0.4" stroke-width="1" stroke-dasharray="2 3.5"/>
-    <path d="M17.2 49.4C23.6 56.1 34.4 57.5 42.9 52.3C51.6 47 54.8 36 50.3 26.8C47.5 21.1 41.8 17.5 35.4 17C38.9 20.3 40.7 25 40 29.8C39.2 35.4 34.5 39.4 28.7 39.4C23.8 39.4 19.8 37.2 16.8 33.7C13.3 38.7 13.4 45.4 17.2 49.4Z" fill="url(#l)"/>
-    <path d="M46.8 14.6C40.4 7.9 29.6 6.5 21.1 11.7C12.4 17 9.2 28 13.7 37.2C16.5 42.9 22.2 46.5 28.6 47C25.1 43.7 23.3 39 24 34.2C24.8 28.6 29.5 24.6 35.3 24.6C40.2 24.6 44.2 26.8 47.2 30.3C50.7 25.3 50.6 18.6 46.8 14.6Z" fill="url(#u)"/>
-    <circle cx="51.2" cy="13.2" r="2.4" fill="#68ACBF"/>
+    <path d="M32 5.5C46.636 5.5 58.5 17.364 58.5 32C58.5 46.636 46.636 58.5 32 58.5C17.364 58.5 5.5 46.636 5.5 32C5.5 17.364 17.364 5.5 32 5.5ZM32 14.5C22.335 14.5 14.5 22.335 14.5 32C14.5 41.665 22.335 49.5 32 49.5C41.665 49.5 49.5 41.665 49.5 32C49.5 22.335 41.665 14.5 32 14.5Z" fill="#047C94"/>
+    <path d="M6.2 35.5C5.2 21.8 15.2 8.8 29.4 5.8C35.2 4.6 41.2 5.9 45.8 9.1C39.2 7.8 31.6 9.3 24.4 13.7C15.8 19.0 9.6 27.2 6.2 35.5Z" fill="#FDFEFF"/>
+    <path d="M57.8 28.5C58.8 42.2 48.8 55.2 34.6 58.2C28.8 59.4 22.8 58.1 18.2 54.9C24.8 56.2 32.4 54.7 39.6 50.3C48.2 45.0 54.4 36.8 57.8 28.5Z" fill="#FDFEFF"/>
+    <path d="M23.5 55.5V27.5H30.8V57.5C28.2 57.2 25.8 56.5 23.5 55.5Z" fill="#047C94"/>
+    <path d="M23.5 27.5L30.2 19.5H47.2L43.2 27.5H23.5Z" fill="#68ACBF"/>
+    <path d="M23.5 39.2L29.6 32.2H42.4L39.0 39.2H23.5Z" fill="#68ACBF"/>
   </g>
-  <text x="90" y="39" fill="#FDFEFF" font-family="Satoshi, Plus Jakarta Sans, sans-serif" font-weight="700" font-size="22" letter-spacing="-0.6">SoftHam</text>
-  <text x="90" y="57" fill="#68ACBF" font-family="JetBrains Mono, monospace" font-weight="700" font-size="11.5" letter-spacing="2.4">FROTAS 360°</text>
+  <text x="92" y="49" fill="#FDFEFF" font-family="Satoshi, Plus Jakarta Sans, sans-serif" font-weight="700" font-size="28" letter-spacing="-0.6">Frotas <tspan fill="#68ACBF">360</tspan></text>
 </svg>`;
