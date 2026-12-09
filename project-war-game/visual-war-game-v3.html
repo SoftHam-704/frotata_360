@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>War Game v3 — Cadastro e Nichos</title>
+<style>
+  :root {
+    --bg: #F4F7F8; --surface: #FFFFFF; --ink: #0C1114; --muted: #4F666D;
+    --line: #D5E0E3; --petrol: #033744; --teal: #047C94; --tint: #E6F2F5;
+    --ok: #0F8A5F; --warn: #B45309; --crit: #B91C1C;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #010101; --surface: #0C1114; --ink: #FDFEFF; --muted: #9CB9C1;
+      --line: #1E2F35; --petrol: #68ACBF; --teal: #68ACBF; --tint: #0F2229;
+      --ok: #10B981; --warn: #F59E0B; --crit: #EF4444;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 Satoshi, Inter, system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
+  h2 { font-size: 18px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--teal); }
+  p { margin: 0 0 12px; max-width: 72ch; }
+  .sub { color: var(--muted); margin-bottom: 24px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  .card p, .card li { font-size: 14px; color: var(--muted); }
+  .card ul { margin: 0; padding-left: 18px; }
+  .num { font: 700 26px/1 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--teal); }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+  .crit { color: var(--crit); } .warn { color: var(--warn); } .ok { color: var(--ok); }
+  .wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  th { background: var(--tint); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { font-weight: 700; white-space: nowrap; }
+  .flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0 4px; }
+  .step { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--teal);
+    border-radius: 8px; padding: 8px 12px; font-size: 13px; flex: 1 1 110px; }
+  .step b { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .gate { border-left-color: var(--warn); background: var(--tint); }
+  .next { background: var(--tint); border: 1px solid var(--teal); border-radius: 10px; padding: 16px 18px; margin-top: 12px; }
+  code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .92em; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>War Game v3 — Cadastro da Empresa e Seletor de Nicho</h1>
+  <p class="sub">SoftHam Frotas 360 · 09/12/2026 · Metade 1 (planejamento). Nada foi executado: nenhum código, banco, migration ou deploy foi alterado.</p>
+
+  <div class="grid">
+    <div class="card"><div class="num">6</div><p>campos na tela de Configurações atual. Dois deles não têm efeito em tela alguma.</p></div>
+    <div class="card"><div class="num">1</div><p>rota do servidor confere o papel do usuário. As demais aceitam qualquer usuário logado.</p></div>
+    <div class="card"><div class="num">0</div><p>tags git. Cerca de 3.300 linhas do módulo Garagem estão fora do repositório.</p></div>
+    <div class="card"><div class="num">12</div><p>decisões da direção (D-13 a D-24) separam este plano da execução.</p></div>
+  </div>
+
+  <h2>Três coisas a resolver antes de construir</h2>
+  <div class="grid">
+    <div class="card"><span class="tag crit">Crítico</span><h3>Versão boa sem proteção</h3><p>A tag de baseline decidida no v2 (D-12) nunca foi criada. Retomada como D-22.</p></div>
+    <div class="card"><span class="tag crit">Crítico</span><h3>Papéis não conferidos</h3><p>Um operador consegue enviar ou revogar o certificado e criar administradores. O formulário novo concentra esses poderes.</p></div>
+    <div class="card"><span class="tag warn">Alto</span><h3>Rede de testes furada</h3><p>Os testes de configurações e de garagem estão fora do <code>pnpm test</code>. Nenhum teste usa PostgreSQL real.</p></div>
+  </div>
+
+  <h2>O formulário proposto, em cinco abas</h2>
+  <div class="grid">
+    <div class="card"><h3>1 · Empresa</h3><ul><li>CNPJ (somente leitura)</li><li>Razão social, nome fantasia</li><li>Inscrições estadual e municipal</li><li>Regime tributário</li><li>CNAE principal e secundários</li></ul></div>
+    <div class="card"><h3>2 · Endereço e contatos</h3><ul><li>CEP com preenchimento</li><li>Endereço completo e UF</li><li>Telefone, WhatsApp, e-mails</li><li>Responsável legal</li></ul></div>
+    <div class="card"><h3>3 · Certificado digital</h3><ul><li>Situação e validade do e-CNPJ A1</li><li>Envio de .pfx com senha</li><li>Conferência contra o CNPJ</li><li>Revogação em dois passos</li></ul></div>
+    <div class="card"><h3>4 · Nicho de mercado</h3><ul><li>Um ou mais nichos, um principal</li><li>Prévia do que muda antes de salvar</li><li>Oculta módulos, nunca apaga</li></ul></div>
+    <div class="card"><h3>5 · Parâmetros do nicho</h3><ul><li>Integradora, Credencia, emissor de NF-e</li><li>Taxas por UF</li><li>Atalhos de alertas e WhatsApp</li></ul></div>
+  </div>
+  <p style="margin-top:12px">No topo, uma barra de prontidão mostra quantos pré-requisitos do nicho estão atendidos e qual falta.</p>
+
+  <h2>O que cada nicho muda</h2>
+  <p>Regra de entrada no catálogo: um nicho só existe se mudar pelo menos um destes seis pontos.</p>
+  <div class="wrap"><table>
+    <tr><th>Ponto</th><th>Revenda de usados</th><th>Concessionária</th><th>Frota e transportadora</th></tr>
+    <tr><td>Módulos</td><td>Garagem &amp; Vendas; Documentação &amp; RENAVE</td><td>Os mesmos; zero-quilômetro sinalizado como indisponível</td><td>Operação Executiva; Cadastros; Desmobilização</td></tr>
+    <tr><td>Tela inicial</td><td>Painel da Garagem</td><td>Painel da Garagem</td><td>Torre de Controle 360°</td></tr>
+    <tr><td>Rotas no servidor</td><td>Garagem liberada</td><td>Garagem liberada</td><td>Frota liberada; garagem responde 403</td></tr>
+    <tr><td>CNAE principal</td><td>Lista de usados e consignação</td><td>Lista de novos</td><td>Sem exigência</td></tr>
+    <tr><td>Pré-requisitos</td><td>CNAE, certificado, UF, integradora, Credencia</td><td>Os mesmos, mais marca representada</td><td>Certificado, WhatsApp, 1 veículo e 1 motorista</td></tr>
+    <tr><td>Vocabulário</td><td>Estoque, pátio, cliente</td><td>Estoque, pátio, cliente</td><td>Frota, veículo, motorista</td></tr>
+  </table></div>
+
+  <h2>Caminho crítico</h2>
+  <div class="flow">
+    <div class="step gate"><b>Gate</b>D-13 a D-24 aprovadas</div>
+    <div class="step"><b>N0</b>Baseline e testes</div>
+    <div class="step"><b>N1</b>Papéis no servidor</div>
+    <div class="step"><b>N2</b>Migration 010</div>
+    <div class="step"><b>N3</b>Catálogo de nichos</div>
+    <div class="step"><b>N4</b>API</div>
+    <div class="step"><b>N5</b>Formulário</div>
+    <div class="step"><b>N6</b>Empresas e demos</div>
+    <div class="step"><b>N7</b>Auditoria</div>
+    <div class="step gate"><b>Gate</b>"pode" para deploy</div>
+  </div>
+  <p>Cada fase termina com relatório, ledger atualizado e parada. N1, N2, N4 e N7 passam por auditoria adversarial.</p>
+
+  <h2>Riscos que mais pesam</h2>
+  <div class="wrap"><table>
+    <tr><th>Código</th><th>Risco</th><th>Impacto</th><th>Como se detecta</th></tr>
+    <tr><td>R-33</td><td>Perder o trabalho não commitado ou commitar código quebrado como versão boa</td><td class="crit">Crítico</td><td>Compilação, build e testes antes do commit</td></tr>
+    <tr><td>R-35</td><td>Rota sensível sem checagem de papel</td><td class="crit">Crítico</td><td>Teste com operador em todas as rotas sensíveis</td></tr>
+    <tr><td>R-36</td><td>Certificado de outro CNPJ aceito; senha em log</td><td class="crit">Crítico</td><td>Teste com certificado divergente; busca da senha nos logs</td></tr>
+    <tr><td>R-38</td><td>Nichos e perfil antigo divergem e a guarda libera rota errada</td><td class="crit">Crítico</td><td>Restrição no banco e teste de derivação</td></tr>
+    <tr><td>R-41</td><td>Migration aplicada à mão na nuvem, sem registro nem reversão</td><td class="crit">Crítico</td><td>Tabela de migrations; reversão testada</td></tr>
+    <tr><td>R-37</td><td>Trocar o nicho e o usuário achar que perdeu dados</td><td class="warn">Alto</td><td>Prévia de impacto; teste com pendência</td></tr>
+    <tr><td>R-44</td><td>Nicho entra no catálogo sem mudar nada</td><td class="warn">Médio</td><td>Teste que compara os seis pontos</td></tr>
+    <tr><td>R-45</td><td>Vender concessionária com zero-quilômetro que não existe</td><td class="warn">Alto</td><td>Revisão dos textos de tela</td></tr>
+  </table></div>
+
+  <h2>Decisões da direção</h2>
+  <div class="wrap"><table>
+    <tr><th>ID</th><th>Decisão</th><th>Recomendação</th></tr>
+    <tr><td>D-13</td><td>Onde mora o cadastro</td><td>Estender o estabelecimento (<code>legal_entities</code>)</td></tr>
+    <tr><td>D-14</td><td>Catálogo e forma de seleção</td><td>Três nichos, seleção múltipla com um principal</td></tr>
+    <tr><td>D-15</td><td>Concessionária sem zero-quilômetro</td><td>Oferecer agora para seminovos, com o limite na tela</td></tr>
+    <tr><td>D-16</td><td>Lugar do certificado</td><td>Aba em Configurações, reaproveitando o cofre</td></tr>
+    <tr><td>D-17</td><td>Papéis antes do formulário</td><td>Sim, fase N1</td></tr>
+    <tr><td>D-18</td><td>Quem edita o quê</td><td>Só administrador edita</td></tr>
+    <tr><td>D-19</td><td>Preenchimento por CNPJ e CEP</td><td>Sim, editável e nunca bloqueante</td></tr>
+    <tr><td>D-20</td><td>Um estabelecimento ou vários</td><td>Um principal agora; filiais depois</td></tr>
+    <tr><td>D-21</td><td>Troca de nicho com dados</td><td>Permitir, ocultar sem apagar, bloquear com pendência</td></tr>
+    <tr><td>D-22</td><td>Commit e tag do estado atual</td><td>Sim, antes de tudo. Exige "pode"</td></tr>
+    <tr><td>D-23</td><td>Como aplicar migrations</td><td>Executor versionado com reversão</td></tr>
+    <tr><td>D-24</td><td>Porteiro compartilhado</td><td>Somente leitura; nenhuma escrita</td></tr>
+  </table></div>
+
+  <div class="next">
+    <strong>Próxima ação humana.</strong> Aprovar ou ajustar D-13 a D-24 em <code>ledger-v3-nichos.md</code>. Formato: <code>Aprovo D-13 a D-24 conforme recomendação (a). Registre no ledger. Não implemente ainda.</code> A D-22 é a primeira, porque protege o trabalho não commitado.
+  </div>
+
+  <footer>Documentos: <code>RELATORIO-GERENTE-v3.md</code> · <code>war-games/war-game-v3-cadastro-empresa-e-nichos.md</code> · <code>ledger-v3-nichos.md</code> · <code>success-v3-nichos.md</code>. As versões v1 e v2 permanecem intactas.</footer>
+</main>
+</body>
+</html>

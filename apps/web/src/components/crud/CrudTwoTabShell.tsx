@@ -66,7 +66,11 @@ interface CrudTwoTabShellProps<T extends { id: string }> {
   editingSubtitle: string;
   onCreateNew: () => void;
   onEditRow: (row: T) => void;
-  onDeleteRow: (row: T) => void;
+  onDeleteRow?: (row: T) => void;
+  renderRowActions?: (row: T) => React.ReactNode;
+  extraHeaderActions?: React.ReactNode;
+  hideSaveActions?: boolean;
+  saving?: boolean;
   onCancelForm: () => void;
   onSaveForm: (mode: 'save' | 'save-and-new') => void;
   exportFileName: string;
@@ -108,6 +112,10 @@ export function CrudTwoTabShell<T extends { id: string }>({
   onCreateNew,
   onEditRow,
   onDeleteRow,
+  renderRowActions,
+  extraHeaderActions,
+  hideSaveActions = false,
+  saving = false,
   onCancelForm,
   onSaveForm,
   exportFileName,
@@ -291,6 +299,7 @@ export function CrudTwoTabShell<T extends { id: string }>({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            {extraHeaderActions}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -651,6 +660,7 @@ export function CrudTwoTabShell<T extends { id: string }>({
                                 </div>
                               ) : (
                                 <div className="inline-flex items-center justify-end gap-1.5">
+                                  {renderRowActions?.(row)}
                                   <button
                                     type="button"
                                     title={`Editar ${entitySingular}`}
@@ -660,15 +670,17 @@ export function CrudTwoTabShell<T extends { id: string }>({
                                   >
                                     <Pencil className="w-3.5 h-3.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    title={`Excluir ${entitySingular}`}
-                                    aria-label={`Excluir ${entitySingular}`}
-                                    onClick={() => setConfirmDeleteId(row.id)}
-                                    className="h-8 w-8 rounded-lg bg-[var(--bg-surface-elevated)] hover:bg-[#EF4444]/15 text-[var(--text-muted)] hover:text-[var(--status-critical)] border border-[var(--border-subtle)] hover:border-[var(--status-critical-border)] inline-flex items-center justify-center transition-colors cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {onDeleteRow && (
+                                    <button
+                                      type="button"
+                                      title={`Excluir ${entitySingular}`}
+                                      aria-label={`Excluir ${entitySingular}`}
+                                      onClick={() => setConfirmDeleteId(row.id)}
+                                      className="h-8 w-8 rounded-lg bg-[var(--bg-surface-elevated)] hover:bg-[#EF4444]/15 text-[var(--text-muted)] hover:text-[var(--status-critical)] border border-[var(--border-subtle)] hover:border-[var(--status-critical-border)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -763,24 +775,28 @@ export function CrudTwoTabShell<T extends { id: string }>({
                   onClick={onCancelForm}
                   className="h-9 px-3.5 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] border border-[var(--border-subtle)] transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Cancelar
+                  {hideSaveActions ? 'Voltar à Listagem' : 'Cancelar'}
                 </button>
-                {!isEditing && (
+                {!hideSaveActions && !isEditing && (
                   <button
                     type="button"
+                    disabled={saving}
                     onClick={() => onSaveForm('save-and-new')}
-                    className="h-9 px-3.5 rounded-lg text-xs font-bold bg-[#033744] hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 transition-colors whitespace-nowrap cursor-pointer"
+                    className="h-9 px-3.5 rounded-lg text-xs font-bold bg-[#033744] hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                   >
                     Salvar e Novo
                   </button>
                 )}
-                <button
-                  type="submit"
-                  className="h-9 px-4 rounded-lg text-xs font-bold bg-[#047C94] hover:bg-[#058CA8] hover:border-[#68ACBF] hover:shadow-[0_0_16px_rgba(104,172,191,0.3)] text-[#FDFEFF] border border-[#047C94] inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                  Salvar {entitySingular}
-                </button>
+                {!hideSaveActions && (
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="h-9 px-4 rounded-lg text-xs font-bold bg-[#047C94] hover:bg-[#058CA8] hover:border-[#68ACBF] hover:shadow-[0_0_16px_rgba(104,172,191,0.3)] text-[#FDFEFF] border border-[#047C94] inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer disabled:opacity-50"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                    {saving ? 'Salvando...' : `Salvar ${entitySingular}`}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -794,24 +810,28 @@ export function CrudTwoTabShell<T extends { id: string }>({
                 onClick={onCancelForm}
                 className="h-9 px-4 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] transition-colors whitespace-nowrap cursor-pointer"
               >
-                Cancelar
+                {hideSaveActions ? 'Voltar à Listagem' : 'Cancelar'}
               </button>
-              {!isEditing && (
+              {!hideSaveActions && !isEditing && (
                 <button
                   type="button"
+                  disabled={saving}
                   onClick={() => onSaveForm('save-and-new')}
-                  className="h-9 px-4 rounded-lg text-xs font-bold bg-[#033744] hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 transition-colors whitespace-nowrap cursor-pointer"
+                  className="h-9 px-4 rounded-lg text-xs font-bold bg-[#033744] hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                 >
                   Salvar e Novo
                 </button>
               )}
-              <button
-                type="submit"
-                className="h-9 px-5 rounded-lg text-xs font-bold bg-[#047C94] hover:bg-[#058CA8] hover:border-[#68ACBF] hover:shadow-[0_0_16px_rgba(104,172,191,0.3)] text-[#FDFEFF] border border-[#047C94] inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                Salvar {entitySingular}
-              </button>
+              {!hideSaveActions && (
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="h-9 px-5 rounded-lg text-xs font-bold bg-[#047C94] hover:bg-[#058CA8] hover:border-[#68ACBF] hover:shadow-[0_0_16px_rgba(104,172,191,0.3)] text-[#FDFEFF] border border-[#047C94] inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                  {saving ? 'Salvando...' : `Salvar ${entitySingular}`}
+                </button>
+              )}
             </div>
           </motion.form>
         )}

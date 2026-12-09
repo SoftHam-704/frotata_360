@@ -13,6 +13,15 @@ project-war-game/
     war-game-v1.md           # Plano mestre executável da Fase 1 (Multas & Compliance da Frota)
 ```
 
+## Versões posteriores
+
+| Versão | Tema | Arquivos |
+|---|---|---|
+| v2 (2026-12-09) | Perfil duplo `FROTA` + `GARAGEM_RENAVE` | `war-games/war-game-v2-dual-profile-renave.md`, `ledger-v2-renave.md`, `success-v2-renave.md`, `visual-war-game-v2.html` |
+| v3 (2026-12-09) | Cadastro da empresa e seletor de nicho de mercado | `RELATORIO-GERENTE-v3.md` (ler primeiro), `war-games/war-game-v3-cadastro-empresa-e-nichos.md`, `ledger-v3-nichos.md`, `success-v3-nichos.md`, `visual-war-game-v3.html` |
+
+O v3 parte do código como está e não refaz o v2. Aguarda aprovação das decisões `D-13` a `D-24` antes de qualquer execução.
+
 ## Regras de Versionamento
 
 1. **Nunca sobrescrever uma versão boa.** Qualquer revisão futura relevante deve criar `war-game-v2.md`, `war-game-v3-approved.md`, etc.

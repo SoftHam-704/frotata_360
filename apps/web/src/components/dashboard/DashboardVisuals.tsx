@@ -5,7 +5,13 @@ import { MonthlyEconomyPoint, formatBRL } from '../../data/fleetData';
 /* ============================================================================
  * 1. Calibrated 220° Cockpit Arc Gauge — Índice de Saúde da Frota (0–100)
  * ============================================================================ */
-export function CockpitArcGauge({ score }: { score: number }) {
+export function CockpitArcGauge({
+  score,
+  subtitle = 'Regular · /100',
+}: {
+  score: number;
+  subtitle?: string;
+}) {
   const clamped = Math.max(0, Math.min(100, score));
   const size = 148;
   const cx = size / 2;
@@ -133,7 +139,7 @@ export function CockpitArcGauge({ score }: { score: number }) {
           {clamped}
         </span>
         <span className="mt-1 font-data text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--status-regular)]">
-          Regular · /100
+          {subtitle}
         </span>
       </div>
     </div>
@@ -143,9 +149,22 @@ export function CockpitArcGauge({ score }: { score: number }) {
 /* ============================================================================
  * 2. Smooth Cubic Bezier Executive Spline Chart (Hero Audited Economy)
  * ============================================================================ */
+export interface ExecutiveSplineLabels {
+  totalLabel?: string;
+  primaryLabel?: string;
+  secondaryLabel?: string;
+  toggleLabel?: string;
+  legendTotal?: string;
+  legendPrimary?: string;
+  legendOverlay?: string;
+  hint?: string;
+  ariaLabel?: string;
+}
+
 interface ExecutiveSplineChartProps {
   data: MonthlyEconomyPoint[];
   periodMultiplier?: number;
+  labels?: ExecutiveSplineLabels;
 }
 
 function buildSmoothSvgPath(points: { x: number; y: number }[]): string {
@@ -169,7 +188,19 @@ function buildSmoothSvgPath(points: { x: number; y: number }[]): string {
 export function ExecutiveSplineChart({
   data,
   periodMultiplier = 1,
+  labels,
 }: ExecutiveSplineChartProps) {
+  const lbl = {
+    totalLabel: labels?.totalLabel ?? 'Auditado',
+    primaryLabel: labels?.primaryLabel ?? 'SNE ≤7d',
+    secondaryLabel: labels?.secondaryLabel ?? 'NIC evitada',
+    toggleLabel: labels?.toggleLabel ?? 'Exposição NIC',
+    legendTotal: labels?.legendTotal ?? 'Economia Total Auditada',
+    legendPrimary: labels?.legendPrimary ?? 'Parcela SNE ≤7d',
+    legendOverlay: labels?.legendOverlay ?? 'Exposição NIC no mês',
+    hint: labels?.hint ?? 'Passe o cursor nos meses para auditar',
+    ariaLabel: labels?.ariaLabel ?? 'Evolução da economia real auditada nos últimos 6 meses',
+  };
   const [activeIdx, setActiveIdx] = useState<number>(data.length - 1);
   const [showNicExposure, setShowNicExposure] = useState<boolean>(true);
 
@@ -228,21 +259,21 @@ export function ExecutiveSplineChart({
             {selected.month}/2026
           </span>
           <span className="text-[#9CB9C1]">
-            Auditado{' '}
+            {lbl.totalLabel}{' '}
             <strong className="font-data text-[#FDFEFF]">{formatBRL(selected.total)}</strong>
           </span>
           <span className="text-[#78959D]" aria-hidden="true">
             ·
           </span>
           <span className="text-[#9CB9C1]">
-            SNE ≤7d{' '}
+            {lbl.primaryLabel}{' '}
             <strong className="font-data text-[#68ACBF]">{formatBRL(selected.sneSaved)}</strong>
           </span>
           <span className="text-[#78959D]" aria-hidden="true">
             ·
           </span>
           <span className="text-[#9CB9C1]">
-            NIC evitada{' '}
+            {lbl.secondaryLabel}{' '}
             <strong className="font-data text-[#10B981]">{formatBRL(selected.nicAvoided)}</strong>
           </span>
         </div>
@@ -256,7 +287,7 @@ export function ExecutiveSplineChart({
               : 'bg-[#033744]/50 text-[#78959D] border-[#9CB9C1]/20 hover:text-[#FDFEFF]'
           }`}
         >
-          Exposição NIC: {showNicExposure ? 'Visível' : 'Oculta'}
+          {lbl.toggleLabel}: {showNicExposure ? 'Visível' : 'Oculta'}
         </button>
       </div>
 
@@ -266,7 +297,7 @@ export function ExecutiveSplineChart({
           viewBox={`0 0 ${width} ${height}`}
           className="w-full h-[156px] overflow-visible"
           role="img"
-          aria-label="Evolução da economia real auditada nos últimos 6 meses"
+          aria-label={lbl.ariaLabel}
         >
           <defs>
             <linearGradient id="softham-hero-total-grad" x1="0" y1="0" x2="0" y2="1">
@@ -441,21 +472,21 @@ export function ExecutiveSplineChart({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-0.5 bg-[#10B981]" aria-hidden="true" />
-            Economia Total Auditada
+            {lbl.legendTotal}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-2.5 h-0.5 bg-[#68ACBF]" aria-hidden="true" />
-            Parcela SNE ≤7d
+            {lbl.legendPrimary}
           </span>
           {showNicExposure && (
             <span className="inline-flex items-center gap-1.5">
               <span className="w-2.5 h-0.5 bg-[#F59E0B]" aria-hidden="true" />
-              Exposição NIC no mês
+              {lbl.legendOverlay}
             </span>
           )}
         </div>
         <span className="font-data text-[10px] text-[#9CB9C1]">
-          Passe o cursor nos meses para auditar
+          {lbl.hint}
         </span>
       </div>
     </div>
@@ -472,7 +503,17 @@ export interface OrganSlice {
   color: string;
 }
 
-export function OrganDonutChart({ slices }: { slices: OrganSlice[] }) {
+export function OrganDonutChart({
+  slices,
+  centerLabel = 'Órgãos',
+  unitSingular = 'AIT',
+  unitPlural = 'AITs',
+}: {
+  slices: OrganSlice[];
+  centerLabel?: string;
+  unitSingular?: string;
+  unitPlural?: string;
+}) {
   const [hoveredOrgan, setHoveredOrgan] = useState<string | null>(null);
   const totalExposure = Math.max(
     1,
@@ -534,10 +575,10 @@ export function OrganDonutChart({ slices }: { slices: OrganSlice[] }) {
 
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-2">
           <span className="font-data text-[10px] font-bold uppercase text-[var(--text-muted)]">
-            {activeSlice ? activeSlice.organ : 'Órgãos'}
+            {activeSlice ? activeSlice.organ : centerLabel}
           </span>
           <span className="font-data text-sm font-bold text-[var(--text-primary)] leading-tight mt-0.5">
-            {activeSlice ? `${activeSlice.count} AIT` : `${totalCount} AITs`}
+            {activeSlice ? `${activeSlice.count} ${unitSingular}` : `${totalCount} ${unitPlural}`}
           </span>
         </div>
       </div>

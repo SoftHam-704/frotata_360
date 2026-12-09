@@ -46,6 +46,7 @@ import {
   type SidebarCategoryDef,
 } from './components/layout/RepOneSidebar';
 import { RepOneStatusBar } from './components/layout/RepOneStatusBar';
+import { WorkspaceTabsBar, type WorkspaceTabItem } from './components/layout/WorkspaceTabsBar';
 import { DriversCrud } from './components/crud/modules/DriversCrud';
 import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
@@ -96,6 +97,11 @@ type ActiveView =
   | 'company-settings'
   | 'renave-dealer-dashboard'
   | 'renave-dealer-ops'
+  | 'dealer-stock'
+  | 'dealer-entry'
+  | 'dealer-sale'
+  | 'dealer-people'
+  | 'dealer-renave-book'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -142,6 +148,10 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>(() => {
     const initialProfile = loadStoredSession()?.user?.businessProfile;
     return initialProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower';
+  });
+  const [openTabs, setOpenTabs] = useState<ActiveView[]>(() => {
+    const initialProfile = loadStoredSession()?.user?.businessProfile;
+    return [initialProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower'];
   });
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -253,11 +263,12 @@ export default function App() {
       // ignore
     }
     setSession(nextSession);
-    setActiveView(
+    const nextHome: ActiveView =
       nextSession.user.businessProfile === 'GARAGEM_RENAVE'
         ? 'renave-dealer-dashboard'
-        : 'control-tower',
-    );
+        : 'control-tower';
+    setOpenTabs([nextHome]);
+    setActiveView(nextHome);
   };
 
   const handleLogout = () => {
@@ -269,6 +280,7 @@ export default function App() {
     setIrisOpen(false);
     setMobileMenuOpen(false);
     setSession(null);
+    setOpenTabs(['control-tower']);
   };
 
   const infractions = overview?.infractions ?? [];
@@ -288,9 +300,14 @@ export default function App() {
     await reloadAll(session.accessToken);
   };
 
+  const openViewTab = useCallback((view: ActiveView) => {
+    setOpenTabs((prev) => (prev.includes(view) ? prev : [...prev, view]));
+    setActiveView(view);
+  }, []);
+
   const handleOpenDriverFlow = (infractionId: string) => {
     setSelectedInfractionId(infractionId);
-    setActiveView('driver-zero-app');
+    openViewTab('driver-zero-app');
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -308,7 +325,7 @@ export default function App() {
   };
 
   const handleNavigateModule = (target: DashboardNavigateTarget) => {
-    setActiveView(target);
+    openViewTab(target);
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -436,8 +453,13 @@ export default function App() {
     'audit-worm': 'Compliance · Auditoria Forense WORM',
     'alert-engine': 'Automação · Robô de Alertas Automáticos',
     'company-settings': 'Configurações · Ramo de Atividade & Boot',
-    'renave-dealer-dashboard': 'RENAVE · Painel da Garagem & Concessionária',
-    'renave-dealer-ops': 'RENAVE · Estoque, Entradas, Vendas & Livro Art. 330',
+    'renave-dealer-dashboard': 'Painel da Garagem — Gestão & Vendas',
+    'renave-dealer-ops': 'Garagem · Operação & Estoque',
+    'dealer-stock': 'Garagem · Pátio & Estoque',
+    'dealer-entry': 'Garagem · Compra & Entrada de Veículos',
+    'dealer-sale': 'Garagem · Vendas & Fechamento',
+    'dealer-people': 'Garagem · Clientes & Parceiros',
+    'dealer-renave-book': 'Documentação · RENAVE & Livro Art. 330',
     'design-system': 'Design System Oficial',
   };
 
@@ -463,37 +485,124 @@ export default function App() {
   const activeProfile: BusinessProfile =
     companySettings?.businessProfile ?? session.user.businessProfile ?? 'FROTA';
 
+  const homeView: ActiveView =
+    activeProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower';
+
+  const tabLabels: Record<ActiveView, string> = {
+    'control-tower': 'Torre 360°',
+    'driver-zero-app': 'Zero-App Motorista',
+    'scale-docs': 'Escala & SNE',
+    'tco-ops': 'TCO & Custos',
+    'crud-vehicles': 'Veículos',
+    'crud-drivers': 'Motoristas',
+    'crud-fines': 'Multas / AITs',
+    'crud-users': 'Usuários',
+    'whatsapp-channel': 'WhatsApp',
+    'certificates-serpro': 'Cofre A1 & SERPRO',
+    'demobilization': 'Mapa 27 UFs',
+    'audit-worm': 'Auditoria WORM',
+    'alert-engine': 'Robô de Alertas',
+    'company-settings': 'Configurações',
+    'renave-dealer-dashboard': 'Painel da Garagem',
+    'renave-dealer-ops': 'Pátio & Estoque',
+    'dealer-stock': 'Pátio & Estoque',
+    'dealer-entry': 'Compra & Entrada',
+    'dealer-sale': 'Vendas & Saída',
+    'dealer-people': 'Clientes',
+    'dealer-renave-book': 'RENAVE & Art. 330',
+    'design-system': 'Design System',
+  };
+
+  const effectiveTabs: ActiveView[] = openTabs.includes(homeView)
+    ? openTabs
+    : [homeView, ...openTabs];
+
+  const workspaceTabItems: WorkspaceTabItem[] = effectiveTabs.map((id) => ({
+    id,
+    label: tabLabels[id] ?? id,
+    closable: id !== homeView,
+    isHome: id === homeView,
+  }));
+
+  const handleCloseTab = (tabId: string) => {
+    const view = tabId as ActiveView;
+    if (view === homeView) return;
+    setOpenTabs((prev) => {
+      const idx = prev.indexOf(view);
+      const next = prev.filter((id) => id !== view);
+      const safeNext = next.length > 0 ? next : [homeView];
+      if (activeView === view) {
+        const fallback = safeNext[Math.max(0, idx - 1)] ?? homeView;
+        setActiveView(fallback);
+      }
+      return safeNext;
+    });
+  };
+
+  const handleCloseOtherTabs = () => {
+    setOpenTabs([homeView]);
+    setActiveView(homeView);
+  };
+
   const profileBadgeLabel =
     activeProfile === 'GARAGEM_RENAVE'
-      ? 'GARAGEM RENAVE'
+      ? 'GARAGEM & REVENDA'
       : activeProfile === 'HIBRIDO'
         ? 'HÍBRIDO'
         : 'FROTA';
 
-  const renaveDealerCategory: SidebarCategoryDef = {
-    label: 'RENAVE · Garagem & Loja',
+  const garageCommercialCategory: SidebarCategoryDef = {
+    label: 'Garagem & Vendas',
     tone: 'cyan',
     icon: SIDEBAR_CATEGORY_ICONS.executive,
     items: [
       {
         id: 'renave-dealer-dashboard',
-        label: 'Painel RENAVE da Loja',
-        caption: 'KPIs · Adesão · Fronteiras',
+        label: 'Painel da Garagem',
+        caption: 'Giro · Margem · Estoque',
       },
       {
-        id: 'renave-dealer-ops',
-        label: 'Operação RENAVE (Bloco 1)',
-        caption: 'Estoque · Entrada · Venda · Livro',
+        id: 'dealer-stock',
+        label: 'Pátio & Estoque',
+        caption: 'Veículos · Preparação · Custos',
+      },
+      {
+        id: 'dealer-entry',
+        label: 'Compra & Entrada',
+        caption: 'Avaliação · NF-e · Entrada',
+      },
+      {
+        id: 'dealer-sale',
+        label: 'Vendas & Fechamento',
+        caption: 'Venda · Saída · Margem',
+      },
+      {
+        id: 'dealer-people',
+        label: 'Clientes & Parceiros',
+        caption: 'Compradores · Vendedores',
+      },
+    ],
+  };
+
+  const garageDocsRenaveCategory: SidebarCategoryDef = {
+    label: 'Documentação & RENAVE',
+    tone: 'amber',
+    icon: SIDEBAR_CATEGORY_ICONS.cadastros,
+    items: [
+      {
+        id: 'dealer-renave-book',
+        label: 'RENAVE & Livro Art. 330',
+        caption: 'Integração · Fila · Taxas UF',
       },
       {
         id: 'demobilization',
-        label: 'Mapa 27 UFs & Simulador',
+        label: 'Mapa 27 UFs & Regras',
         caption: 'RENAVE Usados vs ATPV-e',
       },
       {
         id: 'crud-users',
-        label: 'Usuários & Despachantes',
-        caption: 'Admin · Vendedor · Despachante',
+        label: 'Equipe & Despachantes',
+        caption: 'Vendedores · Admin',
         counter: String(users.length),
       },
     ],
@@ -502,7 +611,8 @@ export default function App() {
   const repOneCategories: SidebarCategoryDef[] =
     activeProfile === 'GARAGEM_RENAVE'
       ? [
-          renaveDealerCategory,
+          garageCommercialCategory,
+          garageDocsRenaveCategory,
           {
             label: 'Sistema & Compliance',
             tone: 'emerald',
@@ -517,7 +627,8 @@ export default function App() {
         ]
       : activeProfile === 'HIBRIDO'
         ? [
-            renaveDealerCategory,
+            garageCommercialCategory,
+            garageDocsRenaveCategory,
             {
               label: 'Operação Executiva',
               tone: 'cyan',
@@ -600,7 +711,7 @@ export default function App() {
             key={item.id}
             type="button"
             onClick={() => {
-              setActiveView(item.id);
+              openViewTab(item.id);
               setMobileMenuOpen(false);
             }}
             className={`relative w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
@@ -717,7 +828,7 @@ export default function App() {
       {/* Desktop Sidebar Padrão RepOne v2 (Trilho 64px ↔ 260px auto-ocultável) */}
       <RepOneSidebar
         activeView={activeView}
-        onSelectView={(id) => setActiveView(id as ActiveView)}
+        onSelectView={(id) => openViewTab(id as ActiveView)}
         onOpenIris={() => setIrisOpen(true)}
         onLogout={handleLogout}
         companyName={companyDisplayName}
@@ -782,7 +893,7 @@ export default function App() {
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => setActiveView('company-settings')}
+              onClick={() => openViewTab('company-settings')}
               title="Alterar ramo de atividade no boot"
               className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#2DD4BF]/35 bg-[#2DD4BF]/10 px-2.5 py-1 text-[10px] font-bold tracking-[0.1em] text-[#2DD4BF] hover:bg-[#2DD4BF]/20 transition-colors cursor-pointer"
             >
@@ -819,6 +930,15 @@ export default function App() {
           </div>
         </header>
 
+        {/* Barra de Abas MDI de Formulários Abertos (Estilo RepOne v1) */}
+        <WorkspaceTabsBar
+          tabs={workspaceTabItems}
+          activeTabId={activeView}
+          onSelectTab={(id) => setActiveView(id as ActiveView)}
+          onCloseTab={handleCloseTab}
+          onCloseOthers={handleCloseOtherTabs}
+        />
+
         <main className="flex-1 w-full px-4 sm:px-5 lg:px-6 py-4 lg:py-5">
           {lastPublicLink && (
             <div className="mb-4 rounded-xl px-4 py-3 bg-[#033744]/85 border border-[#68ACBF]/45 text-xs text-[#FDFEFF] flex flex-wrap items-center justify-between gap-3">
@@ -842,15 +962,9 @@ export default function App() {
               </button>
             </div>
           )}
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeView}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            >
-              {activeView === 'control-tower' &&
+          {effectiveTabs.map((tabId) => (
+            <div key={tabId} className={activeView === tabId ? 'block' : 'hidden'}>
+              {tabId === 'control-tower' &&
                 (overviewError ? (
                   <div className="rounded-xl glass-surface p-6 text-center">
                     <p className="text-sm font-bold text-[var(--status-critical)]">
@@ -885,7 +999,7 @@ export default function App() {
                   />
                 ))}
 
-              {activeView === 'crud-vehicles' && (
+              {tabId === 'crud-vehicles' && (
                 <VehiclesCrud
                   companyCnpj={companyCnpjDisplay}
                   vehicles={overview?.vehicles ?? []}
@@ -904,7 +1018,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'crud-drivers' && (
+              {tabId === 'crud-drivers' && (
                 <DriversCrud
                   drivers={overview?.drivers ?? []}
                   onCreate={async (payload) => {
@@ -922,7 +1036,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'crud-fines' && (
+              {tabId === 'crud-fines' && (
                 <FinesCrud
                   infractions={infractions}
                   drivers={overview?.drivers ?? []}
@@ -941,7 +1055,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'crud-users' && (
+              {tabId === 'crud-users' && (
                 <UsersCrud
                   companyCnpj={companyCnpjDisplay}
                   users={users}
@@ -960,7 +1074,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'driver-zero-app' && (
+              {tabId === 'driver-zero-app' && (
                 <DriverZeroApp
                   infractions={infractions}
                   selectedInfractionId={selectedInfractionId}
@@ -972,7 +1086,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'scale-docs' && (
+              {tabId === 'scale-docs' && (
                 <FleetScaleAndDocsView
                   authToken={session.accessToken}
                   vehicles={overview?.vehicles ?? []}
@@ -982,7 +1096,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'tco-ops' && (
+              {tabId === 'tco-ops' && (
                 <TcoOperationsView
                   authToken={session.accessToken}
                   vehicles={overview?.vehicles ?? []}
@@ -991,14 +1105,14 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'whatsapp-channel' && (
+              {tabId === 'whatsapp-channel' && (
                 <WhatsappChannelView
                   authToken={session.accessToken}
                   companyCnpj={companyCnpjDisplay}
                 />
               )}
 
-              {activeView === 'certificates-serpro' && (
+              {tabId === 'certificates-serpro' && (
                 <CertificateVaultView
                   authToken={session.accessToken}
                   companyCnpj={companyCnpjDisplay}
@@ -1006,7 +1120,7 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'demobilization' && (
+              {tabId === 'demobilization' && (
                 <DemobilizationView
                   authToken={session.accessToken}
                   vehicles={overview?.vehicles ?? []}
@@ -1014,18 +1128,18 @@ export default function App() {
                 />
               )}
 
-              {activeView === 'audit-worm' && (
+              {tabId === 'audit-worm' && (
                 <AuditWormView
                   authToken={session.accessToken}
                   companyCnpj={companyCnpjDisplay}
                 />
               )}
 
-              {activeView === 'alert-engine' && (
+              {tabId === 'alert-engine' && (
                 <AlertAutomationView authToken={session.accessToken} />
               )}
 
-              {activeView === 'company-settings' && (
+              {tabId === 'company-settings' && (
                 <CompanySettingsView
                   authToken={session.accessToken}
                   userRole={session.user.role}
@@ -1046,28 +1160,48 @@ export default function App() {
                     } catch {
                       // ignore
                     }
-                    setActiveView(
+                    const nextHome: ActiveView =
                       saved.businessProfile === 'GARAGEM_RENAVE'
                         ? 'renave-dealer-dashboard'
-                        : 'control-tower',
-                    );
+                        : 'control-tower';
+                    setOpenTabs([nextHome]);
+                    setActiveView(nextHome);
                   }}
                 />
               )}
 
-              {activeView === 'renave-dealer-dashboard' && (
+              {tabId === 'renave-dealer-dashboard' && (
                 <RenaveDealerDashboardView
                   authToken={session.accessToken}
                   companyName={companyDisplayName}
-                  onNavigate={(target) => setActiveView(target)}
+                  onNavigate={(target) => openViewTab(target)}
                 />
               )}
 
-              {activeView === 'renave-dealer-ops' && (
-                <RenaveDealerOperationsView authToken={session.accessToken} />
+              {(tabId === 'renave-dealer-ops' ||
+                tabId === 'dealer-stock' ||
+                tabId === 'dealer-entry' ||
+                tabId === 'dealer-sale' ||
+                tabId === 'dealer-people' ||
+                tabId === 'dealer-renave-book') && (
+                <RenaveDealerOperationsView
+                  authToken={session.accessToken}
+                  onNavigate={(target) => openViewTab(target)}
+                  initialTab={
+                    tabId === 'dealer-entry'
+                      ? 'entry'
+                      : tabId === 'dealer-sale'
+                        ? 'sale'
+                        : tabId === 'dealer-people'
+                          ? 'people'
+                          : tabId === 'dealer-renave-book'
+                            ? 'book'
+                            : 'stock'
+                  }
+                />
               )}
 
-              {activeView === 'design-system' && (
+              {tabId === 'design-system' && (
                 <DesignSystemShowcase
                   theme={theme}
                   onToggleTheme={() =>
@@ -1075,8 +1209,8 @@ export default function App() {
                   }
                 />
               )}
-            </motion.div>
-          </AnimatePresence>
+            </div>
+          ))}
         </main>
       </div>
 

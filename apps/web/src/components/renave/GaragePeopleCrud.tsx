@@ -1,0 +1,402 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { MapPin, RefreshCw, Users } from 'lucide-react';
+import { UF_LIST } from '../../data/crudSeedData';
+import {
+  fetchRenaveDealerOverviewApi,
+  upsertRenaveDealerPersonApi,
+  type RenaveDealerPersonApi,
+} from '../../lib/apiClient';
+import {
+  CrudField,
+  CrudFormSection,
+  CrudInput,
+  CrudSelect,
+  maskCnpj,
+  maskCpf,
+  maskWhatsapp,
+} from '../crud/CrudFormSection';
+import {
+  CrudColumn,
+  CrudTabId,
+  CrudToast,
+  CrudTwoTabShell,
+} from '../crud/CrudTwoTabShell';
+import { StatusPill } from '../crud/StatusPill';
+
+interface GaragePeopleCrudProps {
+  authToken: string;
+}
+
+interface PersonDraft {
+  personType: 'PF' | 'PJ';
+  document: string;
+  fullName: string;
+  phone: string;
+  email: string;
+  city: string;
+  uf: string;
+}
+
+function emptyPersonDraft(uf = 'PE'): PersonDraft {
+  return {
+    personType: 'PF',
+    document: '',
+    fullName: '',
+    phone: '',
+    email: '',
+    city: 'Recife',
+    uf,
+  };
+}
+
+function formatDoc(type: 'PF' | 'PJ', raw: string): string {
+  return type === 'PJ' ? maskCnpj(raw) : maskCpf(raw);
+}
+
+export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
+  const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
+  const [pilotUf, setPilotUf] = useState('PE');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [activeTab, setActiveTab] = useState<CrudTabId>('list');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<PersonDraft>(() => emptyPersonDraft('PE'));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [toast, setToast] = useState<CrudToast | null>(null);
+  const [search, setSearch] = useState('');
+  const [typeFilter, setTypeFilter] = useState('all');
+
+  const showToast = (tone: CrudToast['tone'], message: string) => {
+    setToast({ id: String(Date.now()), tone, message });
+  };
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const ov = await fetchRenaveDealerOverviewApi(authToken);
+      setPeople(ov.people);
+      setPilotUf(ov.pilotUf || 'PE');
+    } catch (err) {
+      showToast('critical', err instanceof Error ? err.message : 'Falha ao carregar clientes.');
+    } finally {
+      setLoading(false);
+    }
+  }, [authToken]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return people.filter((p) => {
+      if (typeFilter !== 'all' && p.personType !== typeFilter) return false;
+      if (!q) return true;
+      return (
+        p.fullName.toLowerCase().includes(q) ||
+        p.document.toLowerCase().includes(q) ||
+        (p.city ?? '').toLowerCase().includes(q) ||
+        (p.email ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [people, search, typeFilter]);
+
+  const handleCreateNew = () => {
+    setEditingId(null);
+    setDraft(emptyPersonDraft(pilotUf));
+    setErrors({});
+    setActiveTab('form');
+  };
+
+  const handleEditRow = (row: RenaveDealerPersonApi) => {
+    setEditingId(row.id);
+    setDraft({
+      personType: row.personType,
+      document: formatDoc(row.personType, row.document),
+      fullName: row.fullName,
+      phone: row.phone ? maskWhatsapp(row.phone) : '',
+      email: row.email ?? '',
+      city: row.city ?? '',
+      uf: row.uf ?? pilotUf,
+    });
+    setErrors({});
+    setActiveTab('form');
+  };
+
+  const validate = () => {
+    const next: Record<string, string> = {};
+    const digits = draft.document.replace(/\D/g, '');
+    if (draft.personType === 'PF' && digits.length !== 11) {
+      next.document = 'Informe um CPF válido com 11 dígitos.';
+    }
+    if (draft.personType === 'PJ' && digits.length !== 14) {
+      next.document = 'Informe um CNPJ válido com 14 dígitos.';
+    }
+    if (draft.fullName.trim().length < 3) {
+      next.fullName = 'Informe o nome completo ou razão social.';
+    }
+    setErrors(next);
+    return Object.keys(next).length === 0;
+  };
+
+  const handleSaveForm = async (mode: 'save' | 'save-and-new') => {
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      const saved = await upsertRenaveDealerPersonApi(authToken, {
+        personType: draft.personType,
+        document: draft.document.replace(/\D/g, ''),
+        fullName: draft.fullName.trim(),
+        phone: draft.phone.trim() || null,
+        email: draft.email.trim() || null,
+        city: draft.city.trim() || null,
+        uf: draft.uf || pilotUf,
+        roleTags: ['VENDEDOR', 'COMPRADOR'],
+      });
+      await load();
+      showToast(
+        'regular',
+        `${saved.fullName} (${formatDoc(saved.personType, saved.document)}) salvo com sucesso.`,
+      );
+      if (mode === 'save-and-new') {
+        setEditingId(null);
+        setDraft(emptyPersonDraft(pilotUf));
+        setErrors({});
+      } else {
+        setActiveTab('list');
+      }
+    } catch (err) {
+      showToast('critical', err instanceof Error ? err.message : 'Erro ao salvar cliente.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const columns: CrudColumn<RenaveDealerPersonApi>[] = useMemo(
+    () => [
+      {
+        key: 'type',
+        header: 'Tipo',
+        width: 90,
+        minWidth: 80,
+        sortValue: (r) => r.personType,
+        render: (r) => (
+          <StatusPill
+            tone={r.personType === 'PJ' ? 'warning' : 'regular'}
+            label={r.personType === 'PJ' ? 'PJ' : 'PF'}
+          />
+        ),
+      },
+      {
+        key: 'name',
+        header: 'Nome / Razão Social',
+        width: 240,
+        minWidth: 180,
+        sortValue: (r) => r.fullName,
+        render: (r) => (
+          <span className="font-semibold text-[var(--text-primary)] truncate block">
+            {r.fullName}
+          </span>
+        ),
+      },
+      {
+        key: 'doc',
+        header: 'CPF / CNPJ',
+        width: 165,
+        minWidth: 140,
+        sortValue: (r) => r.document,
+        exportValue: (r) => formatDoc(r.personType, r.document),
+        render: (r) => (
+          <span className="font-data text-xs text-[var(--text-secondary)]">
+            {formatDoc(r.personType, r.document)}
+          </span>
+        ),
+      },
+      {
+        key: 'phone',
+        header: 'Telefone / WhatsApp',
+        width: 150,
+        sortValue: (r) => r.phone ?? '',
+        render: (r) => (
+          <span className="font-data text-xs text-[var(--text-secondary)]">
+            {r.phone ? maskWhatsapp(r.phone) : '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'city',
+        header: 'Cidade / UF',
+        width: 145,
+        sortValue: (r) => `${r.city ?? ''} ${r.uf ?? ''}`,
+        render: (r) => (
+          <span className="text-xs text-[var(--text-secondary)]">
+            {r.city ? `${r.city} / ${r.uf ?? ''}` : r.uf ?? '—'}
+          </span>
+        ),
+      },
+      {
+        key: 'email',
+        header: 'E-mail',
+        width: 185,
+        sortValue: (r) => r.email ?? '',
+        render: (r) => (
+          <span className="text-xs text-[var(--text-muted)] truncate block">
+            {r.email ?? '—'}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+
+  const pfCount = people.filter((p) => p.personType === 'PF').length;
+  const pjCount = people.filter((p) => p.personType === 'PJ').length;
+
+  return (
+    <CrudTwoTabShell<RenaveDealerPersonApi>
+      breadcrumb="Garagem · Clientes & Parceiros"
+      title="Clientes, Vendedores & Parceiros"
+      entitySingular="Cliente"
+      entityIcon={<Users className="w-5 h-5" />}
+      subtitleSummary={`${people.length} cadastros · ${pfCount} PF · ${pjCount} PJ`}
+      rows={filteredRows}
+      totalCount={people.length}
+      columns={columns}
+      searchPlaceholder="Buscar por nome, CPF/CNPJ, cidade ou e-mail..."
+      searchValue={search}
+      onSearchChange={setSearch}
+      filters={[
+        {
+          id: 'garage-people-type',
+          label: 'Tipo',
+          value: typeFilter,
+          onChange: setTypeFilter,
+          options: [
+            { value: 'all', label: 'Todos (PF e PJ)' },
+            { value: 'PF', label: 'Pessoa Física (PF)' },
+            { value: 'PJ', label: 'Pessoa Jurídica (PJ)' },
+          ],
+        },
+      ]}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      isEditing={Boolean(editingId)}
+      editingBadge={editingId ? draft.personType : 'NOVO'}
+      editingTitle={editingId ? `Editar ${draft.fullName}` : 'Novo Cliente / Parceiro'}
+      editingSubtitle="Cadastro único reutilizado em compras, vendas, trocas e emissão de NF-e"
+      onCreateNew={handleCreateNew}
+      onEditRow={handleEditRow}
+      saving={saving}
+      onCancelForm={() => {
+        setEditingId(null);
+        setActiveTab('list');
+      }}
+      onSaveForm={(mode) => void handleSaveForm(mode)}
+      exportFileName="clientes-parceiros-garagem"
+      toast={toast}
+      onDismissToast={() => setToast(null)}
+      extraHeaderActions={
+        <button
+          type="button"
+          onClick={() => void load()}
+          disabled={loading}
+          className="h-9 px-3 rounded-lg text-xs font-medium bg-[#033744]/90 hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 text-[#68ACBF] ${loading ? 'animate-spin' : ''}`} />
+          Atualizar
+        </button>
+      }
+      formContent={
+        <>
+          <CrudFormSection title="Identificação PF / PJ" icon={<Users className="w-3.5 h-3.5" />}>
+            <CrudField label="Tipo de Pessoa" required>
+              <CrudSelect
+                value={draft.personType}
+                onChange={(e) => {
+                  const nextType = e.target.value as 'PF' | 'PJ';
+                  setDraft((d) => ({
+                    ...d,
+                    personType: nextType,
+                    document: formatDoc(nextType, d.document),
+                  }));
+                }}
+              >
+                <option value="PF">Pessoa Física (CPF)</option>
+                <option value="PJ">Pessoa Jurídica (CNPJ)</option>
+              </CrudSelect>
+            </CrudField>
+            <CrudField
+              label={draft.personType === 'PJ' ? 'CNPJ' : 'CPF'}
+              required
+              error={errors.document}
+            >
+              <CrudInput
+                mono
+                value={draft.document}
+                hasError={Boolean(errors.document)}
+                onChange={(e) =>
+                  setDraft((d) => ({
+                    ...d,
+                    document: formatDoc(d.personType, e.target.value),
+                  }))
+                }
+                placeholder={draft.personType === 'PJ' ? '00.000.000/0001-00' : '000.000.000-00'}
+              />
+            </CrudField>
+            <CrudField
+              label={draft.personType === 'PJ' ? 'Razão Social / Nome Fantasia' : 'Nome Completo'}
+              required
+              error={errors.fullName}
+              span={2}
+            >
+              <CrudInput
+                value={draft.fullName}
+                hasError={Boolean(errors.fullName)}
+                onChange={(e) => setDraft((d) => ({ ...d, fullName: e.target.value }))}
+                placeholder="Ex.: Carlos Henrique Mendonça"
+              />
+            </CrudField>
+          </CrudFormSection>
+
+          <CrudFormSection title="Contato & Localidade" icon={<MapPin className="w-3.5 h-3.5" />}>
+            <CrudField label="Telefone / WhatsApp">
+              <CrudInput
+                mono
+                value={draft.phone}
+                onChange={(e) => setDraft((d) => ({ ...d, phone: maskWhatsapp(e.target.value) }))}
+                placeholder="(81) 99999-0000"
+              />
+            </CrudField>
+            <CrudField label="E-mail">
+              <CrudInput
+                type="email"
+                value={draft.email}
+                onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))}
+                placeholder="cliente@email.com.br"
+              />
+            </CrudField>
+            <CrudField label="Cidade">
+              <CrudInput
+                value={draft.city}
+                onChange={(e) => setDraft((d) => ({ ...d, city: e.target.value }))}
+                placeholder="Recife"
+              />
+            </CrudField>
+            <CrudField label="UF">
+              <CrudSelect
+                value={draft.uf}
+                onChange={(e) => setDraft((d) => ({ ...d, uf: e.target.value }))}
+              >
+                {UF_LIST.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </CrudSelect>
+            </CrudField>
+          </CrudFormSection>
+        </>
+      }
+    />
+  );
+}
