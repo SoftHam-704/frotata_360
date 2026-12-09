@@ -76,7 +76,7 @@ Para cada um dos três nichos, com uma empresa de demonstração:
 
 - [ ] Todos os testes anteriores verdes, incluindo `fase15` e `fase16`, agora dentro do `pnpm test`.
 - [ ] `tsc --noEmit` limpo e build do portal limpo.
-- [ ] O corpo antigo de `PUT /api/v1/settings/company` (só `businessProfile`) continua aceito.
+- [x] O corpo antigo de `PUT /api/v1/settings/company` (só `businessProfile`) continua aceito.
 - [ ] A empresa 135 navega como antes.
 - [ ] Nenhuma tabela ou coluna existente removida ou renomeada.
 

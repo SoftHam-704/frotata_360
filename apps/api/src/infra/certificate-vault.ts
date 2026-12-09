@@ -528,6 +528,15 @@ export async function uploadCertificateA1RlsPg(
       subjectCnpjOverride: input.subjectCnpjOverride ?? legalEntity.cnpj,
     });
 
+    const certCnpjDigits = sealed.subjectCnpj.replace(/\D/g, '');
+    const entityCnpjDigits = legalEntity.cnpj.replace(/\D/g, '');
+    if (certCnpjDigits !== entityCnpjDigits) {
+      throw new CertificateComplianceError(
+        'CNPJ_MISMATCH',
+        'O CNPJ do certificado digital nao confere com o CNPJ do estabelecimento.',
+      );
+    }
+
     // Revoga certificados ACTIVE anteriores da mesma entidade juridica
     await client.query(
       `UPDATE frotas.certificates_a1

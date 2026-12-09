@@ -24,6 +24,15 @@ import {
 } from './infra/security.ts';
 import type { FrotasStore } from './infra/store.ts';
 import { assertCanAssignRole, requireAdmin } from './infra/authz-roles.ts';
+import {
+  CompanyProfileError,
+  LocalCompanyProfileStore,
+  checkModuleAccess,
+  getFullCompanySettingsPg,
+  previewNicheChangePg,
+  upsertFullCompanySettingsPg,
+  type UpdateFullCompanySettingsInput,
+} from './infra/company-profile-service.ts';
 import { getClockHealthSummary } from './infra/ntp-health.ts';
 import { askIrisPhaseA, getIrisPhaseAHealth } from './infra/iris-phase-a.ts';
 import {
@@ -136,6 +145,7 @@ import {
 } from './infra/renave-dealer-pg.ts';
 
 const fallbackCompanySettings = new Map<string, CompanySettingsRecord>();
+const fallbackCompanyProfiles = new LocalCompanyProfileStore();
 const fallbackRenaveDealer = createInMemoryRenaveDealerService();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -599,8 +609,14 @@ export function createFrotasServer(
           const tenant = store.getTenant(tenantId);
           const currentSettings =
             pgEmpresaId !== null && options?.authPools
-              ? await getCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
-              : fallbackCompanySettings.get(tenantId) ?? buildDefaultCompanySettings(tenantId);
+              ? await getFullCompanySettingsPg(options.authPools.appPool, pgEmpresaId, {
+                  cnpj: auth.cnpj,
+                  legalName: auth.tenantName ?? tenant?.name,
+                })
+              : fallbackCompanyProfiles.getFull(tenantId, {
+                  cnpj: auth.cnpj,
+                  legalName: auth.tenantName ?? tenant?.name,
+                });
           sendJson(res, 200, {
             id: auth.sub,
             name: auth.name,
@@ -610,17 +626,88 @@ export function createFrotasServer(
             tenantName: auth.tenantName ?? tenant?.name ?? tenantId,
             cnpj: auth.cnpj ?? null,
             businessProfile: currentSettings.businessProfile,
+            activeNiches: currentSettings.activeNiches,
+            primaryNiche: currentSettings.primaryNiche,
+            enabledModules: currentSettings.enabledModules,
+            homeView: currentSettings.homeView,
           });
           return;
         }
 
         if (method === 'GET' && pathname === '/api/v1/settings/company') {
+          const tenant = store.getTenant(tenantId);
+          const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, 'PE', null, 'SERPRO_HOMOLOG');
           const currentSettings =
             pgEmpresaId !== null && options?.authPools
-              ? await getCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
-              : fallbackCompanySettings.get(tenantId) ?? buildDefaultCompanySettings(tenantId);
+              ? await getFullCompanySettingsPg(options.authPools.appPool, pgEmpresaId, {
+                  cnpj: auth.cnpj,
+                  legalName: auth.tenantName ?? tenant?.name,
+                })
+              : fallbackCompanyProfiles.getFull(
+                  tenantId,
+                  { cnpj: auth.cnpj, legalName: auth.tenantName ?? tenant?.name },
+                  {
+                    garageVehicles: localDealerOv.vehicles.length,
+                    pendingRenaveOps: localDealerOv.operations.filter((o) =>
+                      ['PENDING', 'QUEUED', 'SENT'].includes(o.status),
+                    ).length,
+                    fleetVehicles: store.listVehicles(tenantId).length,
+                    fleetDrivers: store.listDrivers(tenantId).length,
+                    fleetFines: store.listFines(tenantId).length,
+                  },
+                );
           sendJson(res, 200, currentSettings);
           return;
+        }
+
+        if (method === 'POST' && pathname === '/api/v1/settings/company/preview-niche-change') {
+          const authz = requireAdmin(auth.role, 'simular troca de nicho da empresa');
+          if (!authz.ok) {
+            sendJson(res, authz.statusCode, { error: authz.error });
+            return;
+          }
+          const body = await readJsonBody<{
+            activeNiches?: string[];
+            primaryNiche?: string;
+          }>(req);
+          if (!body.activeNiches || !Array.isArray(body.activeNiches)) {
+            sendJson(res, 400, { error: 'Informe activeNiches (array de nichos).' });
+            return;
+          }
+          try {
+            if (pgEmpresaId !== null && options?.authPools) {
+              const preview = await previewNicheChangePg(
+                options.authPools.appPool,
+                pgEmpresaId,
+                body.activeNiches,
+                body.primaryNiche,
+              );
+              sendJson(res, 200, preview);
+              return;
+            }
+            const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, 'PE', null, 'SERPRO_HOMOLOG');
+            const preview = fallbackCompanyProfiles.previewNicheChange(
+              tenantId,
+              body.activeNiches,
+              body.primaryNiche,
+              {
+                garageVehicles: localDealerOv.vehicles.length,
+                pendingRenaveOps: localDealerOv.operations.filter((o) =>
+                  ['PENDING', 'QUEUED', 'SENT'].includes(o.status),
+                ).length,
+                fleetVehicles: store.listVehicles(tenantId).length,
+                fleetFines: store.listFines(tenantId).length,
+              },
+            );
+            sendJson(res, 200, preview);
+            return;
+          } catch (err) {
+            if (err instanceof CompanyProfileError) {
+              sendJson(res, err.statusCode, { error: err.message });
+              return;
+            }
+            throw err;
+          }
         }
 
         if (method === 'PUT' && pathname === '/api/v1/settings/company') {
@@ -632,56 +719,47 @@ export function createFrotasServer(
             sendJson(res, authz.statusCode, { error: authz.error });
             return;
           }
-          const body = await readJsonBody<{
-            businessProfile?: BusinessProfile;
-            brandSubtitle?: string;
-            dealerCnaePrincipal?: string | null;
-            dealerUf?: string | null;
-            renaveIntegratorProvider?: RenaveIntegratorProvider;
-            showDealerPrepCosts?: boolean;
-          }>(req);
-          if (!body.businessProfile) {
-            sendJson(res, 400, { error: 'Informe businessProfile (FROTA, GARAGEM_RENAVE ou HIBRIDO).' });
+          const body = await readJsonBody<UpdateFullCompanySettingsInput>(req);
+          if (!body.businessProfile && (!body.activeNiches || body.activeNiches.length === 0) && !body.profile) {
+            sendJson(res, 400, {
+              error: 'Informe activeNiches, profile ou businessProfile (FROTA, GARAGEM_RENAVE ou HIBRIDO).',
+            });
             return;
           }
+          const tenant = store.getTenant(tenantId);
           try {
             if (pgEmpresaId !== null && options?.authPools) {
-              const saved = await upsertCompanySettingsPg(
+              const saved = await upsertFullCompanySettingsPg(
                 options.authPools.appPool,
                 pgEmpresaId,
                 auth.sub,
-                {
-                  businessProfile: body.businessProfile,
-                  brandSubtitle: body.brandSubtitle,
-                  dealerCnaePrincipal: body.dealerCnaePrincipal,
-                  dealerUf: body.dealerUf,
-                  renaveIntegratorProvider: body.renaveIntegratorProvider,
-                  showDealerPrepCosts: body.showDealerPrepCosts,
-                },
+                body,
+                { cnpj: auth.cnpj, legalName: auth.tenantName ?? tenant?.name },
               );
               sendJson(res, 200, saved);
               return;
             }
-            const clean = validateCompanySettingsInput({
-              businessProfile: body.businessProfile,
-              brandSubtitle: body.brandSubtitle,
-              dealerCnaePrincipal: body.dealerCnaePrincipal,
-              dealerUf: body.dealerUf,
-              renaveIntegratorProvider: body.renaveIntegratorProvider,
-              showDealerPrepCosts: body.showDealerPrepCosts,
-            });
-            const localSaved: CompanySettingsRecord = {
-              empresaId: tenantId,
-              ...clean,
-              updatedByUserId: auth.sub,
-              updatedAt: new Date().toISOString(),
-              isDefault: false,
-            };
+            const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, 'PE', null, 'SERPRO_HOMOLOG');
+            const localSaved = fallbackCompanyProfiles.upsertFull(
+              tenantId,
+              auth.sub,
+              body,
+              { cnpj: auth.cnpj, legalName: auth.tenantName ?? tenant?.name },
+              {
+                garageVehicles: localDealerOv.vehicles.length,
+                pendingRenaveOps: localDealerOv.operations.filter((o) =>
+                  ['PENDING', 'QUEUED', 'SENT'].includes(o.status),
+                ).length,
+                fleetVehicles: store.listVehicles(tenantId).length,
+                fleetDrivers: store.listDrivers(tenantId).length,
+                fleetFines: store.listFines(tenantId).length,
+              },
+            );
             fallbackCompanySettings.set(tenantId, localSaved);
             sendJson(res, 200, localSaved);
             return;
           } catch (err) {
-            if (err instanceof CompanySettingsValidationError) {
+            if (err instanceof CompanySettingsValidationError || err instanceof CompanyProfileError) {
               sendJson(res, err.statusCode, { error: err.message });
               return;
             }
@@ -689,18 +767,16 @@ export function createFrotasServer(
           }
         }
 
-        // Modulo Garagens & Concessionarias RENAVE (Bloco 1) — protegido por guarda de perfil
+        // Modulo Garagens & Concessionarias RENAVE (Bloco 1) — protegido por guarda de modulo (N4)
         if (pathname.startsWith('/api/v1/renave-dealer/')) {
           const activeSettings =
             pgEmpresaId !== null && options?.authPools
-              ? await getCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
-              : fallbackCompanySettings.get(tenantId) ?? buildDefaultCompanySettings(tenantId);
+              ? await getFullCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
+              : fallbackCompanyProfiles.getFull(tenantId);
 
-          if (activeSettings.businessProfile === 'FROTA') {
-            sendJson(res, 403, {
-              error:
-                'Ative o ramo GARAGEM_RENAVE ou HIBRIDO em Configuracoes para acessar o modulo RENAVE de Garagens e Concessionarias.',
-            });
+          const modCheck = checkModuleAccess(activeSettings.activeNiches, pathname);
+          if (!modCheck.ok) {
+            sendJson(res, modCheck.statusCode, { error: modCheck.error });
             return;
           }
 
@@ -1333,6 +1409,12 @@ export function createFrotasServer(
             if (!body.pfxBase64 || !body.passphrase) {
               sendJson(res, 400, {
                 error: 'Informe o arquivo do certificado (.pfx/.p12) e a senha.',
+              });
+              return;
+            }
+            if (body.subjectCnpjOverride && process.env.NODE_ENV !== 'test') {
+              sendJson(res, 422, {
+                error: 'O campo subjectCnpjOverride nao e permitido fora de ambiente de testes.',
               });
               return;
             }

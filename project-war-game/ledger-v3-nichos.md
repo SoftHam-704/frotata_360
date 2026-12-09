@@ -72,11 +72,11 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v3.md](RELATORIO-GERENTE
 | A-06 | Sem executor nem reversão de migrations | **Resolvido na N2** (`scripts/run-migrations.mjs` + `010...down.sql` + `fase18`) |
 | A-07 | `onboard-tenant.mjs` quebrado | N6 |
 | A-08 | Erro de leitura vira `FROTA` | **Resolvido na N1** (`getCompanySettingsPg` propaga erro + `fase17`) |
-| A-09 | CNAE e UF com duas fontes | N2, N4 |
+| A-09 | CNAE e UF com duas fontes | **Resolvido na N4** (`company-profile-service.ts` sincroniza `dealer_cnae_principal` e `dealer_uf` com `legal_entities`) |
 | A-10 | Um único inquilino de demonstração | N6 |
 | A-11 | Protocolos RENAVE simulados sem aviso | N5 |
 | A-12 | Testes de frontend por texto | Convivência; ver armadilha 7 do war game |
-| A-13 | `subjectCnpjOverride` | N4 (B-V3-08) |
+| A-13 | `subjectCnpjOverride` | **Resolvido na N4** (bloqueado fora de `NODE_ENV=test` + validação `CNPJ_MISMATCH` em `certificate-vault.ts`) |
 | A-14 | Gaveta do celular ignora o perfil | N5 |
 
 ---
