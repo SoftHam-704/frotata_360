@@ -230,6 +230,15 @@ export async function resolveTenantFromPorteiro(
   };
 }
 
+function parsePgSsl(raw?: string): { rejectUnauthorized: false } | undefined {
+  if (!raw) return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1' || normalized === 'require' || normalized === 'yes') {
+    return { rejectUnauthorized: false };
+  }
+  return undefined;
+}
+
 /**
  * Carrega dinamicamente o Pool real do pacote 'pg' a partir de DATABASE_URL ou DB_* do .env.
  */
@@ -254,6 +263,58 @@ export async function createPgPoolFromEnv(
     database: process.env.DB_NAME,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
+    ssl: parsePgSsl(process.env.DB_SSL),
     max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+  });
+}
+
+/**
+ * Pool de aplicacao no banco `renave` (schema `frotas` com RLS+FORCE).
+ * Usa APP_DB_USER (frotas_app) por padrao — nunca papel superuser/bypassrls.
+ */
+export async function createAppPgPoolFromEnv(): Promise<PgPoolLike> {
+  const pgModule = (await import('pg')) as {
+    Pool: new (cfg: Record<string, unknown>) => PgPoolLike;
+  };
+  const user = process.env.APP_DB_USER || process.env.DB_USER;
+  const password = process.env.APP_DB_PASSWORD || process.env.DB_PASSWORD;
+  if (!process.env.DB_HOST || !process.env.DB_NAME || !user) {
+    throw new Error('Configure DB_HOST, DB_NAME e APP_DB_USER/APP_DB_PASSWORD no .env.');
+  }
+  return new pgModule.Pool({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT ?? 5432),
+    database: process.env.DB_NAME,
+    user,
+    password,
+    ssl: parsePgSsl(process.env.DB_SSL),
+    max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+  });
+}
+
+/**
+ * Pool do banco porteiro (`salesmasters_master`, tabela `public.empresas`).
+ */
+export async function createMasterPgPoolFromEnv(): Promise<PgPoolLike> {
+  const pgModule = (await import('pg')) as {
+    Pool: new (cfg: Record<string, unknown>) => PgPoolLike;
+  };
+  if (
+    !process.env.MASTER_DB_HOST ||
+    !process.env.MASTER_DB_DATABASE ||
+    !process.env.MASTER_DB_USER
+  ) {
+    throw new Error(
+      'Configure MASTER_DB_HOST, MASTER_DB_DATABASE e MASTER_DB_USER/MASTER_DB_PASSWORD no .env.',
+    );
+  }
+  return new pgModule.Pool({
+    host: process.env.MASTER_DB_HOST,
+    port: Number(process.env.MASTER_DB_PORT ?? 5432),
+    database: process.env.MASTER_DB_DATABASE,
+    user: process.env.MASTER_DB_USER,
+    password: process.env.MASTER_DB_PASSWORD,
+    ssl: parsePgSsl(process.env.MASTER_DB_SSL),
+    max: Number(process.env.MASTER_DB_POOL_MAX ?? 10),
   });
 }

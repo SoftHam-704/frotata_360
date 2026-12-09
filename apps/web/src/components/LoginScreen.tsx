@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, Clock, Eye, EyeOff, Monitor, Server, TriangleAlert, Wifi } from 'lucide-react';
+import { ArrowRight, Clock, Eye, EyeOff, Monitor, Server, TriangleAlert, Wifi } from 'lucide-react';
 import { fetchApiHealth, loginByCnpjAndNameApi, type LoginByNameResponse } from '../lib/apiClient';
 import { SoftHamLogo } from './ui/Primitives';
 
@@ -146,12 +146,20 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
       }
 
       setSenha('');
+      const prefereReduzido =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefereReduzido) {
+        onLoginSuccess(session);
+        return;
+      }
+
       setSucessoNome((session.user.name || nome).split(' ')[0] ?? 'operador');
       setModoSucesso(true);
 
       window.setTimeout(() => {
         onLoginSuccess(session);
-      }, 750);
+      }, 950);
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'CNPJ, nome, sobrenome ou senha inválidos.');
       setSenha('');
@@ -167,16 +175,19 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(4,124,148,0.22),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(3,55,68,0.28),transparent_55%)]"
       />
 
-      {/* Cartao principal com lamina chanfrada (modelo Alvenar) */}
-      <main className="relative z-10 w-full max-w-[960px] rounded-2xl overflow-hidden shadow-2xl border border-[#9CB9C1]/20 grid grid-cols-1 lg:grid-cols-12 bg-[#FDFEFF]">
+      {/* Cartao principal com lamina chanfrada deslizante (modelo Alvenar) */}
+      <main
+        data-mode={modoSucesso ? 'sucesso' : 'login'}
+        className="frotas-auth-card relative z-10"
+      >
         {/* PAINEL ESQUERDO: FORMULARIO (4 campos padrao SoftHam/Alvenar) */}
         <section
           aria-label="Acesso ao sistema"
-          className="lg:col-span-6 p-7 sm:p-10 text-[#0C1114] flex flex-col justify-between bg-[#FDFEFF]"
+          className="relative z-[2] p-7 sm:p-10 text-[#0C1114] flex flex-col justify-between bg-[#FDFEFF] max-w-full lg:max-w-[460px]"
         >
           <div>
             <div className="flex items-center gap-2.5 mb-6">
-              <SoftHamLogo size="sm" />
+              <SoftHamLogo compact />
               <span className="text-xs font-bold tracking-wider uppercase text-[#033744]">
                 SoftHam Frotas 360
               </span>
@@ -325,42 +336,63 @@ export function LoginScreen({ onLoginSuccess }: LoginScreenProps) {
           </p>
         </section>
 
-        {/* PAINEL DIREITO: LAMINA CHANFRADA OBSIDIAN + PETROL */}
-        <aside className="lg:col-span-6 relative bg-gradient-to-br from-[#0C1114] via-[#033744] to-[#0C1114] p-8 sm:p-10 flex flex-col justify-between text-[#FDFEFF] border-t lg:border-t-0 lg:border-l-2 border-[#047C94]">
-          <div className="flex items-center gap-2.5">
-            <SoftHamLogo size="sm" />
-            <span className="text-sm font-bold tracking-wide">SOFTHAM FROTAS 360</span>
-          </div>
+        {/* PAINEL DIREITO: LAMINA CHANFRADA DESLIZANTE OBSIDIAN + PETROL */}
+        <aside className="frotas-blade" aria-live="polite">
+          <span className="frotas-blade-edge" aria-hidden="true" />
 
-          {!modoSucesso ? (
-            <div className="my-10">
-              <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#68ACBF]">
-                GESTÃO DE FROTAS 360°
-              </span>
-              <h2 className="text-3xl font-bold mt-2 leading-tight">
-                Bem-vindo de <em className="not-italic text-[#68ACBF]">volta.</em>
-              </h2>
-              <p className="text-sm text-[#9CB9C1] mt-3 leading-relaxed">
-                Monitoramento SERPRO e-Frotas, prazos SNE 40%, prevenção de multa NIC em 2 toques via WhatsApp e compliance documental num sistema só.
-              </p>
+          <div className="frotas-blade-inner">
+            {/* Conteudo Inicial (Modo Login) */}
+            <div className="frotas-blade-conteudo">
+              <div className="flex items-center gap-2.5">
+                <SoftHamLogo compact />
+                <span className="text-sm font-bold tracking-wide">SOFTHAM FROTAS 360</span>
+              </div>
+
+              <div className="my-8">
+                <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#68ACBF]">
+                  GESTÃO DE FROTAS 360°
+                </span>
+                <h2 className="text-3xl font-bold mt-2 leading-tight">
+                  Bem-vindo de <em className="italic font-normal text-[#68ACBF]">volta.</em>
+                </h2>
+                <p className="text-sm text-[#9CB9C1] mt-3 leading-relaxed">
+                  Monitoramento SERPRO e-Frotas, prazos SNE 40%, prevenção de multa NIC em 2 toques via WhatsApp e compliance documental num sistema só.
+                </p>
+              </div>
+
+              <div className="text-[11px] font-mono text-[#78959D]">
+                SoftHam Sistemas · Padrão RLS+FORCE · CONTRAN 2026
+              </div>
             </div>
-          ) : (
-            <div className="my-10">
-              <div className="w-12 h-12 rounded-full bg-[#10B981]/20 border border-[#10B981]/50 flex items-center justify-center mb-4">
-                <Check className="w-6 h-6 text-[#10B981]" />
+
+            {/* Conteudo de Transicao (Modo Sucesso — lamina expande sobre todo o cartao) */}
+            <div className="frotas-blade-sucesso">
+              <div className="frotas-sucesso-icone" aria-hidden="true">
+                <svg
+                  width="34"
+                  height="34"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <polyline className="frotas-sucesso-check-path" points="20 6 9 17 4 12" />
+                </svg>
               </div>
               <span className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#10B981]">
                 SESSÃO AUTORIZADA
               </span>
-              <h2 className="text-3xl font-bold mt-2">
-                Bem-vindo, <em className="not-italic text-[#68ACBF]">{sucessoNome}.</em>
+              <h2 className="text-3xl font-bold mt-2 text-[#FDFEFF]">
+                Bem-vindo, <em className="italic font-normal text-[#68ACBF]">{sucessoNome}.</em>
               </h2>
               <p className="text-sm text-[#9CB9C1] mt-2">Abrindo a Torre de Controle 360°…</p>
+              <div className="frotas-sucesso-spinner">
+                <span className="frotas-sucesso-dot" />
+                <span>Carregando ambiente de trabalho…</span>
+              </div>
             </div>
-          )}
-
-          <div className="text-[11px] font-mono text-[#78959D]">
-            SoftHam Sistemas · Padrão RLS+FORCE · CONTRAN 2026
           </div>
         </aside>
       </main>

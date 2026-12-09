@@ -64,9 +64,37 @@ export interface LoginByNameResponse {
   user: {
     id: string;
     name: string;
+    nome?: string;
+    sobrenome?: string;
+    email?: string | null;
     role: string;
+    tenantId: string;
+    tenantName: string;
+    cnpj?: string;
     deveTrocarSenha?: boolean;
   };
+}
+
+export interface CurrentUserResponse {
+  id: string;
+  name: string;
+  email?: string | null;
+  role: string;
+  tenantId: string;
+  tenantName: string;
+  cnpj?: string | null;
+}
+
+export async function fetchCurrentUserApi(authToken: string): Promise<CurrentUserResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!res.ok) {
+    const err = new Error(`Sessao invalida (${res.status})`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
+  return (await res.json()) as CurrentUserResponse;
 }
 
 export async function loginByCnpjAndNameApi(params: {

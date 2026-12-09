@@ -4,6 +4,8 @@ import type { UserRole } from '../domain/types.ts';
 export interface AuthTokenPayload {
   sub: string;
   tenantId: string;
+  tenantName?: string;
+  cnpj?: string;
   role: UserRole;
   email: string;
   name: string;

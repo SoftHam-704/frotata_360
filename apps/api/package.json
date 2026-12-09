@@ -12,6 +12,10 @@
   "dependencies": {
     "@frotas360/efrotas-contract": "workspace:*",
     "@frotas360/renave-contract": "workspace:*",
-    "@frotas360/shared-domain": "workspace:*"
+    "@frotas360/shared-domain": "workspace:*",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.11"
   }
 }

@@ -25,7 +25,12 @@ import {
 import type { FrotasStore } from './infra/store.ts';
 import { getClockHealthSummary } from './infra/ntp-health.ts';
 import { askIrisPhaseA, getIrisPhaseAHealth } from './infra/iris-phase-a.ts';
-import { normalizeLoginPart } from './infra/auth-service.ts';
+import {
+  AuthServiceError,
+  loginByCnpjAndNamePg,
+  normalizeLoginPart,
+} from './infra/auth-service.ts';
+import { TenantAccessError, type PgPoolLike } from './infra/tenant-schema.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -108,7 +113,18 @@ function serveStaticFile(urlPath: string, res: ServerResponse): boolean {
   return true;
 }
 
-export function createFrotasServer(store: FrotasStore): http.Server {
+export interface FrotasServerOptions {
+  authPools?: {
+    masterPool: PgPoolLike;
+    appPool: PgPoolLike;
+    dbRoleName?: string;
+  };
+}
+
+export function createFrotasServer(
+  store: FrotasStore,
+  options?: FrotasServerOptions,
+): http.Server {
   return http.createServer(async (req, res) => {
     try {
       const method = req.method ?? 'GET';
@@ -133,6 +149,8 @@ export function createFrotasServer(store: FrotasStore): http.Server {
           hostingProvider: process.env.HOSTING_PROVIDER ?? 'hostinger-nuvion',
           region: process.env.APP_REGION ?? 'br-sp',
           storageMode: process.env.STORAGE_MODE ?? 'local-file',
+          authBackend: options?.authPools ? 'postgres-rls' : 'local-demo',
+          dbRole: options?.authPools?.dbRoleName ?? null,
           tenantStrategy: 'single-schema-rls-force',
           targetDatabase: process.env.DB_NAME ?? 'renave',
           targetSchema: 'frotas',
@@ -158,6 +176,64 @@ export function createFrotasServer(store: FrotasStore): http.Server {
           email?: string;
           password?: string;
         }>(req);
+
+        if (options?.authPools) {
+          if (!body.cnpj || !body.nome || !body.sobrenome || !body.senha) {
+            sendJson(res, 400, { error: 'Informe CNPJ, nome, sobrenome e senha.' });
+            return;
+          }
+          const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
+          const ipAddress = forwarded || req.socket.remoteAddress || '127.0.0.1';
+          try {
+            const pgAuth = await loginByCnpjAndNamePg({
+              masterPool: options.authPools.masterPool,
+              appPool: options.authPools.appPool,
+              cnpj: body.cnpj,
+              nome: body.nome,
+              sobrenome: body.sobrenome,
+              senha: body.senha,
+              ipAddress,
+            });
+            sendJson(res, 200, {
+              accessToken: pgAuth.accessToken,
+              user: {
+                id: pgAuth.user.id,
+                name: `${pgAuth.user.nome} ${pgAuth.user.sobrenome}`,
+                nome: pgAuth.user.nome,
+                sobrenome: pgAuth.user.sobrenome,
+                email: pgAuth.user.email,
+                role: pgAuth.user.role,
+                tenantId: String(pgAuth.tenant.empresaId),
+                tenantName: pgAuth.tenant.razaoSocial,
+                cnpj: pgAuth.tenant.cnpj,
+                deveTrocarSenha: pgAuth.user.deveTrocarSenha,
+              },
+            });
+            return;
+          } catch (authErr) {
+            if (authErr instanceof AuthServiceError) {
+              const code = authErr.code === 'TOO_MANY_ATTEMPTS' ? 429 : 401;
+              sendJson(res, code, { error: authErr.message, code: authErr.code });
+              return;
+            }
+            if (authErr instanceof TenantAccessError) {
+              if (authErr.code === 'INVALID_CNPJ') {
+                sendJson(res, 400, { error: authErr.message, code: authErr.code });
+                return;
+              }
+              if (authErr.code === 'TENANT_INACTIVE' || authErr.code === 'TENANT_BLOCKED') {
+                sendJson(res, 403, {
+                  error: 'Empresa inativa ou bloqueada. Contate o suporte SoftHam.',
+                  code: authErr.code,
+                });
+                return;
+              }
+              sendJson(res, 401, { error: 'CNPJ, nome, sobrenome ou senha invalidos.' });
+              return;
+            }
+            throw authErr;
+          }
+        }
 
         let user = null;
         if (body.cnpj && body.nome && body.sobrenome && body.senha) {
@@ -315,7 +391,8 @@ export function createFrotasServer(store: FrotasStore): http.Server {
             email: auth.email,
             role: auth.role,
             tenantId,
-            tenantName: tenant?.name ?? tenantId,
+            tenantName: auth.tenantName ?? tenant?.name ?? tenantId,
+            cnpj: auth.cnpj ?? null,
           });
           return;
         }

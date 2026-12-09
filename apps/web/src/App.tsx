@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   LayoutDashboard,
+  LogOut,
   Menu,
   MessageSquareText,
   Moon,
@@ -15,7 +16,9 @@ import { ControlTower } from './components/ControlTower';
 import { DesignSystemShowcase } from './components/DesignSystemShowcase';
 import { DriverZeroApp } from './components/DriverZeroApp';
 import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
+import { LoginScreen } from './components/LoginScreen';
 import { SoftHamLogo } from './components/ui/Primitives';
+import { fetchCurrentUserApi, type LoginByNameResponse } from './lib/apiClient';
 import {
   COMPANY_PROFILE,
   INITIAL_INFRACTIONS,
@@ -26,6 +29,28 @@ type ActiveView = 'control-tower' | 'driver-zero-app' | 'design-system';
 
 const STORAGE_KEY_INFRACTIONS = 'softham_frotas360_infractions_v2';
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
+const STORAGE_KEY_SESSION = 'softham_frotas360_session_v1';
+
+function formatCnpjDisplay(raw?: string | null): string {
+  if (!raw) return '';
+  const digits = raw.replace(/\D/g, '').slice(0, 14);
+  if (digits.length !== 14) return raw;
+  return digits.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+}
+
+function loadStoredSession(): LoginByNameResponse | null {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY_SESSION);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LoginByNameResponse;
+    if (parsed?.accessToken && parsed?.user?.id) {
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 function loadStoredInfractions(): InfractionItem[] {
   try {
@@ -42,6 +67,7 @@ function loadStoredInfractions(): InfractionItem[] {
 }
 
 export default function App() {
+  const [session, setSession] = useState<LoginByNameResponse | null>(loadStoredSession);
   const [activeView, setActiveView] = useState<ActiveView>('control-tower');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -83,6 +109,47 @@ export default function App() {
       // ignore
     }
   }, [infractions]);
+
+  // Validate hydrated session token against API (clear on 401/403)
+  useEffect(() => {
+    if (!session?.accessToken) return;
+    let cancelled = false;
+    fetchCurrentUserApi(session.accessToken).catch((err: unknown) => {
+      if (cancelled) return;
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 401 || status === 403) {
+        try {
+          sessionStorage.removeItem(STORAGE_KEY_SESSION);
+        } catch {
+          // ignore
+        }
+        setSession(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.accessToken]);
+
+  const handleLoginSuccess = (nextSession: LoginByNameResponse) => {
+    try {
+      sessionStorage.setItem(STORAGE_KEY_SESSION, JSON.stringify(nextSession));
+    } catch {
+      // ignore
+    }
+    setSession(nextSession);
+  };
+
+  const handleLogout = () => {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY_SESSION);
+    } catch {
+      // ignore
+    }
+    setIrisOpen(false);
+    setMobileMenuOpen(false);
+    setSession(null);
+  };
 
   // Live 1-second clock for 72h urgency countdowns
   useEffect(() => {
@@ -271,10 +338,15 @@ export default function App() {
       <div className="p-4 border-t border-[var(--border-subtle)] flex flex-col gap-3">
         <div className="text-xs">
           <p className="font-bold text-[var(--text-primary)] truncate">
-            {COMPANY_PROFILE.name}
+            {session?.user.tenantName || COMPANY_PROFILE.name}
           </p>
-          <p className="font-data text-[11px] text-[var(--text-muted)] mt-0.5">
-            e-CNPJ A1 · {COMPANY_PROFILE.ecnpjExpiryDays}d válidos
+          {session?.user.cnpj && (
+            <p className="font-data text-[11px] text-[var(--text-muted)] mt-0.5">
+              CNPJ {formatCnpjDisplay(session.user.cnpj)}
+            </p>
+          )}
+          <p className="font-data text-[11px] text-[#047C94] dark:text-[#68ACBF] mt-0.5 truncate">
+            {session?.user.name} · {session?.user.role}
           </p>
         </div>
 
@@ -286,9 +358,22 @@ export default function App() {
           <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           Restaurar dados iniciais
         </button>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full h-9 px-3 rounded-lg text-xs font-medium text-[var(--status-critical)] hover:bg-[var(--status-critical-bg)] border border-[var(--status-critical-border)]/60 flex items-center justify-center gap-2 transition-colors cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+          Sair
+        </button>
       </div>
     </div>
   );
+
+  if (!session) {
+    return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
+  }
 
   return (
     <div className="min-h-screen softham-ambient-canvas text-[var(--text-primary)] flex">
@@ -429,6 +514,7 @@ export default function App() {
         infractions={infractions}
         elapsedSeconds={elapsedSeconds}
         onOpenDriverFlow={handleOpenDriverFlow}
+        authToken={session.accessToken}
       />
     </div>
   );

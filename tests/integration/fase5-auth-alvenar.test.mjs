@@ -317,5 +317,143 @@ test('Fase 5 — Autenticacao Padrao Alvenar (CNPJ + Nome + Sobrenome + Senha, M
     assert.match(src, /Relógio:/);
     assert.match(src, /Endereço:/);
     assert.match(src, /Tela:/);
+    assert.match(src, /<SoftHamLogo compact \/>/);
+    assert.match(src, /data-mode/);
+    assert.match(src, /frotas-blade/);
+    assert.match(src, /frotas-blade-edge/);
+    assert.match(src, /frotas-blade-sucesso/);
+    assert.match(src, /prefers-reduced-motion/);
+    assert.match(src, /Carregando ambiente de trabalho/);
+  });
+
+  await t.test('T6 (Runtime Postgres RLS): createFrotasServer com authPools valida 200/401/403/429, /health e /auth/me', async () => {
+    const { masterPool, appPool } = createAuthTestPools();
+    // Adiciona empresa bloqueada para testar HTTP 403
+    const baseQuery = masterPool.query.bind(masterPool);
+    masterPool.query = async (sql, params = []) => {
+      if (sql.includes('FROM public.empresas') && String(params[0]) === '99999999000199') {
+        return {
+          rows: [
+            {
+              id: 105,
+              cnpj: '99999999000199',
+              razao_social: 'Empresa Bloqueada Ltda',
+              status: 'ATIVO',
+              bloqueio_ativo: 'S',
+              db_nome: 'renave',
+              db_schema: 'frotas',
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      return baseQuery(sql, params);
+    };
+
+    await createUserPg(appPool, 104, {
+      nome: 'Hamilton',
+      sobrenome: 'Silva',
+      email: 'gestao@transp.com.br',
+      senha: 'SenhaReal#2026',
+      role: 'ADMIN',
+      deveTrocarSenha: false,
+    });
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frotas360-pgauth-'));
+    const store = new FrotasStore(tmpDir);
+    const server = createFrotasServer(store, {
+      authPools: { masterPool, appPool, dbRoleName: 'frotas_app' },
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      const healthRes = await fetch(`${baseUrl}/health`);
+      assert.equal(healthRes.status, 200);
+      const health = await healthRes.json();
+      assert.equal(health.authBackend, 'postgres-rls');
+      assert.equal(health.dbRole, 'frotas_app');
+
+      // Login valido -> 200 + JWT com tenantName
+      const okRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cnpj: '12.345.678/0001-95',
+          nome: 'hamilton',
+          sobrenome: 'SILVA',
+          senha: 'SenhaReal#2026',
+        }),
+      });
+      assert.equal(okRes.status, 200);
+      const okData = await okRes.json();
+      assert.ok(okData.accessToken);
+      assert.equal(okData.user.tenantId, '104');
+      assert.equal(okData.user.tenantName, 'Transportadora Modelo Ltda');
+      assert.equal(okData.user.cnpj, '12345678000195');
+
+      // /api/v1/auth/me retorna tenantName e cnpj direto do JWT
+      const meRes = await fetch(`${baseUrl}/api/v1/auth/me`, {
+        headers: { Authorization: `Bearer ${okData.accessToken}` },
+      });
+      assert.equal(meRes.status, 200);
+      const me = await meRes.json();
+      assert.equal(me.tenantId, '104');
+      assert.equal(me.tenantName, 'Transportadora Modelo Ltda');
+      assert.equal(me.cnpj, '12345678000195');
+
+      // Empresa bloqueada no porteiro -> 403
+      const blockedRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cnpj: '99.999.999/0001-99',
+          nome: 'Hamilton',
+          sobrenome: 'Silva',
+          senha: 'SenhaReal#2026',
+        }),
+      });
+      assert.equal(blockedRes.status, 403);
+
+      // 5 erros -> 401; 6a tentativa -> 429
+      for (let i = 0; i < 5; i += 1) {
+        const badRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cnpj: '12.345.678/0001-95',
+            nome: 'Hamilton',
+            sobrenome: 'Silva',
+            senha: 'errada',
+          }),
+        });
+        assert.equal(badRes.status, 401);
+      }
+
+      const lockRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          cnpj: '12.345.678/0001-95',
+          nome: 'Hamilton',
+          sobrenome: 'Silva',
+          senha: 'SenhaReal#2026',
+        }),
+      });
+      assert.equal(lockRes.status, 429);
+    } finally {
+      await new Promise((r) => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('T7 (Portal Web Gate): App.tsx exige LoginScreen, persiste em sessionStorage, oferece Sair e passa authToken para IRIS', () => {
+    const appPath = path.join(ROOT_DIR, 'apps', 'web', 'src', 'App.tsx');
+    const src = fs.readFileSync(appPath, 'utf8');
+    assert.match(src, /import \{ LoginScreen \} from '\.\/components\/LoginScreen'/);
+    assert.match(src, /sessionStorage/);
+    assert.match(src, /LogOut/);
+    assert.match(src, /if \(!session\)/);
+    assert.match(src, /authToken=\{session\.accessToken\}/);
   });
 });

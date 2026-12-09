@@ -274,6 +274,241 @@
   background: rgba(104, 172, 191, 0.5);
 }
 
+/* ============================================================================
+ * Login Lâmina Chanfrada Deslizante (padrão Alvenar em Obsidian + Petrol/Cyan)
+ * ============================================================================ */
+.frotas-auth-card {
+  position: relative;
+  width: 920px;
+  max-width: 96vw;
+  min-height: 520px;
+  background: #FDFEFF;
+  border-radius: 24px;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 460px 1fr;
+  box-shadow:
+    0 25px 60px -15px rgba(0, 0, 0, 0.75),
+    0 0 0 1px rgba(156, 185, 193, 0.18);
+}
+
+.frotas-blade {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 50%;
+  height: 100%;
+  z-index: 10;
+  overflow: hidden;
+  transform-origin: bottom left;
+  transform: skewX(-6deg);
+  background:
+    radial-gradient(circle at 80% 20%, rgba(4, 124, 148, 0.28) 0%, transparent 48%),
+    radial-gradient(circle at 20% 80%, rgba(16, 185, 129, 0.1) 0%, transparent 48%),
+    linear-gradient(135deg, #070B0D 0%, #0C1114 45%, #033744 100%);
+  box-shadow:
+    -12px 0 30px rgba(0, 0, 0, 0.65),
+    inset 0 0 0 1px rgba(156, 185, 193, 0.12);
+  transition:
+    transform 0.65s cubic-bezier(0.65, 0, 0.35, 1),
+    width 0.65s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.frotas-blade-edge {
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: 0;
+  width: 3.5px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    #68ACBF 25%,
+    #047C94 50%,
+    #68ACBF 75%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 14px 2px rgba(4, 124, 148, 0.78),
+    0 0 28px 6px rgba(104, 172, 191, 0.35);
+  z-index: 12;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+}
+
+.frotas-blade-inner {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: bottom left;
+  transform: skewX(6deg);
+  padding: 36px 38px 36px 72px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #FDFEFF;
+  transition:
+    transform 0.65s cubic-bezier(0.65, 0, 0.35, 1),
+    padding 0.65s cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+.frotas-blade-conteudo {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: 100%;
+  transition: opacity 0.35s ease;
+}
+
+.frotas-blade-sucesso {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+  padding: 34px;
+}
+
+.frotas-sucesso-icone {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: rgba(16, 185, 129, 0.16);
+  border: 2px solid #10B981;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #10B981;
+  margin-bottom: 16px;
+  box-shadow: 0 0 28px rgba(16, 185, 129, 0.35);
+}
+
+.frotas-sucesso-check-path {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+}
+
+.frotas-sucesso-spinner {
+  margin-top: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: rgba(253, 254, 255, 0.08);
+  border: 1px solid rgba(156, 185, 193, 0.16);
+  border-radius: 9999px;
+  font-size: 12px;
+  color: #9CB9C1;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.frotas-sucesso-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #68ACBF;
+  animation: frotasBounceDot 0.9s infinite alternate;
+}
+
+@keyframes frotasCheckPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes frotasCheckDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes frotasBounceDot {
+  from {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-blade {
+  width: 100%;
+  transform: skewX(0deg);
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-blade-inner {
+  transform: skewX(0deg);
+  padding: 36px;
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-blade-edge {
+  opacity: 0;
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-blade-conteudo {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-blade-sucesso {
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0.15s;
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-sucesso-icone {
+  animation: frotasCheckPop 0.45s cubic-bezier(0.16, 1, 0.3, 1) 0.15s both;
+}
+
+.frotas-auth-card[data-mode="sucesso"] .frotas-sucesso-check-path {
+  animation: frotasCheckDraw 0.42s ease-out 0.32s forwards;
+}
+
+@media (max-width: 1023px) {
+  .frotas-auth-card {
+    grid-template-columns: 1fr;
+  }
+
+  .frotas-blade {
+    position: relative;
+    width: 100%;
+    height: auto;
+    min-height: 220px;
+    transform: none;
+  }
+
+  .frotas-blade-edge {
+    display: none;
+  }
+
+  .frotas-blade-inner {
+    position: relative;
+    transform: none;
+    padding: 28px 24px;
+  }
+
+  .frotas-auth-card[data-mode="sucesso"] .frotas-blade {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

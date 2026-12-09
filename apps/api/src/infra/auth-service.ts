@@ -226,6 +226,8 @@ export async function loginByCnpjAndNamePg(params: {
   const accessToken = signAuthToken({
     sub: result.id,
     tenantId: String(tenant.empresaId),
+    tenantName: tenant.razaoSocial,
+    cnpj: tenant.cnpj,
     role: result.role,
     email: result.email ?? `${nomeNorm}.${sobrenomeNorm}@tenant.local`,
     name: `${result.nome} ${result.sobrenome}`,
