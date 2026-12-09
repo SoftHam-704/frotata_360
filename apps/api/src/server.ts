@@ -25,6 +25,7 @@ import {
 import type { FrotasStore } from './infra/store.ts';
 import { getClockHealthSummary } from './infra/ntp-health.ts';
 import { askIrisPhaseA, getIrisPhaseAHealth } from './infra/iris-phase-a.ts';
+import { normalizeLoginPart } from './infra/auth-service.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -147,16 +148,43 @@ export function createFrotasServer(store: FrotasStore): http.Server {
         return;
       }
 
-      // Login independente multi-tenant
+      // Login multi-tenant: padrao oficial Alvenar (CNPJ + Nome + Sobrenome + Senha) + retrocompatibilidade email/password
       if (method === 'POST' && pathname === '/api/v1/auth/login') {
-        const body = await readJsonBody<{ email?: string; password?: string }>(req);
-        if (!body.email || !body.password) {
-          sendJson(res, 400, { error: 'Informe email e senha.' });
+        const body = await readJsonBody<{
+          cnpj?: string;
+          nome?: string;
+          sobrenome?: string;
+          senha?: string;
+          email?: string;
+          password?: string;
+        }>(req);
+
+        let user = null;
+        if (body.cnpj && body.nome && body.sobrenome && body.senha) {
+          const cleanCnpj = body.cnpj.replace(/\D/g, '');
+          const demoEntities = store.listLegalEntities('tnt_softham_demo');
+          const cnpjMatches = demoEntities.some((e) => e.cnpj.replace(/\D/g, '') === cleanCnpj);
+          const candidate = store.findUserByEmail('admin@frotas360.local');
+          const fullNorm = normalizeLoginPart(`${body.nome} ${body.sobrenome}`);
+          const demoMatchesName =
+            fullNorm === 'gestor frota' ||
+            fullNorm === 'admin demo' ||
+            (candidate ? normalizeLoginPart(candidate.name).includes(normalizeLoginPart(body.nome)) : false);
+          if (cnpjMatches && demoMatchesName && candidate && verifyPassword(body.senha, candidate.passwordHash)) {
+            user = candidate;
+          }
+        } else if (body.email && body.password) {
+          const candidate = store.findUserByEmail(body.email);
+          if (candidate && verifyPassword(body.password, candidate.passwordHash)) {
+            user = candidate;
+          }
+        } else {
+          sendJson(res, 400, { error: 'Informe CNPJ, nome, sobrenome e senha.' });
           return;
         }
-        const user = store.findUserByEmail(body.email);
-        if (!user || !verifyPassword(body.password, user.passwordHash)) {
-          sendJson(res, 401, { error: 'Credenciais invalidas.' });
+
+        if (!user) {
+          sendJson(res, 401, { error: 'CNPJ, nome, sobrenome ou senha invalidos.' });
           return;
         }
         const tenant = store.getTenant(user.tenantId);

@@ -1,0 +1,239 @@
+import crypto from 'node:crypto';
+import type { UserRole } from '../domain/types.ts';
+import { hashPassword, signAuthToken, verifyPassword } from './security.ts';
+import {
+  resolveTenantFromPorteiro,
+  withTenantContext,
+  type PgPoolLike,
+  type ResolvedTenant,
+} from './tenant-schema.ts';
+
+export type AuthServiceErrorCode =
+  | 'INVALID_CREDENTIALS'
+  | 'DUPLICATE_USER_NAME'
+  | 'TOO_MANY_ATTEMPTS'
+  | 'USER_INACTIVE';
+
+export class AuthServiceError extends Error {
+  readonly code: AuthServiceErrorCode;
+
+  constructor(code: AuthServiceErrorCode, message: string) {
+    super(message);
+    this.name = 'AuthServiceError';
+    this.code = code;
+  }
+}
+
+/**
+ * Missao 131 (Alvenar): normaliza nome/sobrenome sem acento, sem espacos extras e em minusculas.
+ * "  José  " -> "jose" | "VALADARÉS" -> "valadares"
+ */
+export function normalizeLoginPart(value: string): string {
+  return value
+    .trim()
+    .replace(/\s+/g, ' ')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+export function buildLoginKey(nome: string, sobrenome: string): string {
+  return `${normalizeLoginPart(nome)}|${normalizeLoginPart(sobrenome)}`;
+}
+
+export interface CreateUserInput {
+  id?: string;
+  nome: string;
+  sobrenome: string;
+  email?: string | null;
+  senha: string;
+  role?: UserRole;
+  deveTrocarSenha?: boolean;
+}
+
+export interface AuthenticatedUserSummary {
+  id: string;
+  nome: string;
+  sobrenome: string;
+  email: string | null;
+  role: UserRole;
+  deveTrocarSenha: boolean;
+}
+
+export async function createUserPg(
+  pool: PgPoolLike,
+  empresaId: number,
+  input: CreateUserInput,
+): Promise<AuthenticatedUserSummary> {
+  const nome = input.nome.trim();
+  const sobrenome = input.sobrenome.trim();
+  const nomeNorm = normalizeLoginPart(nome);
+  const sobrenomeNorm = normalizeLoginPart(sobrenome);
+
+  if (!nomeNorm || !sobrenomeNorm || !input.senha) {
+    throw new AuthServiceError('INVALID_CREDENTIALS', 'Informe nome, sobrenome e senha.');
+  }
+
+  const id = input.id ?? `usr_${crypto.randomUUID()}`;
+  const role: UserRole = input.role ?? 'OPERATOR';
+  const deveTrocarSenha = input.deveTrocarSenha ?? true;
+  const senhaHash = hashPassword(input.senha);
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const dup = await client.query<{ id: string }>(
+      `SELECT id FROM frotas.usuarios
+        WHERE empresa_id = $1
+          AND nome_normalizado = $2
+          AND sobrenome_normalizado = $3
+        LIMIT 1`,
+      [empresaId, nomeNorm, sobrenomeNorm],
+    );
+
+    if (dup.rows.length > 0) {
+      throw new AuthServiceError(
+        'DUPLICATE_USER_NAME',
+        `Ja existe usuario cadastrado com nome "${nome} ${sobrenome}" (ignorando acentos e maiusculas).`,
+      );
+    }
+
+    await client.query(
+      `INSERT INTO frotas.usuarios (
+         id, empresa_id, nome, sobrenome, nome_normalizado, sobrenome_normalizado,
+         email, senha_hash, role, deve_trocar_senha, ativo
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE)`,
+      [
+        id,
+        empresaId,
+        nome,
+        sobrenome,
+        nomeNorm,
+        sobrenomeNorm,
+        input.email?.trim() || null,
+        senhaHash,
+        role,
+        deveTrocarSenha,
+      ],
+    );
+
+    return {
+      id,
+      nome,
+      sobrenome,
+      email: input.email?.trim() || null,
+      role,
+      deveTrocarSenha,
+    };
+  });
+}
+
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
+
+export async function loginByCnpjAndNamePg(params: {
+  masterPool: PgPoolLike;
+  appPool: PgPoolLike;
+  cnpj: string;
+  nome: string;
+  sobrenome: string;
+  senha: string;
+  ipAddress: string;
+  nowMs?: number;
+}): Promise<{
+  accessToken: string;
+  tenant: ResolvedTenant;
+  user: AuthenticatedUserSummary;
+}> {
+  const nowMs = params.nowMs ?? Date.now();
+  const windowStartIso = new Date(nowMs - LOCKOUT_WINDOW_MS).toISOString();
+  const tenant = await resolveTenantFromPorteiro(params.masterPool, params.cnpj);
+  const nomeNorm = normalizeLoginPart(params.nome);
+  const sobrenomeNorm = normalizeLoginPart(params.sobrenome);
+  const loginKey = `${nomeNorm}|${sobrenomeNorm}`;
+
+  const result = await withTenantContext(params.appPool, tenant.empresaId, async (client) => {
+    const attemptsRes = await client.query<{ failed_count: number }>(
+      `SELECT count(*)::int AS failed_count
+         FROM frotas.login_attempts
+        WHERE empresa_id = $1
+          AND login_key = $2
+          AND success = FALSE
+          AND attempted_at >= $3`,
+      [tenant.empresaId, loginKey, windowStartIso],
+    );
+
+    const failedCount = Number(attemptsRes.rows[0]?.failed_count ?? 0);
+    if (failedCount >= MAX_FAILED_ATTEMPTS) {
+      throw new AuthServiceError(
+        'TOO_MANY_ATTEMPTS',
+        'Muitas tentativas incorretas. Aguarde 15 minutos ou fale com o administrador.',
+      );
+    }
+
+    const userRes = await client.query<{
+      id: string;
+      nome: string;
+      sobrenome: string;
+      email: string | null;
+      senha_hash: string;
+      role: UserRole;
+      deve_trocar_senha: boolean;
+      ativo: boolean;
+    }>(
+      `SELECT id, nome, sobrenome, email, senha_hash, role, deve_trocar_senha, ativo
+         FROM frotas.usuarios
+        WHERE empresa_id = $1
+          AND nome_normalizado = $2
+          AND sobrenome_normalizado = $3
+        LIMIT 1`,
+      [tenant.empresaId, nomeNorm, sobrenomeNorm],
+    );
+
+    const user = userRes.rows[0];
+    if (!user || !user.ativo || !verifyPassword(params.senha, user.senha_hash)) {
+      await client.query(
+        `INSERT INTO frotas.login_attempts (empresa_id, login_key, ip_address, success, attempted_at)
+         VALUES ($1, $2, $3, FALSE, $4)`,
+        [tenant.empresaId, loginKey, params.ipAddress, new Date(nowMs).toISOString()],
+      );
+      return null;
+    }
+
+    await client.query(
+      `INSERT INTO frotas.login_attempts (empresa_id, login_key, ip_address, success, attempted_at)
+       VALUES ($1, $2, $3, TRUE, $4)`,
+      [tenant.empresaId, loginKey, params.ipAddress, new Date(nowMs).toISOString()],
+    );
+
+    await client.query(
+      `UPDATE frotas.usuarios SET ultimo_login_em = $2 WHERE id = $1`,
+      [user.id, new Date(nowMs).toISOString()],
+    );
+
+    return {
+      id: user.id,
+      nome: user.nome,
+      sobrenome: user.sobrenome,
+      email: user.email,
+      role: user.role,
+      deveTrocarSenha: user.deve_trocar_senha,
+    };
+  });
+
+  if (!result) {
+    throw new AuthServiceError('INVALID_CREDENTIALS', 'CNPJ, nome, sobrenome ou senha invalidos.');
+  }
+
+  const accessToken = signAuthToken({
+    sub: result.id,
+    tenantId: String(tenant.empresaId),
+    role: result.role,
+    email: result.email ?? `${nomeNorm}.${sobrenomeNorm}@tenant.local`,
+    name: `${result.nome} ${result.sobrenome}`,
+  });
+
+  return {
+    accessToken,
+    tenant,
+    user: result,
+  };
+}

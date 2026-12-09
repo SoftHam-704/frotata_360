@@ -58,3 +58,31 @@ export async function fetchRankingsApi(authToken: string): Promise<Record<string
   }
   return (await res.json()) as Record<string, unknown>;
 }
+
+export interface LoginByNameResponse {
+  accessToken: string;
+  user: {
+    id: string;
+    name: string;
+    role: string;
+    deveTrocarSenha?: boolean;
+  };
+}
+
+export async function loginByCnpjAndNameApi(params: {
+  cnpj: string;
+  nome: string;
+  sobrenome: string;
+  senha: string;
+}): Promise<LoginByNameResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || 'CNPJ, nome, sobrenome ou senha inválidos.');
+  }
+  return (await res.json()) as LoginByNameResponse;
+}
