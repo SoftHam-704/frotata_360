@@ -11,6 +11,7 @@ import {
   Download,
   ExternalLink,
   FileCheck2,
+  Plus,
   Search,
   Send,
   ShieldAlert,
@@ -18,25 +19,60 @@ import {
   X,
 } from 'lucide-react';
 import {
-  BASE_AUDITED_ECONOMY,
-  COMPLIANCE_ALERTS,
-  COMPANY_PROFILE,
-  DRIVER_COST_RANKING,
+  ComplianceAlert,
+  DriverCostRank,
   InfractionItem,
   InfractionStatus,
-  MONTHLY_ECONOMY_HISTORY,
-  PLATE_COST_RANKING,
+  MonthlyEconomyPoint,
+  PlateCostRank,
   formatBRL,
   formatCountdown,
 } from '../data/fleetData';
+import type {
+  ControlTowerDriver,
+  ControlTowerOverviewResponse,
+  ControlTowerVehicle,
+} from '../lib/apiClient';
 import { Button, KpiCard, MercosulPlate } from './ui/Primitives';
 import { PetrolAtmosphere, ReticleMark } from './ui/PetrolAtmosphere';
 
 interface ControlTowerProps {
+  company: ControlTowerOverviewResponse['company'];
   infractions: InfractionItem[];
+  complianceAlerts: ComplianceAlert[];
+  driverRankings: DriverCostRank[];
+  plateRankings: PlateCostRank[];
+  monthlyHistory: MonthlyEconomyPoint[];
+  kpis: ControlTowerOverviewResponse['kpis'];
+  vehicles: ControlTowerVehicle[];
+  drivers: ControlTowerDriver[];
   elapsedSeconds: number;
-  onSendWhatsAppLink: (infractionId: string) => void;
+  onSendWhatsAppLink: (infractionId: string) => void | Promise<void>;
   onOpenDriverFlow: (infractionId: string) => void;
+  onCreateVehicle: (payload: {
+    plate: string;
+    renavam: string;
+    uf: string;
+    modelName: string;
+    crlvExpiresAt?: string;
+  }) => Promise<void>;
+  onCreateDriver: (payload: {
+    name: string;
+    cpf: string;
+    cnhNumber: string;
+    cnhCategory: string;
+    cnhExpiresAt: string;
+    phoneWhatsapp?: string;
+  }) => Promise<void>;
+  onCreateFine: (payload: {
+    plate: string;
+    aitNumber: string;
+    issuingAgency?: string;
+    infractionCode?: string;
+    description: string;
+    originalAmountCents: number;
+    driverId?: string | null;
+  }) => Promise<void>;
 }
 
 type QueueFilter = 'all' | InfractionStatus;
@@ -89,10 +125,21 @@ function FleetHealthGauge({ score }: { score: number }) {
 }
 
 export function ControlTower({
+  company,
   infractions,
+  complianceAlerts,
+  driverRankings,
+  plateRankings,
+  monthlyHistory,
+  kpis,
+  vehicles,
+  drivers,
   elapsedSeconds,
   onSendWhatsAppLink,
   onOpenDriverFlow,
+  onCreateVehicle,
+  onCreateDriver,
+  onCreateFine,
 }: ControlTowerProps) {
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -103,31 +150,37 @@ export function ControlTower({
   const [dispatchToast, setDispatchToast] = useState<InfractionItem | null>(null);
   const [complianceTriggered, setComplianceTriggered] = useState<Record<string, string>>({});
 
+  // Modal de Cadastro Rapido (gravacao real no PostgreSQL SaveInCloud)
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [createTab, setCreateTab] = useState<'vehicle' | 'driver' | 'fine'>('vehicle');
+  const [createSaving, setCreateSaving] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [vehPlate, setVehPlate] = useState('');
+  const [vehRenavam, setVehRenavam] = useState('');
+  const [vehUf, setVehUf] = useState('SP');
+  const [vehModel, setVehModel] = useState('');
+  const [drvName, setDrvName] = useState('');
+  const [drvCpf, setDrvCpf] = useState('');
+  const [drvCnh, setDrvCnh] = useState('');
+  const [drvCat, setDrvCat] = useState('AE');
+  const [drvCnhExp, setDrvCnhExp] = useState('2027-12-31');
+  const [drvPhone, setDrvPhone] = useState('');
+  const [finePlate, setFinePlate] = useState('');
+  const [fineAit, setFineAit] = useState('');
+  const [fineAgency, setFineAgency] = useState('PRF · Polícia Rodoviária Federal');
+  const [fineDesc, setFineDesc] = useState('');
+  const [fineAmount, setFineAmount] = useState('195.23');
+  const [fineDriverId, setFineDriverId] = useState('');
+
   const filiais = useMemo(() => {
     const unique = Array.from(new Set(infractions.map((i) => i.filial)));
     return ['Todas', ...unique];
   }, [infractions]);
 
-  // Honest audited KPI metrics reflecting live Zero-App confirmations
   const kpiMetrics = useMemo(() => {
-    const newlyConfirmed = infractions.filter(
-      (i) => i.status === 'driver_confirmed' && i.id !== 'inf-06'
-    );
-    const addedSneCritical = newlyConfirmed.reduce(
-      (acc, i) => acc + (i.originalValue - i.sne40Value),
-      0
-    );
-    const addedNicAvoided = newlyConfirmed.reduce((acc, i) => acc + i.nicRiskValue, 0);
-
-    const auditedSne = BASE_AUDITED_ECONOMY.sneRescued + addedSneCritical;
-    const auditedNic = BASE_AUDITED_ECONOMY.nicAvoided + addedNicAvoided;
-    const totalAuditedEconomy = auditedSne + auditedNic;
-
     const openRiskItems = infractions.filter(
       (i) => i.status === 'pending_driver' || i.status === 'link_sent'
     );
-    const monitoredNicRisk = openRiskItems.reduce((acc, i) => acc + i.nicRiskValue, 0);
-
     const critical72hItems = openRiskItems.filter(
       (i) => i.initialSecondsRemaining - elapsedSeconds <= 72 * 3600
     );
@@ -140,19 +193,17 @@ export function ControlTower({
           )
         : 0;
 
-    const healthScore = Math.min(99, 86 + newlyConfirmed.length * 2);
-
     return {
-      auditedSne,
-      auditedNic,
-      totalAuditedEconomy,
-      monitoredNicRisk,
+      auditedSne: kpis.auditedSne,
+      auditedNic: kpis.auditedNic,
+      totalAuditedEconomy: kpis.totalAuditedEconomy,
+      monitoredNicRisk: kpis.monitoredNicRisk,
       openRiskCount: openRiskItems.length,
       critical72hCount: critical72hItems.length,
       nearestSeconds,
-      healthScore,
+      healthScore: kpis.healthScore,
     };
-  }, [infractions, elapsedSeconds]);
+  }, [infractions, elapsedSeconds, kpis]);
 
   const filteredQueue = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -177,20 +228,69 @@ export function ControlTower({
   }, [infractions, queueFilter, filialFilter, searchQuery]);
 
   const sortedDrivers = useMemo(() => {
-    return [...DRIVER_COST_RANKING].sort((a, b) =>
+    return [...driverRankings].sort((a, b) =>
       rankingSort === 'cost' ? b.totalCost - a.totalCost : b.infractionsCount - a.infractionsCount
     );
-  }, [rankingSort]);
+  }, [driverRankings, rankingSort]);
 
   const sortedPlates = useMemo(() => {
-    return [...PLATE_COST_RANKING].sort((a, b) =>
+    return [...plateRankings].sort((a, b) =>
       rankingSort === 'cost' ? b.totalCost - a.totalCost : b.infractionsCount - a.infractionsCount
     );
-  }, [rankingSort]);
+  }, [plateRankings, rankingSort]);
 
   const handleDispatch = (item: InfractionItem) => {
-    onSendWhatsAppLink(item.id);
+    void onSendWhatsAppLink(item.id);
     setDispatchToast(item);
+  };
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreateError('');
+    setCreateSaving(true);
+    try {
+      if (createTab === 'vehicle') {
+        await onCreateVehicle({
+          plate: vehPlate,
+          renavam: vehRenavam,
+          uf: vehUf,
+          modelName: vehModel,
+        });
+        setVehPlate('');
+        setVehRenavam('');
+        setVehModel('');
+      } else if (createTab === 'driver') {
+        await onCreateDriver({
+          name: drvName,
+          cpf: drvCpf,
+          cnhNumber: drvCnh,
+          cnhCategory: drvCat,
+          cnhExpiresAt: drvCnhExp,
+          phoneWhatsapp: drvPhone,
+        });
+        setDrvName('');
+        setDrvCpf('');
+        setDrvCnh('');
+        setDrvPhone('');
+      } else {
+        const cents = Math.round(Number(fineAmount.replace(',', '.')) * 100);
+        await onCreateFine({
+          plate: finePlate || vehicles[0]?.plate || '',
+          aitNumber: fineAit,
+          issuingAgency: fineAgency,
+          description: fineDesc,
+          originalAmountCents: Number.isFinite(cents) ? cents : 19523,
+          driverId: fineDriverId || null,
+        });
+        setFineAit('');
+        setFineDesc('');
+      }
+      setCreateModalOpen(false);
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Erro ao salvar no banco de dados.');
+    } finally {
+      setCreateSaving(false);
+    }
   };
 
   const handleComplianceQuickAction = (
@@ -203,7 +303,8 @@ export function ControlTower({
   };
 
   const maxChartTotal = Math.max(
-    ...MONTHLY_ECONOMY_HISTORY.map((m) => m.sneSaved + m.nicAvoided)
+    1,
+    ...monthlyHistory.map((m) => m.sneSaved + m.nicAvoided)
   );
 
   const renderStatusText = (item: InfractionItem, remaining: number) => {
@@ -266,15 +367,15 @@ export function ControlTower({
           </h1>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#9CB9C1]">
             <span className="font-medium text-[#FDFEFF]/90">
-              {COMPANY_PROFILE.name}
+              {company.name}
             </span>
             <span aria-hidden="true">·</span>
-            <span className="font-data">CNPJ {COMPANY_PROFILE.cnpj}</span>
+            <span className="font-data">CNPJ {company.cnpj}</span>
             <span aria-hidden="true">·</span>
-            <span>{COMPANY_PROFILE.serproAgreement}</span>
+            <span>{company.serproAgreement}</span>
             <span aria-hidden="true">·</span>
             <span className="font-data text-[#68ACBF]">
-              {COMPANY_PROFILE.activeVehicles} veículos monitorados
+              {company.activeVehicles} veículos monitorados
             </span>
           </div>
         </div>
@@ -297,9 +398,22 @@ export function ControlTower({
           </select>
 
           <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setCreateError('');
+              setCreateModalOpen(true);
+            }}
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            Novo Cadastro
+          </Button>
+
+          <Button
             variant="primary"
             size="sm"
-            onClick={() => onOpenDriverFlow(infractions[0].id)}
+            disabled={infractions.length === 0}
+            onClick={() => infractions[0] && onOpenDriverFlow(infractions[0].id)}
           >
             <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
             Simular Fluxo Zero-App
@@ -697,12 +811,12 @@ export function ControlTower({
                 </p>
               </div>
               <span className="font-data text-xs font-bold text-[var(--text-secondary)]">
-                342 veículos
+                {company.activeVehicles} veículos
               </span>
             </div>
 
             <div className="divide-y divide-[var(--border-subtle)]">
-              {COMPLIANCE_ALERTS.map((alert) => {
+              {complianceAlerts.map((alert) => {
                 const triggeredMsg = complianceTriggered[alert.id];
                 const statusColor =
                   alert.status === 'critical'
@@ -809,7 +923,7 @@ export function ControlTower({
 
             <div className="divide-y divide-[var(--border-subtle)]">
               {compactRankingTab === 'drivers'
-                ? DRIVER_COST_RANKING.slice(0, 3).map((drv, idx) => (
+                ? driverRankings.slice(0, 3).map((drv, idx) => (
                     <div
                       key={drv.id}
                       className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
@@ -831,7 +945,7 @@ export function ControlTower({
                       </span>
                     </div>
                   ))
-                : PLATE_COST_RANKING.slice(0, 3).map((plt, idx) => (
+                : plateRankings.slice(0, 3).map((plt, idx) => (
                     <div
                       key={plt.id}
                       className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
@@ -889,10 +1003,10 @@ export function ControlTower({
             </div>
 
             <div className="mt-4 flex items-end justify-between gap-2.5 h-32 pt-2">
-              {MONTHLY_ECONOMY_HISTORY.map((point, barIndex) => {
+              {monthlyHistory.map((point, barIndex) => {
                 const total = point.sneSaved + point.nicAvoided;
-                const totalHeightPct = Math.round((total / maxChartTotal) * 100);
-                const snePct = Math.round((point.sneSaved / total) * 100);
+                const totalHeightPct = total > 0 ? Math.round((total / maxChartTotal) * 100) : 8;
+                const snePct = total > 0 ? Math.round((point.sneSaved / total) * 100) : 50;
 
                 return (
                   <div
@@ -1138,6 +1252,272 @@ export function ControlTower({
           )}
         </div>
       </motion.section>
+
+      {/* Modal de Cadastro Rapido (PostgreSQL SaveInCloud) */}
+      <AnimatePresence>
+        {createModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setCreateModalOpen(false)}
+              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              className="relative z-10 w-full max-w-md rounded-2xl bg-[#0C1114] border border-[#9CB9C1]/25 p-6 text-[#FDFEFF] shadow-2xl"
+            >
+              <div className="flex items-center justify-between mb-4">
+                <div>
+                  <h2 className="text-base font-bold">Novo Cadastro · SaveInCloud</h2>
+                  <p className="text-[11px] font-mono text-[#78959D]">
+                    Gravado em renave.frotas (RLS+FORCE · WORM)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCreateModalOpen(false)}
+                  className="p-1.5 rounded-lg text-[#78959D] hover:text-[#FDFEFF] cursor-pointer"
+                  aria-label="Fechar"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#010101] border border-[#9CB9C1]/15 mb-4">
+                {(
+                  [
+                    ['vehicle', 'Veículo'],
+                    ['driver', 'Motorista'],
+                    ['fine', 'Multa AIT'],
+                  ] as const
+                ).map(([tabId, label]) => (
+                  <button
+                    key={tabId}
+                    type="button"
+                    onClick={() => {
+                      setCreateTab(tabId);
+                      setCreateError('');
+                    }}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                      createTab === tabId
+                        ? 'bg-[#047C94] text-[#FDFEFF]'
+                        : 'text-[#9CB9C1] hover:text-[#FDFEFF]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-3">
+                {createTab === 'vehicle' && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Placa</label>
+                        <input
+                          required
+                          placeholder="ABC1D23"
+                          value={vehPlate}
+                          onChange={(e) => setVehPlate(e.target.value.toUpperCase())}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">UF</label>
+                        <input
+                          required
+                          maxLength={2}
+                          value={vehUf}
+                          onChange={(e) => setVehUf(e.target.value.toUpperCase())}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">RENAVAM (11 dígitos)</label>
+                      <input
+                        required
+                        placeholder="01234567890"
+                        value={vehRenavam}
+                        onChange={(e) => setVehRenavam(e.target.value)}
+                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Modelo</label>
+                      <input
+                        required
+                        placeholder="Volvo FH 540 6x4"
+                        value={vehModel}
+                        onChange={(e) => setVehModel(e.target.value)}
+                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {createTab === 'driver' && (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Nome completo</label>
+                      <input
+                        required
+                        placeholder="João da Silva"
+                        value={drvName}
+                        onChange={(e) => setDrvName(e.target.value)}
+                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">CPF (11 dígitos)</label>
+                        <input
+                          required
+                          placeholder="00000000000"
+                          value={drvCpf}
+                          onChange={(e) => setDrvCpf(e.target.value)}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">WhatsApp</label>
+                        <input
+                          placeholder="11999990000"
+                          value={drvPhone}
+                          onChange={(e) => setDrvPhone(e.target.value)}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">CNH</label>
+                        <input
+                          required
+                          placeholder="01234567890"
+                          value={drvCnh}
+                          onChange={(e) => setDrvCnh(e.target.value)}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Cat.</label>
+                        <input
+                          required
+                          value={drvCat}
+                          onChange={(e) => setDrvCat(e.target.value.toUpperCase())}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Validade</label>
+                        <input
+                          required
+                          type="date"
+                          value={drvCnhExp}
+                          onChange={(e) => setDrvCnhExp(e.target.value)}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-2 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                {createTab === 'fine' && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Placa</label>
+                        <input
+                          required
+                          placeholder={vehicles[0]?.plate || 'FTR3A10'}
+                          value={finePlate}
+                          onChange={(e) => setFinePlate(e.target.value.toUpperCase())}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Nº AIT</label>
+                        <input
+                          required
+                          placeholder="PRF-2026-99001"
+                          value={fineAit}
+                          onChange={(e) => setFineAit(e.target.value.toUpperCase())}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Valor (R$)</label>
+                        <input
+                          required
+                          value={fineAmount}
+                          onChange={(e) => setFineAmount(e.target.value)}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Condutor</label>
+                        <select
+                          value={fineDriverId}
+                          onChange={(e) => setFineDriverId(e.target.value)}
+                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-2.5 py-2 text-xs text-[#FDFEFF]"
+                        >
+                          <option value="">Auto-sugerir da escala</option>
+                          {drivers.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Órgão Autuador</label>
+                      <input
+                        value={fineAgency}
+                        onChange={(e) => setFineAgency(e.target.value)}
+                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Descrição da infração</label>
+                      <input
+                        required
+                        placeholder="Excesso de velocidade até 20%"
+                        value={fineDesc}
+                        onChange={(e) => setFineDesc(e.target.value)}
+                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
+                      />
+                    </div>
+                  </>
+                )}
+
+                {createError && (
+                  <p role="alert" className="text-xs text-red-400 bg-red-950/50 border border-red-500/30 rounded-lg px-3 py-2">
+                    {createError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setCreateModalOpen(false)}>
+                    Cancelar
+                  </Button>
+                  <Button type="submit" variant="primary" size="sm" disabled={createSaving}>
+                    {createSaving ? 'Gravando...' : 'Salvar no Banco'}
+                  </Button>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

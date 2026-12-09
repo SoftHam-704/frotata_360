@@ -1,3 +1,11 @@
+import type {
+  ComplianceAlert,
+  DriverCostRank,
+  InfractionItem,
+  MonthlyEconomyPoint,
+  PlateCostRank,
+} from '../data/fleetData';
+
 export interface IrisPhaseAApiResponse {
   phase: 'A';
   mode: 'disk';
@@ -113,4 +121,167 @@ export async function loginByCnpjAndNameApi(params: {
     throw new Error(errBody.error || 'CNPJ, nome, sobrenome ou senha inválidos.');
   }
   return (await res.json()) as LoginByNameResponse;
+}
+
+export interface ControlTowerVehicle {
+  id: string;
+  legalEntityId: string;
+  plate: string;
+  renavam: string;
+  uf: string;
+  modelName: string;
+  crlvExpiresAt: string | null;
+  hasActiveGravame: boolean;
+  status: string;
+}
+
+export interface ControlTowerDriver {
+  id: string;
+  name: string;
+  cpfMasked: string;
+  cpfLast4: string;
+  cnhNumber: string;
+  cnhCategory: string;
+  cnhExpiresAt: string;
+  phoneWhatsapp: string;
+  status: string;
+}
+
+export interface ControlTowerOverviewResponse {
+  company: {
+    empresaId: number;
+    name: string;
+    cnpj: string;
+    activeVehicles: number;
+    activeDrivers: number;
+    serproAgreement: string;
+    ecnpjExpiryDays: number;
+  };
+  vehicles: ControlTowerVehicle[];
+  drivers: ControlTowerDriver[];
+  infractions: InfractionItem[];
+  complianceAlerts: ComplianceAlert[];
+  driverRankings: DriverCostRank[];
+  plateRankings: PlateCostRank[];
+  kpis: {
+    auditedSne: number;
+    auditedNic: number;
+    totalAuditedEconomy: number;
+    monitoredNicRisk: number;
+    openRiskCount: number;
+    critical72hCount: number;
+    nearestSeconds: number;
+    healthScore: number;
+  };
+  monthlyHistory: MonthlyEconomyPoint[];
+  auditCount: number;
+}
+
+async function authedJson<T>(
+  path: string,
+  authToken: string,
+  init?: RequestInit,
+): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `Erro na API (${res.status})`);
+  }
+  return (await res.json()) as T;
+}
+
+export function fetchControlTowerOverviewApi(
+  authToken: string,
+): Promise<ControlTowerOverviewResponse> {
+  return authedJson<ControlTowerOverviewResponse>('/api/v1/control-tower/overview', authToken);
+}
+
+export function createVehicleApi(
+  authToken: string,
+  payload: {
+    plate: string;
+    renavam: string;
+    uf: string;
+    modelName: string;
+    crlvExpiresAt?: string;
+  },
+) {
+  return authedJson<ControlTowerVehicle>('/api/v1/vehicles', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createDriverApi(
+  authToken: string,
+  payload: {
+    name: string;
+    cpf: string;
+    cnhNumber: string;
+    cnhCategory: string;
+    cnhExpiresAt: string;
+    phoneWhatsapp?: string;
+  },
+) {
+  return authedJson<ControlTowerDriver>('/api/v1/drivers', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function createFineApi(
+  authToken: string,
+  payload: {
+    plate: string;
+    aitNumber: string;
+    issuingAgency?: string;
+    infractionCode?: string;
+    description: string;
+    originalAmountCents: number;
+    driverId?: string | null;
+  },
+) {
+  return authedJson<{ id: string }>('/api/v1/fines', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function dispatchFineLinkApi(authToken: string, fineId: string) {
+  return authedJson<{ termId: string; fineId: string; linkSentAt: string }>(
+    `/api/v1/fines/${encodeURIComponent(fineId)}/dispatch-link`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export function confirmFineIndicationApi(
+  authToken: string,
+  fineId: string,
+  cpfLast4: string,
+) {
+  return authedJson<{ fineId: string; protocolNumber: string; confirmedAt: string }>(
+    `/api/v1/fines/${encodeURIComponent(fineId)}/confirm-indication`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({ cpfLast4 }) },
+  );
+}
+
+export function contestFineIndicationApi(
+  authToken: string,
+  fineId: string,
+  reason: string,
+) {
+  return authedJson<{ fineId: string; status: string; contestReason: string }>(
+    `/api/v1/fines/${encodeURIComponent(fineId)}/contest`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
 }

@@ -28,7 +28,7 @@ interface DriverZeroAppProps {
   selectedInfractionId: string;
   elapsedSeconds: number;
   onSelectInfraction: (id: string) => void;
-  onConfirmIndication: (infractionId: string) => void;
+  onConfirmIndication: (infractionId: string, cpfLast4: string) => void;
   onContestInfraction: (infractionId: string, reason: string) => void;
   onBackToTower: () => void;
 }
@@ -113,7 +113,26 @@ export function DriverZeroApp({
     setShowContestForm(false);
     setContestNote('');
     setShowCrlvModal(false);
-  }, [current.id]);
+  }, [current?.id]);
+
+  if (!current) {
+    return (
+      <div className="rounded-2xl glass-surface p-8 text-center max-w-lg mx-auto">
+        <h2 className="text-base font-bold text-[var(--text-primary)]">
+          Nenhuma autuação pendente na fila Zero-App
+        </h2>
+        <p className="mt-2 text-xs text-[var(--text-muted)]">
+          Cadastre uma multa (AIT) na Torre de Controle 360° para testar o fluxo de indicação do motorista.
+        </p>
+        <div className="mt-5">
+          <Button variant="primary" size="sm" onClick={onBackToTower}>
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            Voltar à Torre de Controle
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   const remaining = Math.max(0, current.initialSecondsRemaining - elapsedSeconds);
   const deepLink = `https://frotas360.softham.com.br/i/${current.aitNumber}`;
@@ -142,7 +161,7 @@ export function DriverZeroApp({
       );
       return;
     }
-    onConfirmIndication(current.id);
+    onConfirmIndication(current.id, cpfDigits);
   };
 
   const handleContestSubmit = (e: React.FormEvent) => {

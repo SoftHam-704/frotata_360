@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   LayoutDashboard,
@@ -7,7 +7,7 @@ import {
   MessageSquareText,
   Moon,
   Palette,
-  RotateCcw,
+  RefreshCw,
   Smartphone,
   Sun,
   X,
@@ -18,16 +18,21 @@ import { DriverZeroApp } from './components/DriverZeroApp';
 import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
 import { LoginScreen } from './components/LoginScreen';
 import { SoftHamLogo } from './components/ui/Primitives';
-import { fetchCurrentUserApi, type LoginByNameResponse } from './lib/apiClient';
 import {
-  COMPANY_PROFILE,
-  INITIAL_INFRACTIONS,
-  InfractionItem,
-} from './data/fleetData';
+  confirmFineIndicationApi,
+  contestFineIndicationApi,
+  createDriverApi,
+  createFineApi,
+  createVehicleApi,
+  dispatchFineLinkApi,
+  fetchControlTowerOverviewApi,
+  fetchCurrentUserApi,
+  type ControlTowerOverviewResponse,
+  type LoginByNameResponse,
+} from './lib/apiClient';
 
 type ActiveView = 'control-tower' | 'driver-zero-app' | 'design-system';
 
-const STORAGE_KEY_INFRACTIONS = 'softham_frotas360_infractions_v2';
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
 const STORAGE_KEY_SESSION = 'softham_frotas360_session_v1';
 
@@ -52,20 +57,6 @@ function loadStoredSession(): LoginByNameResponse | null {
   return null;
 }
 
-function loadStoredInfractions(): InfractionItem[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_INFRACTIONS);
-    if (!raw) return INITIAL_INFRACTIONS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length > 0 && parsed[0].suggestionSource) {
-      return parsed;
-    }
-  } catch {
-    // Fallback to initial seeded records
-  }
-  return INITIAL_INFRACTIONS;
-}
-
 export default function App() {
   const [session, setSession] = useState<LoginByNameResponse | null>(loadStoredSession);
   const [activeView, setActiveView] = useState<ActiveView>('control-tower');
@@ -78,13 +69,30 @@ export default function App() {
     }
     return 'dark';
   });
-  const [infractions, setInfractions] = useState<InfractionItem[]>(loadStoredInfractions);
-  const [selectedInfractionId, setSelectedInfractionId] = useState<string>(
-    INITIAL_INFRACTIONS[0].id
-  );
+  const [overview, setOverview] = useState<ControlTowerOverviewResponse | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+  const [overviewError, setOverviewError] = useState('');
+  const [selectedInfractionId, setSelectedInfractionId] = useState<string>('');
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [irisOpen, setIrisOpen] = useState(false);
+
+  const reloadOverview = useCallback(async (token: string) => {
+    setLoadingOverview(true);
+    setOverviewError('');
+    try {
+      const data = await fetchControlTowerOverviewApi(token);
+      setOverview(data);
+      setElapsedSeconds(0);
+      setSelectedInfractionId((prev) =>
+        data.infractions.some((i) => i.id === prev) ? prev : data.infractions[0]?.id ?? '',
+      );
+    } catch (err) {
+      setOverviewError(err instanceof Error ? err.message : 'Falha ao carregar dados do SaveInCloud.');
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, []);
 
   // Sync Tailwind .dark class on <html>
   useEffect(() => {
@@ -101,14 +109,14 @@ export default function App() {
     }
   }, [theme]);
 
-  // Persist operational state in localStorage
+  // Load live SaveInCloud Postgres overview when authenticated
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_INFRACTIONS, JSON.stringify(infractions));
-    } catch {
-      // ignore
+    if (!session?.accessToken) {
+      setOverview(null);
+      return;
     }
-  }, [infractions]);
+    void reloadOverview(session.accessToken);
+  }, [session?.accessToken, reloadOverview]);
 
   // Validate hydrated session token against API (clear on 401/403)
   useEffect(() => {
@@ -159,22 +167,12 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const handleSendWhatsAppLink = (infractionId: string) => {
-    const now = new Date();
-    const hh = String(now.getHours()).padStart(2, '0');
-    const mm = String(now.getMinutes()).padStart(2, '0');
+  const infractions = overview?.infractions ?? [];
 
-    setInfractions((prev) =>
-      prev.map((item) =>
-        item.id === infractionId && item.status !== 'driver_confirmed'
-          ? {
-              ...item,
-              status: 'link_sent',
-              linkSentAt: `${hh}:${mm}`,
-            }
-          : item
-      )
-    );
+  const handleSendWhatsAppLink = async (infractionId: string) => {
+    if (!session?.accessToken) return;
+    await dispatchFineLinkApi(session.accessToken, infractionId);
+    await reloadOverview(session.accessToken);
   };
 
   const handleOpenDriverFlow = (infractionId: string) => {
@@ -184,45 +182,55 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleConfirmIndication = (infractionId: string) => {
-    const protocolSuffix = String(Math.floor(100000 + Math.random() * 899999));
-    setInfractions((prev) =>
-      prev.map((item) =>
-        item.id === infractionId
-          ? {
-              ...item,
-              status: 'driver_confirmed',
-              confirmedAt: 'Confirmado agora',
-              protocolNumber: `SERPRO-IND-2026-${protocolSuffix}`,
-            }
-          : item
-      )
-    );
+  const handleConfirmIndication = async (infractionId: string, cpfLast4: string) => {
+    if (!session?.accessToken) return;
+    await confirmFineIndicationApi(session.accessToken, infractionId, cpfLast4);
+    await reloadOverview(session.accessToken);
   };
 
-  const handleContestInfraction = (infractionId: string, reason: string) => {
-    setInfractions((prev) =>
-      prev.map((item) =>
-        item.id === infractionId
-          ? {
-              ...item,
-              status: 'contested',
-              contestReason: reason,
-            }
-          : item
-      )
-    );
+  const handleContestInfraction = async (infractionId: string, reason: string) => {
+    if (!session?.accessToken) return;
+    await contestFineIndicationApi(session.accessToken, infractionId, reason);
+    await reloadOverview(session.accessToken);
   };
 
-  const handleResetDemo = () => {
-    setInfractions(INITIAL_INFRACTIONS);
-    setSelectedInfractionId(INITIAL_INFRACTIONS[0].id);
-    setElapsedSeconds(0);
-    try {
-      localStorage.removeItem(STORAGE_KEY_INFRACTIONS);
-    } catch {
-      // ignore
-    }
+  const handleCreateVehicle = async (payload: {
+    plate: string;
+    renavam: string;
+    uf: string;
+    modelName: string;
+    crlvExpiresAt?: string;
+  }) => {
+    if (!session?.accessToken) return;
+    await createVehicleApi(session.accessToken, payload);
+    await reloadOverview(session.accessToken);
+  };
+
+  const handleCreateDriver = async (payload: {
+    name: string;
+    cpf: string;
+    cnhNumber: string;
+    cnhCategory: string;
+    cnhExpiresAt: string;
+    phoneWhatsapp?: string;
+  }) => {
+    if (!session?.accessToken) return;
+    await createDriverApi(session.accessToken, payload);
+    await reloadOverview(session.accessToken);
+  };
+
+  const handleCreateFine = async (payload: {
+    plate: string;
+    aitNumber: string;
+    issuingAgency?: string;
+    infractionCode?: string;
+    description: string;
+    originalAmountCents: number;
+    driverId?: string | null;
+  }) => {
+    if (!session?.accessToken) return;
+    await createFineApi(session.accessToken, payload);
+    await reloadOverview(session.accessToken);
   };
 
   const openUrgentCount = infractions.filter(
@@ -338,25 +346,29 @@ export default function App() {
       <div className="p-4 border-t border-[var(--border-subtle)] flex flex-col gap-3">
         <div className="text-xs">
           <p className="font-bold text-[var(--text-primary)] truncate">
-            {session?.user.tenantName || COMPANY_PROFILE.name}
+            {overview?.company.name || session?.user.tenantName || 'SoftHam Frotas 360'}
           </p>
-          {session?.user.cnpj && (
+          {(overview?.company.cnpj || session?.user.cnpj) && (
             <p className="font-data text-[11px] text-[var(--text-muted)] mt-0.5">
-              CNPJ {formatCnpjDisplay(session.user.cnpj)}
+              CNPJ {overview?.company.cnpj || formatCnpjDisplay(session?.user.cnpj)}
             </p>
           )}
           <p className="font-data text-[11px] text-[#047C94] dark:text-[#68ACBF] mt-0.5 truncate">
             {session?.user.name} · {session?.user.role}
           </p>
+          <p className="font-data text-[10px] text-[var(--status-regular)] mt-1">
+            SaveInCloud RLS+FORCE · {overview?.auditCount ?? 0} WORM
+          </p>
         </div>
 
         <button
           type="button"
-          onClick={handleResetDemo}
-          className="w-full h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+          onClick={() => session?.accessToken && void reloadOverview(session.accessToken)}
+          disabled={loadingOverview}
+          className="w-full h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
         >
-          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-          Restaurar dados iniciais
+          <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`} aria-hidden="true" />
+          {loadingOverview ? 'Sincronizando...' : 'Atualizar dados (SaveInCloud)'}
         </button>
 
         <button
@@ -475,12 +487,40 @@ export default function App() {
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             >
               {activeView === 'control-tower' && (
-                <ControlTower
-                  infractions={infractions}
-                  elapsedSeconds={elapsedSeconds}
-                  onSendWhatsAppLink={handleSendWhatsAppLink}
-                  onOpenDriverFlow={handleOpenDriverFlow}
-                />
+                overviewError ? (
+                  <div className="rounded-xl glass-surface p-6 text-center">
+                    <p className="text-sm font-bold text-[var(--status-critical)]">{overviewError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void reloadOverview(session.accessToken)}
+                      className="mt-3 px-4 py-2 rounded-lg bg-[#047C94] text-[#FDFEFF] text-xs font-bold cursor-pointer"
+                    >
+                      Tentar novamente
+                    </button>
+                  </div>
+                ) : !overview ? (
+                  <div className="rounded-xl glass-surface p-8 text-center font-data text-xs text-[var(--text-muted)]">
+                    Carregando Torre de Controle 360° do SaveInCloud (RLS+FORCE)...
+                  </div>
+                ) : (
+                  <ControlTower
+                    company={overview.company}
+                    infractions={overview.infractions}
+                    complianceAlerts={overview.complianceAlerts}
+                    driverRankings={overview.driverRankings}
+                    plateRankings={overview.plateRankings}
+                    monthlyHistory={overview.monthlyHistory}
+                    kpis={overview.kpis}
+                    vehicles={overview.vehicles}
+                    drivers={overview.drivers}
+                    elapsedSeconds={elapsedSeconds}
+                    onSendWhatsAppLink={handleSendWhatsAppLink}
+                    onOpenDriverFlow={handleOpenDriverFlow}
+                    onCreateVehicle={handleCreateVehicle}
+                    onCreateDriver={handleCreateDriver}
+                    onCreateFine={handleCreateFine}
+                  />
+                )
               )}
 
               {activeView === 'driver-zero-app' && (

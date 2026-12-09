@@ -30,7 +30,16 @@ import {
   loginByCnpjAndNamePg,
   normalizeLoginPart,
 } from './infra/auth-service.ts';
-import { TenantAccessError, type PgPoolLike } from './infra/tenant-schema.ts';
+import {
+  confirmDriverNominationPg,
+  contestDriverNominationPg,
+  createDriverPg,
+  createFinePg,
+  createVehiclePg,
+  dispatchZeroAppLinkPg,
+  getControlTowerOverviewPg,
+} from './infra/control-tower-pg.ts';
+import { TenantAccessError, withTenantContext, type PgPoolLike } from './infra/tenant-schema.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -382,6 +391,18 @@ export function createFrotasServer(
         }
 
         const tenantId = auth.tenantId;
+        const pgEmpresaId =
+          options?.authPools &&
+          Number.isInteger(Number(tenantId)) &&
+          Number(tenantId) > 0
+            ? Number(tenantId)
+            : null;
+        const clientIp =
+          String(req.headers['x-forwarded-for'] ?? '')
+            .split(',')[0]
+            .trim() ||
+          req.socket.remoteAddress ||
+          '127.0.0.1';
 
         if (method === 'GET' && pathname === '/api/v1/auth/me') {
           const tenant = store.getTenant(tenantId);
@@ -395,6 +416,186 @@ export function createFrotasServer(
             cnpj: auth.cnpj ?? null,
           });
           return;
+        }
+
+        // Rotas reais PostgreSQL (RLS+FORCE via frotas_app)
+        if (pgEmpresaId !== null && options?.authPools) {
+          const { appPool } = options.authPools;
+
+          if (method === 'GET' && pathname === '/api/v1/control-tower/overview') {
+            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
+            sendJson(res, 200, overview);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/vehicles') {
+            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
+            sendJson(res, 200, { items: overview.vehicles });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/vehicles') {
+            const body = await readJsonBody<{
+              legalEntityId?: string;
+              plate?: string;
+              renavam?: string;
+              uf?: BrazilianUf;
+              modelName?: string;
+              brandModel?: string;
+              crlvExpiresAt?: string | null;
+              hasActiveGravame?: boolean;
+            }>(req);
+            if (!body.plate || !body.renavam || !body.uf) {
+              sendJson(res, 400, { error: 'Campos obrigatorios: plate, renavam e uf.' });
+              return;
+            }
+            const created = await createVehiclePg(appPool, pgEmpresaId, auth.sub, {
+              legalEntityId: body.legalEntityId,
+              plate: body.plate,
+              renavam: body.renavam,
+              uf: body.uf,
+              modelName: body.modelName ?? body.brandModel,
+              crlvExpiresAt: body.crlvExpiresAt,
+              hasActiveGravame: body.hasActiveGravame,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/drivers') {
+            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
+            sendJson(res, 200, { items: overview.drivers });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/drivers') {
+            const body = await readJsonBody<{
+              name?: string;
+              cpf?: string;
+              cnhNumber?: string;
+              cnhCategory?: string;
+              cnhExpiresAt?: string;
+              cnhExpiresAtIso?: string;
+              phoneWhatsapp?: string;
+              phone?: string;
+            }>(req);
+            const cnhExp = body.cnhExpiresAt ?? body.cnhExpiresAtIso;
+            if (!body.name || !body.cpf || !body.cnhNumber || !cnhExp) {
+              sendJson(res, 400, {
+                error: 'Campos obrigatorios: name, cpf, cnhNumber e cnhExpiresAt.',
+              });
+              return;
+            }
+            const created = await createDriverPg(appPool, pgEmpresaId, auth.sub, {
+              name: body.name,
+              cpf: body.cpf,
+              cnhNumber: body.cnhNumber,
+              cnhCategory: body.cnhCategory,
+              cnhExpiresAt: cnhExp,
+              phoneWhatsapp: body.phoneWhatsapp ?? body.phone,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/fines') {
+            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
+            sendJson(res, 200, { items: overview.infractions });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/fines') {
+            const body = await readJsonBody<{
+              plate?: string;
+              aitNumber?: string;
+              issuingAgency?: string;
+              infractionCode?: string;
+              description?: string;
+              originalAmountCents?: number;
+              driverId?: string | null;
+              infractionDateIso?: string;
+              sneDeadlineIso?: string;
+              driverIdDeadlineIso?: string;
+            }>(req);
+            if (!body.plate || !body.aitNumber || !body.description || body.originalAmountCents === undefined) {
+              sendJson(res, 400, {
+                error: 'Campos obrigatorios: plate, aitNumber, description e originalAmountCents.',
+              });
+              return;
+            }
+            const created = await createFinePg(appPool, pgEmpresaId, auth.sub, {
+              plate: body.plate,
+              aitNumber: body.aitNumber,
+              issuingAgency: body.issuingAgency,
+              infractionCode: body.infractionCode,
+              description: body.description,
+              originalAmountCents: Number(body.originalAmountCents),
+              driverId: body.driverId,
+              infractionDateIso: body.infractionDateIso,
+              sneDeadlineIso: body.sneDeadlineIso,
+              driverIdDeadlineIso: body.driverIdDeadlineIso,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const dispatchMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/dispatch-link$/);
+          if (method === 'POST' && dispatchMatch) {
+            const result = await dispatchZeroAppLinkPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              dispatchMatch[1],
+            );
+            sendJson(res, 200, result);
+            return;
+          }
+
+          const confirmMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/confirm-indication$/);
+          if (method === 'POST' && confirmMatch) {
+            const body = await readJsonBody<{ cpfLast4?: string }>(req);
+            const result = await confirmDriverNominationPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              confirmMatch[1],
+              { cpfLast4: body.cpfLast4, ipAddress: clientIp },
+            );
+            sendJson(res, 200, result);
+            return;
+          }
+
+          const contestMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/contest$/);
+          if (method === 'POST' && contestMatch) {
+            const body = await readJsonBody<{ reason?: string }>(req);
+            if (!body.reason?.trim()) {
+              sendJson(res, 400, { error: 'Informe o motivo da contestacao.' });
+              return;
+            }
+            const result = await contestDriverNominationPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              contestMatch[1],
+              { reason: body.reason, ipAddress: clientIp },
+            );
+            sendJson(res, 200, result);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/audit/events') {
+            const items = await withTenantContext(appPool, pgEmpresaId, async (client) => {
+              const r = await client.query(
+                `SELECT id, actor_user_id, action, entity_type, entity_id, payload_json, occurred_at_ntp, prev_hash, event_hash
+                   FROM frotas.audit_events
+                  ORDER BY id DESC
+                  LIMIT 100`,
+              );
+              return r.rows;
+            });
+            sendJson(res, 200, { items });
+            return;
+          }
         }
 
         if (method === 'GET' && pathname === '/api/v1/legal-entities') {
@@ -816,12 +1017,19 @@ export function createFrotasServer(
 
       sendJson(res, 404, { error: 'Recurso nao encontrado.' });
     } catch (err) {
+      const pgCode = (err as { code?: string } | null)?.code;
       const message = err instanceof Error ? err.message : 'Erro interno inesperado.';
       const status =
-        /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori/i.test(message)
-          ? 422
-          : 500;
-      sendJson(res, status, { error: message });
+        pgCode === '23505'
+          ? 409
+          : /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori|nao conferem|cadastre ao menos/i.test(
+                message,
+              )
+            ? 422
+            : 500;
+      sendJson(res, status, {
+        error: pgCode === '23505' ? 'Registro duplicado (placa, RENAVAM, CPF ou AIT ja cadastrado).' : message,
+      });
     }
   });
 }
