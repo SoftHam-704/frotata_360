@@ -68,8 +68,8 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v3.md](RELATORIO-GERENTE
 | A-02 | Sem tag; ~3.300 linhas não commitadas | **Resolvido na N0** (`1500510` + tag `v1.1-baseline-pre-nichos` no `origin`) |
 | A-03 | `clientIp` fora de escopo em `server.ts:561` | **Resolvido na N1** (`publicClientIp` em `/api/v1/public/m/:token/decide` + `fase17`) |
 | A-04 | `fase15` e `fase16` fora do `pnpm test` | **Resolvido na N0** (`package.json`) |
-| A-05 | Nenhum teste em PostgreSQL real | N2 |
-| A-06 | Sem executor nem reversão de migrations | N2 (D-23) |
+| A-05 | Nenhum teste em PostgreSQL real | Parcial na N2 (estação Windows sem Docker/Postgres local; runner + `pg_class` RLS+FORCE verificados na N0 em `renave`) |
+| A-06 | Sem executor nem reversão de migrations | **Resolvido na N2** (`scripts/run-migrations.mjs` + `010...down.sql` + `fase18`) |
 | A-07 | `onboard-tenant.mjs` quebrado | N6 |
 | A-08 | Erro de leitura vira `FROTA` | **Resolvido na N1** (`getCompanySettingsPg` propaga erro + `fase17`) |
 | A-09 | CNAE e UF com duas fontes | N2, N4 |
