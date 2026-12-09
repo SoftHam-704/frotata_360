@@ -586,3 +586,115 @@ export function simulateSerproWebhookApi(
     body: JSON.stringify(payload ?? {}),
   });
 }
+
+export interface UfCapabilityItem {
+  uf: string;
+  stateName: string;
+  renaveUsedStatus: 'ACTIVE' | 'HOMOLOGATION' | 'NOT_ADHERED';
+  atpvDigitalSupported: boolean;
+  dispensesPhysicalEntryInspection: boolean;
+}
+
+export interface DemobilizationCaseItem {
+  id: string;
+  vehicleId: string;
+  plate: string;
+  vehicleUf: string;
+  sellerCnpj: string;
+  sellerPrimaryCnae: string;
+  buyerName: string | null;
+  buyerDocument: string | null;
+  saleValueCents: number;
+  recommendedTrack: 'RENAVE_PARTNER' | 'ATPV_E_DIGITAL';
+  routingReason: string;
+  dispensesPhysicalInspection: boolean;
+  saleNotificationDeadlineDays: number;
+  status: 'READY_FOR_DISPATCH' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface DemobilizationSimulateResponse {
+  track: 'RENAVE_PARTNER' | 'ATPV_E_DIGITAL';
+  reason: string;
+  dispensesPhysicalEntryInspection: boolean;
+  ufCapability: UfCapabilityItem;
+  saleNotificationDeadlineDays: number;
+}
+
+export function fetchDemobilizationCasesApi(authToken: string) {
+  return authedJson<{
+    items: DemobilizationCaseItem[];
+    ufCapabilities: Record<string, UfCapabilityItem>;
+  }>('/api/v1/demobilization/cases', authToken);
+}
+
+export function simulateDemobilizationApi(
+  authToken: string,
+  payload: {
+    vehicleUf: string;
+    sellerPrimaryCnae: string;
+    sellerSecondaryCnaes?: string[];
+    isIteBodybuilder?: boolean;
+    hasActiveFinancingGravame?: boolean;
+    isCertificateExpired?: boolean;
+  },
+) {
+  return authedJson<DemobilizationSimulateResponse>(
+    '/api/v1/demobilization/simulate',
+    authToken,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+export function createDemobilizationCaseApi(
+  authToken: string,
+  payload: {
+    vehicleId: string;
+    sellerPrimaryCnae?: string;
+    buyerName?: string;
+    buyerDocument?: string;
+    saleValueCents?: number;
+  },
+) {
+  return authedJson<DemobilizationCaseItem>('/api/v1/demobilization/cases', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateDemobilizationStatusApi(
+  authToken: string,
+  caseId: string,
+  status: DemobilizationCaseItem['status'],
+) {
+  return authedJson<{ id: string; status: string; vehicleId: string }>(
+    `/api/v1/demobilization/cases/${encodeURIComponent(caseId)}/status`,
+    authToken,
+    { method: 'PATCH', body: JSON.stringify({ status }) },
+  );
+}
+
+export interface AuditEventItem {
+  id: number;
+  actor_user_id: string;
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  payload_json: unknown;
+  occurred_at_ntp: string;
+  prev_hash: string;
+  event_hash: string;
+}
+
+export interface AuditTrailResponse {
+  valid: boolean;
+  totalEvents: number;
+  latestHash: string | null;
+  brokenEventId: number | null;
+  items: AuditEventItem[];
+}
+
+export function fetchAuditTrailApi(authToken: string) {
+  return authedJson<AuditTrailResponse>('/api/v1/audit/events', authToken);
+}

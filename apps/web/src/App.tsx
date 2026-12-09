@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  ArrowRightLeft,
   FileWarning,
   LayoutDashboard,
+  Lock,
   LogOut,
   Menu,
   MessageSquareText,
@@ -25,6 +27,8 @@ import { DriverZeroApp } from './components/DriverZeroApp';
 import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
 import { WhatsappChannelView } from './components/WhatsappChannelView';
 import { CertificateVaultView } from './components/CertificateVaultView';
+import { DemobilizationView } from './components/DemobilizationView';
+import { AuditWormView } from './components/AuditWormView';
 import { DriversCrud } from './components/crud/modules/DriversCrud';
 import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
@@ -64,6 +68,8 @@ type ActiveView =
   | 'crud-users'
   | 'whatsapp-channel'
   | 'certificates-serpro'
+  | 'demobilization'
+  | 'audit-worm'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -312,6 +318,18 @@ export default function App() {
       icon: <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
     {
+      id: 'demobilization',
+      label: 'Desmobilização RENAVE',
+      caption: 'ATPV-e · 27 UFs · Gravame',
+      icon: <ArrowRightLeft className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
+      id: 'audit-worm',
+      label: 'Auditoria WORM SHA-256',
+      caption: 'Dossiê Forense · 5 anos',
+      icon: <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
       id: 'design-system',
       label: 'Design System Oficial',
       caption: 'Tokens, Tipografia & UI',
@@ -328,6 +346,8 @@ export default function App() {
     'crud-users': 'Cadastros · Usuários da Empresa',
     'whatsapp-channel': 'Integrações · Canal WhatsApp',
     'certificates-serpro': 'Segurança · Cofre e-CNPJ A1 & SERPRO',
+    'demobilization': 'Operação · Desmobilização RENAVE / ATPV-e',
+    'audit-worm': 'Compliance · Auditoria Forense WORM',
     'design-system': 'Design System Oficial',
   };
 
@@ -699,6 +719,21 @@ export default function App() {
                   authToken={session.accessToken}
                   companyCnpj={companyCnpjDisplay}
                   onDataChanged={() => reloadAll(session.accessToken)}
+                />
+              )}
+
+              {activeView === 'demobilization' && (
+                <DemobilizationView
+                  authToken={session.accessToken}
+                  vehicles={overview?.vehicles ?? []}
+                  onDataChanged={() => reloadAll(session.accessToken)}
+                />
+              )}
+
+              {activeView === 'audit-worm' && (
+                <AuditWormView
+                  authToken={session.accessToken}
+                  companyCnpj={companyCnpjDisplay}
                 />
               )}
 

@@ -68,6 +68,13 @@ import {
   simulateSerproWebhookPg,
   uploadCertificateA1RlsPg,
 } from './infra/certificate-vault.ts';
+import {
+  createDemobilizationCasePg,
+  getAuditTrailWithVerificationPg,
+  listDemobilizationCasesPg,
+  updateDemobilizationCaseStatusPg,
+  type DemobilizationCaseStatus,
+} from './infra/demobilization-audit-pg.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -930,17 +937,60 @@ export function createFrotasServer(
             return;
           }
 
-          if (method === 'GET' && pathname === '/api/v1/audit/events') {
-            const items = await withTenantContext(appPool, pgEmpresaId, async (client) => {
-              const r = await client.query(
-                `SELECT id, actor_user_id, action, entity_type, entity_id, payload_json, occurred_at_ntp, prev_hash, event_hash
-                   FROM frotas.audit_events
-                  ORDER BY id DESC
-                  LIMIT 100`,
-              );
-              return r.rows;
+          if (method === 'GET' && pathname === '/api/v1/demobilization/cases') {
+            const data = await listDemobilizationCasesPg(appPool, pgEmpresaId);
+            sendJson(res, 200, data);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/demobilization/cases') {
+            const body = await readJsonBody<{
+              vehicleId?: string;
+              sellerPrimaryCnae?: string;
+              sellerSecondaryCnaes?: string[];
+              isIteBodybuilder?: boolean;
+              buyerName?: string | null;
+              buyerDocument?: string | null;
+              saleValueCents?: number;
+            }>(req);
+            if (!body.vehicleId) {
+              sendJson(res, 400, { error: 'Informe vehicleId para abrir a desmobilizacao.' });
+              return;
+            }
+            const created = await createDemobilizationCasePg(appPool, pgEmpresaId, auth.sub, {
+              vehicleId: body.vehicleId,
+              sellerPrimaryCnae: body.sellerPrimaryCnae,
+              sellerSecondaryCnaes: body.sellerSecondaryCnaes,
+              isIteBodybuilder: body.isIteBodybuilder,
+              buyerName: body.buyerName,
+              buyerDocument: body.buyerDocument,
+              saleValueCents: body.saleValueCents,
             });
-            sendJson(res, 200, { items });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const demobStatusMatch = pathname.match(/^\/api\/v1\/demobilization\/cases\/([^/]+)\/status$/);
+          if (method === 'PATCH' && demobStatusMatch) {
+            const body = await readJsonBody<{ status?: DemobilizationCaseStatus }>(req);
+            if (!body.status) {
+              sendJson(res, 400, { error: 'Informe o novo status da desmobilizacao.' });
+              return;
+            }
+            const updated = await updateDemobilizationCaseStatusPg(
+              appPool,
+              pgEmpresaId,
+              auth.sub,
+              demobStatusMatch[1],
+              body.status,
+            );
+            sendJson(res, 200, updated);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/audit/events') {
+            const audit = await getAuditTrailWithVerificationPg(appPool, pgEmpresaId, 100);
+            sendJson(res, 200, audit);
             return;
           }
         }
