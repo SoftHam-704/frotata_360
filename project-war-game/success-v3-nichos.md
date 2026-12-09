@@ -62,7 +62,7 @@ Para cada um dos três nichos, com uma empresa de demonstração:
 - [ ] **CNAE:** o cadastro recusa CNAE fora da lista do nicho, recusa `7490-1/04` e recusa CNAE apenas secundário (salvo ITE).
 - [ ] **Pré-requisitos:** a barra de prontidão lista os itens do nicho.
 - [ ] **Vocabulário:** nenhuma tela de garagem mostra "motorista", "NIC" ou "frota"; nenhuma tela de frota mostra "estoque" ou "pátio".
-- [ ] Um teste automatizado falha se dois nichos do catálogo tiverem os seis pontos iguais.
+- [x] Um teste automatizado falha se dois nichos do catálogo tiverem os seis pontos iguais.
 - [ ] Empresa com dois nichos vê os módulos dos dois e abre na tela do principal.
 
 ### 3.4 Troca de nicho é segura
