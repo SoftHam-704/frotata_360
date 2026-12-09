@@ -1,0 +1,353 @@
+import crypto from 'node:crypto';
+import { appendWormEventTx } from './control-tower-pg.ts';
+import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
+
+export class PublicZeroAppError extends Error {
+  readonly code:
+    | 'INVALID_TOKEN'
+    | 'NOT_FOUND'
+    | 'EXPIRED'
+    | 'ALREADY_DECIDED'
+    | 'INVALID_CPF_LAST4'
+    | 'CONTEST_REASON_REQUIRED';
+
+  constructor(
+    code:
+      | 'INVALID_TOKEN'
+      | 'NOT_FOUND'
+      | 'EXPIRED'
+      | 'ALREADY_DECIDED'
+      | 'INVALID_CPF_LAST4'
+      | 'CONTEST_REASON_REQUIRED',
+    message: string,
+  ) {
+    super(message);
+    this.name = 'PublicZeroAppError';
+    this.code = code;
+  }
+}
+
+export function parsePublicNominationToken(rawToken: string): {
+  empresaId: number;
+  tokenHash: string;
+} {
+  const clean = (rawToken ?? '').trim();
+  const match = /^(\d{1,9})\.([A-Za-z0-9_-]{16,128})$/.exec(clean);
+  if (!match) {
+    throw new PublicZeroAppError(
+      'INVALID_TOKEN',
+      'Link de indicacao invalido ou malformado.',
+    );
+  }
+  const empresaId = Number(match[1]);
+  if (!Number.isInteger(empresaId) || empresaId <= 0) {
+    throw new PublicZeroAppError('INVALID_TOKEN', 'Identificador do link invalido.');
+  }
+  const tokenHash = crypto.createHash('sha256').update(clean).digest('hex');
+  return { empresaId, tokenHash };
+}
+
+export interface PublicNominationPreview {
+  termId: string;
+  companyName: string;
+  driverFirstName: string;
+  plate: string;
+  aitNumber: string;
+  issuingAgency: string;
+  description: string;
+  infractionDateIso: string;
+  driverIdDeadlineIso: string | null;
+  originalAmountCents: number;
+  sneDiscountedAmountCents: number;
+  decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
+  expired: boolean;
+  termHashSha256: string | null;
+  signedAtIso: string | null;
+  contestReason: string | null;
+}
+
+export async function getPublicNominationPreviewPg(
+  pool: PgPoolLike,
+  rawToken: string,
+  nowMs = Date.now(),
+): Promise<PublicNominationPreview> {
+  const { empresaId, tokenHash } = parsePublicNominationToken(rawToken);
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const res = await client.query<{
+      term_id: string;
+      decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
+      expires_at: string;
+      term_hash_sha256: string | null;
+      signed_at_ntp: string | null;
+      contest_reason: string | null;
+      company_name: string;
+      driver_name: string;
+      plate: string;
+      ait_number: string;
+      issuing_agency: string;
+      description: string;
+      infraction_date: string;
+      driver_id_deadline: string | null;
+      original_amount_cents: string | number;
+      sne_eligible: boolean;
+    }>(
+      `SELECT t.id AS term_id,
+              t.decision,
+              t.expires_at,
+              t.term_hash_sha256,
+              t.signed_at_ntp,
+              t.contest_reason,
+              e.razao_social AS company_name,
+              d.name AS driver_name,
+              f.plate,
+              f.ait_number,
+              f.issuing_agency,
+              f.description,
+              f.infraction_date,
+              f.driver_id_deadline,
+              f.original_amount_cents,
+              f.sne_eligible
+         FROM frotas.driver_nomination_terms t
+         JOIN frotas.traffic_fines f ON f.id = t.fine_id
+         JOIN frotas.drivers d ON d.id = t.driver_id
+         JOIN frotas.empresa e ON e.id = t.empresa_id
+        WHERE t.token_hash_sha256 = $1
+        LIMIT 1`,
+      [tokenHash],
+    );
+
+    const row = res.rows[0];
+    if (!row) {
+      throw new PublicZeroAppError(
+        'NOT_FOUND',
+        'Link de indicacao nao encontrado ou revogado.',
+      );
+    }
+
+    const originalCents = Number(row.original_amount_cents ?? 0);
+    const sneDiscountedCents = row.sne_eligible
+      ? Math.round(originalCents * 0.6)
+      : originalCents;
+    const expired = new Date(row.expires_at).getTime() <= nowMs;
+    const firstName = (row.driver_name || 'Condutor').trim().split(/\s+/)[0] || 'Condutor';
+
+    return {
+      termId: row.term_id,
+      companyName: row.company_name,
+      driverFirstName: firstName,
+      plate: row.plate,
+      aitNumber: row.ait_number,
+      issuingAgency: row.issuing_agency,
+      description: row.description,
+      infractionDateIso: new Date(row.infraction_date).toISOString(),
+      driverIdDeadlineIso: row.driver_id_deadline
+        ? new Date(row.driver_id_deadline).toISOString()
+        : null,
+      originalAmountCents: originalCents,
+      sneDiscountedAmountCents: sneDiscountedCents,
+      decision: row.decision,
+      expired,
+      termHashSha256: row.term_hash_sha256,
+      signedAtIso: row.signed_at_ntp ? new Date(row.signed_at_ntp).toISOString() : null,
+      contestReason: row.contest_reason,
+    };
+  });
+}
+
+export async function decidePublicNominationPg(
+  pool: PgPoolLike,
+  rawToken: string,
+  input: {
+    decision: 'ACCEPTED' | 'CONTESTED';
+    cpfLast4?: string;
+    contestReason?: string;
+    ipAddress: string;
+    userAgent: string;
+    nowMs?: number;
+  },
+): Promise<{
+  decision: 'ACCEPTED' | 'CONTESTED';
+  protocolNumber?: string;
+  termHashSha256?: string;
+  contestReason?: string;
+  signedAtIso: string;
+}> {
+  const { empresaId, tokenHash } = parsePublicNominationToken(rawToken);
+  const nowMs = input.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const res = await client.query<{
+      term_id: string;
+      fine_id: string;
+      driver_id: string;
+      decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
+      expires_at: string;
+      driver_cpf: string;
+      plate: string;
+      ait_number: string;
+      original_amount_cents: string | number;
+    }>(
+      `SELECT t.id AS term_id,
+              t.fine_id,
+              t.driver_id,
+              t.decision,
+              t.expires_at,
+              d.cpf AS driver_cpf,
+              f.plate,
+              f.ait_number,
+              f.original_amount_cents
+         FROM frotas.driver_nomination_terms t
+         JOIN frotas.drivers d ON d.id = t.driver_id
+         JOIN frotas.traffic_fines f ON f.id = t.fine_id
+        WHERE t.token_hash_sha256 = $1
+        LIMIT 1`,
+      [tokenHash],
+    );
+
+    const row = res.rows[0];
+    if (!row) {
+      throw new PublicZeroAppError('NOT_FOUND', 'Link de indicacao nao encontrado.');
+    }
+    if (row.decision !== 'PENDING') {
+      throw new PublicZeroAppError(
+        'ALREADY_DECIDED',
+        `Este termo ja foi respondido anteriormente (${row.decision}).`,
+      );
+    }
+    if (new Date(row.expires_at).getTime() <= nowMs) {
+      throw new PublicZeroAppError(
+        'EXPIRED',
+        'Este link de indicacao expirou. Solicite um novo envio ao gestor da frota.',
+      );
+    }
+
+    if (input.decision === 'ACCEPTED') {
+      const provided = (input.cpfLast4 ?? '').replace(/\D/g, '');
+      const expected = (row.driver_cpf ?? '').replace(/\D/g, '').slice(-4);
+      if (provided.length !== 4 || provided !== expected) {
+        throw new PublicZeroAppError(
+          'INVALID_CPF_LAST4',
+          'Os 4 ultimos digitos do CPF nao conferem com o condutor cadastrado.',
+        );
+      }
+
+      const termHashSha256 = crypto
+        .createHash('sha256')
+        .update(
+          JSON.stringify({
+            termId: row.term_id,
+            fineId: row.fine_id,
+            driverId: row.driver_id,
+            plate: row.plate,
+            aitNumber: row.ait_number,
+            decision: 'ACCEPTED',
+            signedAtIso: nowIso,
+            ipAddress: input.ipAddress,
+          }),
+        )
+        .digest('hex');
+
+      await client.query(
+        `UPDATE frotas.driver_nomination_terms
+            SET decision = 'ACCEPTED',
+                cpf_last4_verified = TRUE,
+                signed_at_ntp = $2,
+                ip_address = $3,
+                user_agent = $4,
+                term_hash_sha256 = $5
+          WHERE id = $1`,
+        [row.term_id, nowIso, input.ipAddress, input.userAgent.slice(0, 240), termHashSha256],
+      );
+
+      await client.query(
+        `UPDATE frotas.traffic_fines
+            SET status = 'DRIVER_NOMINATED',
+                driver_id_pending = FALSE,
+                updated_at = NOW()
+          WHERE id = $1`,
+        [row.fine_id],
+      );
+
+      // ROI honesto: evita multa NIC (2x valor original) sem dupla contagem
+      const avoidedNicCents = Math.round(Number(row.original_amount_cents ?? 0) * 2);
+      await client.query(
+        `INSERT INTO frotas.audited_savings (
+           id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at
+         ) VALUES ($1, $2, $3, 'NIC_AVOIDED_BY_NOMINATION', $4, $5)
+         ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
+        [`sav_${crypto.randomUUID().slice(0, 12)}`, empresaId, row.fine_id, avoidedNicCents, nowIso],
+      );
+
+      const protocolNumber = `SERPRO-IND-${row.fine_id.slice(-6).toUpperCase()}`;
+      await appendWormEventTx(client, empresaId, {
+        actorUserId: `driver:${row.driver_id}`,
+        action: 'PUBLIC_DRIVER_NOMINATION_ACCEPTED',
+        entityType: 'traffic_fine',
+        entityId: row.fine_id,
+        payload: {
+          termId: row.term_id,
+          plate: row.plate,
+          aitNumber: row.ait_number,
+          protocolNumber,
+          termHashSha256,
+          avoidedNicCents,
+        },
+      });
+
+      return {
+        decision: 'ACCEPTED',
+        protocolNumber,
+        termHashSha256,
+        signedAtIso: nowIso,
+      };
+    }
+
+    const contestReason = (input.contestReason ?? '').trim();
+    if (contestReason.length < 3) {
+      throw new PublicZeroAppError(
+        'CONTEST_REASON_REQUIRED',
+        'Informe o motivo da contestacao (minimo 3 caracteres).',
+      );
+    }
+
+    await client.query(
+      `UPDATE frotas.driver_nomination_terms
+          SET decision = 'CONTESTED',
+              contest_reason = $2,
+              signed_at_ntp = $3,
+              ip_address = $4,
+              user_agent = $5
+        WHERE id = $1`,
+      [row.term_id, contestReason, nowIso, input.ipAddress, input.userAgent.slice(0, 240)],
+    );
+
+    await client.query(
+      `UPDATE frotas.traffic_fines
+          SET status = 'DRIVER_CONTESTED',
+              updated_at = NOW()
+        WHERE id = $1`,
+      [row.fine_id],
+    );
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId: `driver:${row.driver_id}`,
+      action: 'PUBLIC_DRIVER_NOMINATION_CONTESTED',
+      entityType: 'traffic_fine',
+      entityId: row.fine_id,
+      payload: {
+        termId: row.term_id,
+        plate: row.plate,
+        aitNumber: row.ait_number,
+        contestReason,
+      },
+    });
+
+    return {
+      decision: 'CONTESTED',
+      contestReason,
+      signedAtIso: nowIso,
+    };
+  });
+}

@@ -276,6 +276,8 @@ export function dispatchFineLinkApi(authToken: string, fineId: string) {
     termId: string;
     fineId: string;
     linkSentAt: string;
+    publicToken?: string;
+    publicPath?: string;
     whatsappDelivered?: boolean;
     deliveryChannel?: string;
     deliveryReason?: string;
@@ -697,4 +699,60 @@ export interface AuditTrailResponse {
 
 export function fetchAuditTrailApi(authToken: string) {
   return authedJson<AuditTrailResponse>('/api/v1/audit/events', authToken);
+}
+
+export interface PublicNominationPreview {
+  termId: string;
+  companyName: string;
+  driverFirstName: string;
+  plate: string;
+  aitNumber: string;
+  issuingAgency: string;
+  description: string;
+  infractionDateIso: string;
+  driverIdDeadlineIso: string | null;
+  originalAmountCents: number;
+  sneDiscountedAmountCents: number;
+  decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
+  expired: boolean;
+  termHashSha256: string | null;
+  signedAtIso: string | null;
+  contestReason: string | null;
+}
+
+export interface PublicNominationDecisionResponse {
+  decision: 'ACCEPTED' | 'CONTESTED';
+  protocolNumber?: string;
+  termHashSha256?: string;
+  contestReason?: string;
+  signedAtIso: string;
+}
+
+export async function fetchPublicNominationApi(token: string): Promise<PublicNominationPreview> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/public/m/${encodeURIComponent(token)}`);
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `Link indisponível (${res.status}).`);
+  }
+  return (await res.json()) as PublicNominationPreview;
+}
+
+export async function decidePublicNominationApi(
+  token: string,
+  payload: {
+    decision: 'ACCEPTED' | 'CONTESTED';
+    cpfLast4?: string;
+    contestReason?: string;
+  },
+): Promise<PublicNominationDecisionResponse> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/public/m/${encodeURIComponent(token)}/decide`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(errBody.error || `Não foi possível registrar sua resposta (${res.status}).`);
+  }
+  return (await res.json()) as PublicNominationDecisionResponse;
 }

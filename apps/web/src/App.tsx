@@ -29,6 +29,7 @@ import { WhatsappChannelView } from './components/WhatsappChannelView';
 import { CertificateVaultView } from './components/CertificateVaultView';
 import { DemobilizationView } from './components/DemobilizationView';
 import { AuditWormView } from './components/AuditWormView';
+import { PublicDriverZeroAppView } from './components/PublicDriverZeroAppView';
 import { DriversCrud } from './components/crud/modules/DriversCrud';
 import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
@@ -105,7 +106,13 @@ interface SidebarNavItem {
 }
 
 export default function App() {
+  const publicDriverToken =
+    typeof window !== 'undefined'
+      ? /^\/m\/([^/]+)$/.exec(window.location.pathname)?.[1] ?? null
+      : null;
+
   const [session, setSession] = useState<LoginByNameResponse | null>(loadStoredSession);
+  const [lastPublicLink, setLastPublicLink] = useState<string>('');
   const [activeView, setActiveView] = useState<ActiveView>('control-tower');
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
@@ -218,7 +225,10 @@ export default function App() {
 
   const handleSendWhatsAppLink = async (infractionId: string) => {
     if (!session?.accessToken) return;
-    await dispatchFineLinkApi(session.accessToken, infractionId);
+    const res = await dispatchFineLinkApi(session.accessToken, infractionId);
+    if (res.publicPath && typeof window !== 'undefined') {
+      setLastPublicLink(`${window.location.origin}${res.publicPath}`);
+    }
     await reloadAll(session.accessToken);
   };
 
@@ -350,6 +360,10 @@ export default function App() {
     'audit-worm': 'Compliance · Auditoria Forense WORM',
     'design-system': 'Design System Oficial',
   };
+
+  if (publicDriverToken) {
+    return <PublicDriverZeroAppView token={decodeURIComponent(publicDriverToken)} />;
+  }
 
   if (!session) {
     return (
@@ -577,6 +591,28 @@ export default function App() {
         </header>
 
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
+          {lastPublicLink && (
+            <div className="mb-4 rounded-xl px-4 py-3 bg-[#033744]/85 border border-[#68ACBF]/45 text-xs text-[#FDFEFF] flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="font-bold text-[#68ACBF]">Link Zero-App gerado (sem login): </span>
+                <a
+                  href={lastPublicLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-data underline break-all"
+                >
+                  {lastPublicLink}
+                </a>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLastPublicLink('')}
+                className="text-[11px] text-[#9CB9C1] hover:text-white cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          )}
           <AnimatePresence mode="wait">
             <motion.div
               key={activeView}

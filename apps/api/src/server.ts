@@ -75,6 +75,11 @@ import {
   updateDemobilizationCaseStatusPg,
   type DemobilizationCaseStatus,
 } from './infra/demobilization-audit-pg.ts';
+import {
+  PublicZeroAppError,
+  decidePublicNominationPg,
+  getPublicNominationPreviewPg,
+} from './infra/public-zero-app-pg.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -435,6 +440,52 @@ export function createFrotasServer(
             handleEvolutionWebhookPg(masterPool, appPool, body).catch(() => {});
           });
         }
+        return;
+      }
+
+      // Rotas publicas Zero-App do Motorista (sem login JWT; isolamento 100% RLS+FORCE via prefixo empresaId + SHA-256)
+      const publicGetMatch = pathname.match(/^\/api\/v1\/public\/m\/([^/]+)$/);
+      if (method === 'GET' && publicGetMatch) {
+        if (!options?.authPools) {
+          sendJson(res, 503, { error: 'Modo PostgreSQL indisponivel para link publico.' });
+          return;
+        }
+        const preview = await getPublicNominationPreviewPg(
+          options.authPools.appPool,
+          decodeURIComponent(publicGetMatch[1]),
+        );
+        sendJson(res, 200, preview);
+        return;
+      }
+
+      const publicDecideMatch = pathname.match(/^\/api\/v1\/public\/m\/([^/]+)\/decide$/);
+      if (method === 'POST' && publicDecideMatch) {
+        if (!options?.authPools) {
+          sendJson(res, 503, { error: 'Modo PostgreSQL indisponivel para link publico.' });
+          return;
+        }
+        const body = await readJsonBody<{
+          decision?: 'ACCEPTED' | 'CONTESTED';
+          cpfLast4?: string;
+          contestReason?: string;
+        }>(req);
+        if (body.decision !== 'ACCEPTED' && body.decision !== 'CONTESTED') {
+          sendJson(res, 400, { error: 'Informe decision: ACCEPTED ou CONTESTED.' });
+          return;
+        }
+        const userAgent = String(req.headers['user-agent'] ?? 'unknown');
+        const result = await decidePublicNominationPg(
+          options.authPools.appPool,
+          decodeURIComponent(publicDecideMatch[1]),
+          {
+            decision: body.decision,
+            cpfLast4: body.cpfLast4,
+            contestReason: body.contestReason,
+            ipAddress: clientIp,
+            userAgent,
+          },
+        );
+        sendJson(res, 200, result);
         return;
       }
 
@@ -1421,6 +1472,18 @@ export function createFrotasServer(
       }
       if (err instanceof CertificateComplianceError) {
         sendJson(res, 422, { error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof PublicZeroAppError) {
+        const status =
+          err.code === 'INVALID_TOKEN' || err.code === 'NOT_FOUND'
+            ? 404
+            : err.code === 'EXPIRED'
+              ? 410
+              : err.code === 'ALREADY_DECIDED'
+                ? 409
+                : 422;
+        sendJson(res, status, { error: err.message, code: err.code });
         return;
       }
       const pgCode = (err as { code?: string } | null)?.code;

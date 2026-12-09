@@ -947,10 +947,8 @@ export async function dispatchZeroAppLinkPg(
     }
 
     const termId = `trm_${crypto.randomUUID().slice(0, 12)}`;
-    const tokenHash = crypto
-      .createHash('sha256')
-      .update(`${fineId}:${driverId}:${crypto.randomUUID()}`)
-      .digest('hex');
+    const rawToken = `${empresaId}.${crypto.randomBytes(24).toString('base64url')}`;
+    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
     const expiresIso = new Date(Date.now() + 72 * 3600000).toISOString();
 
     await client.query(
@@ -975,6 +973,7 @@ export async function dispatchZeroAppLinkPg(
 
     return {
       termId,
+      rawToken,
       fineId,
       driverId,
       driverName,
@@ -985,6 +984,8 @@ export async function dispatchZeroAppLinkPg(
       linkSentAt: formatTimeHm(new Date().toISOString()),
     };
   });
+
+  const publicPath = `/m/${baseResult.rawToken}`;
 
   // Disparo real via Evolution API (padrao RepOne) com fallback seguro se canal desconectado
   if (
@@ -997,7 +998,7 @@ export async function dispatchZeroAppLinkPg(
       /\/+$/,
       '',
     );
-    const deepLink = `${publicBase}/i/${encodeURIComponent(baseResult.aitNumber)}`;
+    const deepLink = `${publicBase}${publicPath}`;
     const text = [
       `Olá ${baseResult.driverName},`,
       '',
@@ -1018,6 +1019,8 @@ export async function dispatchZeroAppLinkPg(
         fineId: baseResult.fineId,
         driverId: baseResult.driverId,
         linkSentAt: baseResult.linkSentAt,
+        publicToken: baseResult.rawToken,
+        publicPath,
         whatsappDelivered: true,
         deliveryChannel: 'WHATSAPP_EVOLUTION',
       };
@@ -1027,6 +1030,8 @@ export async function dispatchZeroAppLinkPg(
         fineId: baseResult.fineId,
         driverId: baseResult.driverId,
         linkSentAt: baseResult.linkSentAt,
+        publicToken: baseResult.rawToken,
+        publicPath,
         whatsappDelivered: false,
         deliveryChannel: 'FALLBACK_QUEUE',
         deliveryReason: err instanceof Error ? err.message : 'Falha no envio Evolution.',
@@ -1039,6 +1044,8 @@ export async function dispatchZeroAppLinkPg(
     fineId: baseResult.fineId,
     driverId: baseResult.driverId,
     linkSentAt: baseResult.linkSentAt,
+    publicToken: baseResult.rawToken,
+    publicPath,
     whatsappDelivered: false,
     deliveryChannel: 'FALLBACK_QUEUE',
     deliveryReason: !baseResult.canalConectado
