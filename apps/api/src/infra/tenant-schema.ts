@@ -1,8 +1,9 @@
 /**
- * Infraestrutura Multi-Tenant Schema-per-Tenant (ADR-006 rev. 2)
- * Padrao SoftHam (RepOne / TyresControl / MeuDFe):
- * - Porteiro compartilhado: salesmasters_master.empresas
- * - Isolamento por transacao: BEGIN -> SET LOCAL search_path TO "<schema>", public -> COMMIT/ROLLBACK
+ * Infraestrutura Multi-Tenant — Padrao E3 SoftHam (QuickCash v2 / RepGo — ADR-006 rev. 3)
+ * - Schema Unico `frotas` + RLS + FORCE no banco `renave` (SaveInCloud)
+ * - Porteiro em banco separado: MASTER_DB_DATABASE (salesmasters_master), tabela `public.empresas`
+ * - Isolamento por transacao: BEGIN -> SET LOCAL search_path TO frotas, public -> set_config('app.empresa_id', $1, true)
+ * - Guarda de boot: recusa subir o app como papel superuser/bypassrls (webadmin)
  */
 
 export interface PgQueryResult<T = Record<string, unknown>> {
@@ -22,26 +23,36 @@ export interface PgPoolLike {
 }
 
 export interface PorteiroEmpresaRow {
+  id: number;
   cnpj: string;
-  schema_name: string;
-  status: string;
-  bloqueio_ativo: boolean;
   razao_social?: string;
+  status: string;
+  bloqueio_ativo: string | boolean | null;
+  db_nome?: string | null;
+  db_schema?: string | null;
 }
 
 export interface ResolvedTenant {
+  empresaId: number;
   cnpj: string;
-  schemaName: string;
   razaoSocial: string;
+  dbNome: string;
+  schemaName: string;
 }
 
-export class TenantAccessError extends Error {
-  readonly code: 'INVALID_SCHEMA' | 'INVALID_CNPJ' | 'TENANT_NOT_FOUND' | 'TENANT_INACTIVE' | 'TENANT_BLOCKED';
+export type TenantAccessErrorCode =
+  | 'INVALID_SCHEMA'
+  | 'INVALID_EMPRESA_ID'
+  | 'INVALID_CNPJ'
+  | 'TENANT_NOT_FOUND'
+  | 'TENANT_INACTIVE'
+  | 'TENANT_BLOCKED'
+  | 'PRIVILEGED_DB_ROLE';
 
-  constructor(
-    code: 'INVALID_SCHEMA' | 'INVALID_CNPJ' | 'TENANT_NOT_FOUND' | 'TENANT_INACTIVE' | 'TENANT_BLOCKED',
-    message: string,
-  ) {
+export class TenantAccessError extends Error {
+  readonly code: TenantAccessErrorCode;
+
+  constructor(code: TenantAccessErrorCode, message: string) {
     super(message);
     this.name = 'TenantAccessError';
     this.code = code;
@@ -66,10 +77,85 @@ export function assertValidSchemaName(schemaName: string): string {
   return trimmed;
 }
 
+export function assertValidEmpresaId(empresaId: number): number {
+  if (!Number.isInteger(empresaId) || empresaId <= 0) {
+    throw new TenantAccessError(
+      'INVALID_EMPRESA_ID',
+      `empresa_id invalido (esperado inteiro positivo): "${String(empresaId)}".`,
+    );
+  }
+  return empresaId;
+}
+
 /**
- * Executa operacoes de negocio dentro de uma transacao isolada no schema do tenant.
- * Usa SET LOCAL search_path (reverte automaticamente no COMMIT ou ROLLBACK),
- * impedindo vazamento de schema entre requisicoes no pool pg (risco R-01).
+ * Trata a coluna real `public.empresas.bloqueio_ativo` (char(1) no Postgres: 'S'/'N').
+ * Fail-closed: somente 'N'/'n'/false libera; 'S'/null/desconhecido bloqueia.
+ */
+export function isPorteiroBlocked(value: unknown): boolean {
+  if (value === false) return false;
+  if (typeof value === 'string' && value.trim().toUpperCase() === 'N') return false;
+  return true;
+}
+
+/**
+ * Guarda de boot (portada do QuickCash/RepGo):
+ * Recusa iniciar o servidor HTTP se o papel do banco for superuser ou bypassrls (ex.: webadmin).
+ */
+export async function assertNonPrivilegedDbRole(pool: PgPoolLike): Promise<{ rolname: string }> {
+  const res = await pool.query<{
+    rolname: string;
+    rolsuper: boolean;
+    rolbypassrls: boolean;
+  }>(
+    `SELECT current_user AS rolname, rolsuper, rolbypassrls
+       FROM pg_roles
+      WHERE rolname = current_user`,
+  );
+
+  const row = res.rows[0];
+  if (!row || row.rolsuper || row.rolbypassrls) {
+    throw new TenantAccessError(
+      'PRIVILEGED_DB_ROLE',
+      `Papel "${row?.rolname ?? 'desconhecido'}" possui superuser/bypassrls e e PROIBIDO para servir requisicoes HTTP. Use frotas_app.`,
+    );
+  }
+  return { rolname: row.rolname };
+}
+
+/**
+ * Executor oficial QuickCash/RepGo (ADR-006 rev. 3):
+ * Isola cada transacao em schema unico `frotas` via `set_config('app.empresa_id', $1, true)` (SET LOCAL).
+ * Ao encerrar (COMMIT/ROLLBACK), o GUC morre automaticamente — zero vazamento no pool.
+ */
+export async function withTenantContext<T>(
+  pool: PgPoolLike,
+  empresaId: number,
+  fn: (client: PgClientLike) => Promise<T>,
+): Promise<T> {
+  const validId = assertValidEmpresaId(empresaId);
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+    await client.query('SET LOCAL search_path TO frotas, public');
+    await client.query(`SELECT set_config('app.empresa_id', $1, true)`, [String(validId)]);
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch {
+      // Preserva erro original
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Retrocompatibilidade (Fases 0-3): isolamento via SET LOCAL search_path por schema.
  */
 export async function withTenantSchema<T>(
   pool: PgPoolLike,
@@ -98,11 +184,11 @@ export async function withTenantSchema<T>(
 }
 
 /**
- * Resolve CNPJ -> schema do tenant consultando o porteiro salesmasters_master.empresas.
- * Respeita a cicatriz E3 da casa: empresas.status = 'ATIVO' e bloqueio_ativo = false.
+ * Resolve CNPJ -> empresaId consultando `public.empresas` no banco master (`salesmasters_master`).
+ * Contrato real verificado na SaveInCloud: status = 'ATIVO' e bloqueio_ativo = 'N' (char(1)).
  */
 export async function resolveTenantFromPorteiro(
-  pool: PgPoolLike,
+  masterPool: PgPoolLike,
   rawCnpj: string,
 ): Promise<ResolvedTenant> {
   const cnpj = rawCnpj.replace(/\D/g, '');
@@ -110,9 +196,9 @@ export async function resolveTenantFromPorteiro(
     throw new TenantAccessError('INVALID_CNPJ', 'CNPJ deve conter exatamente 14 digitos.');
   }
 
-  const res = await pool.query<PorteiroEmpresaRow>(
-    `SELECT cnpj, schema_name, status, bloqueio_ativo, razao_social
-       FROM salesmasters_master.empresas
+  const res = await masterPool.query<PorteiroEmpresaRow>(
+    `SELECT id, cnpj, razao_social, status, bloqueio_ativo, db_nome, db_schema
+       FROM public.empresas
       WHERE cnpj = $1
       LIMIT 1`,
     [cnpj],
@@ -128,32 +214,46 @@ export async function resolveTenantFromPorteiro(
       `Empresa CNPJ ${cnpj} esta com status "${row.status}" (esperado ATIVO).`,
     );
   }
-  if (row.bloqueio_ativo) {
+  if (isPorteiroBlocked(row.bloqueio_ativo)) {
     throw new TenantAccessError(
       'TENANT_BLOCKED',
-      `Empresa CNPJ ${cnpj} esta com bloqueio_ativo = true no porteiro.`,
+      `Empresa CNPJ ${cnpj} esta bloqueada no porteiro (bloqueio_ativo != 'N').`,
     );
   }
 
   return {
+    empresaId: assertValidEmpresaId(Number(row.id)),
     cnpj,
-    schemaName: assertValidSchemaName(row.schema_name),
     razaoSocial: row.razao_social ?? cnpj,
+    dbNome: row.db_nome ?? 'renave',
+    schemaName: row.db_schema ? assertValidSchemaName(row.db_schema) : 'frotas',
   };
 }
 
 /**
- * Carrega dinamicamente o Pool real do pacote 'pg' quando DATABASE_URL estiver configurado.
+ * Carrega dinamicamente o Pool real do pacote 'pg' a partir de DATABASE_URL ou DB_* do .env.
  */
 export async function createPgPoolFromEnv(
   connectionString = process.env.DATABASE_URL,
 ): Promise<PgPoolLike> {
-  if (!connectionString) {
-    throw new Error('DATABASE_URL nao definida para conexao PostgreSQL.');
+  const pgModule = (await import('pg')) as {
+    Pool: new (cfg: Record<string, unknown>) => PgPoolLike;
+  };
+  if (connectionString) {
+    return new pgModule.Pool({
+      connectionString,
+      max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+    });
   }
-  const pgModule = (await import('pg')) as { Pool: new (cfg: { connectionString: string; max: number }) => PgPoolLike };
+  if (!process.env.DB_HOST || !process.env.DB_NAME || !process.env.DB_USER) {
+    throw new Error('Configure DATABASE_URL ou DB_HOST/DB_NAME/DB_USER no .env.');
+  }
   return new pgModule.Pool({
-    connectionString,
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT ?? 5432),
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
     max: Number(process.env.DATABASE_POOL_MAX ?? 20),
   });
 }

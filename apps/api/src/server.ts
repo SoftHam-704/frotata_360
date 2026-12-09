@@ -132,8 +132,9 @@ export function createFrotasServer(store: FrotasStore): http.Server {
           hostingProvider: process.env.HOSTING_PROVIDER ?? 'hostinger-nuvion',
           region: process.env.APP_REGION ?? 'br-sp',
           storageMode: process.env.STORAGE_MODE ?? 'local-file',
-          tenantStrategy: 'schema-per-tenant',
-          targetDatabase: 'basefrotas',
+          tenantStrategy: 'single-schema-rls-force',
+          targetDatabase: process.env.DB_NAME ?? 'renave',
+          targetSchema: 'frotas',
           clock: getClockHealthSummary(),
           iris: getIrisPhaseAHealth(),
           renaveActiveUfsLoaded: Object.values(UF_CAPABILITIES_2026).filter(

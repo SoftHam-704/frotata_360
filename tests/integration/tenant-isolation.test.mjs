@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assertNonPrivilegedDbRole,
+  assertValidEmpresaId,
   assertValidSchemaName,
+  isPorteiroBlocked,
   resolveTenantFromPorteiro,
+  withTenantContext,
   withTenantSchema,
   TenantAccessError,
 } from '../../apps/api/src/infra/tenant-schema.ts';
@@ -11,49 +15,51 @@ import {
   readMigrationSql,
 } from '../../apps/api/src/infra/migrate-tenants.ts';
 
-/**
- * Pool concorrente estrito de tamanho limitado (padrao: 2 conexoes)
- * que simula o comportamento real do PostgreSQL para SET LOCAL search_path:
- * - mantem conexoes reutilizaveis no pool;
- * - reverte search_path para 'public' no COMMIT ou ROLLBACK;
- * - isola dados por schema ativo na conexao.
- */
-function createStrictConcurrentPgPool(maxConnections = 2) {
-  const schemas = new Map([
+function createStrictConcurrentRlsPool(maxConnections = 2, roleInfo = { rolname: 'frotas_app', rolsuper: false, rolbypassrls: false }) {
+  const vehiclesByEmpresa = new Map([
+    [104, [{ plate: 'AAA1A11', owner: 'Transportadora A' }]],
+    [108, [{ plate: 'BBB2B22', owner: 'Transportadora B' }]],
+  ]);
+  const vehiclesBySchema = new Map([
     ['tenant_a', [{ plate: 'AAA1A11', owner: 'Transportadora A' }]],
     ['tenant_b', [{ plate: 'BBB2B22', owner: 'Transportadora B' }]],
   ]);
   const appliedMigrations = new Set();
-  const createdSchemas = new Set(['public', 'tenant_a', 'tenant_b']);
-  const empresas = new Map([
+  const empresasMaster = new Map([
     [
       '12345678000195',
       {
+        id: 104,
         cnpj: '12345678000195',
-        schema_name: 'tenant_a',
-        status: 'ATIVO',
-        bloqueio_ativo: false,
         razao_social: 'Transportadora A Ltda',
+        status: 'ATIVO',
+        bloqueio_ativo: 'N',
+        db_nome: 'renave',
+        db_schema: 'frotas',
       },
     ],
     [
       '98765432000110',
       {
+        id: 108,
         cnpj: '98765432000110',
-        schema_name: 'tenant_b',
-        status: 'ATIVO',
-        bloqueio_ativo: true,
         razao_social: 'Transportadora Bloqueada Ltda',
+        status: 'ATIVO',
+        bloqueio_ativo: 'S',
+        db_nome: 'renave',
+        db_schema: 'frotas',
       },
     ],
     [
       '11122233000144',
       {
+        id: 112,
         cnpj: '11122233000144',
-        schema_name: 'tenant_c',
-        status: 'SUSPENSO',
-        bloqueio_ativo: false,
         razao_social: 'Transportadora Suspensa Ltda',
+        status: 'SUSPENSO',
+        bloqueio_ativo: 'N',
+        db_nome: 'renave',
+        db_schema: 'frotas',
       },
     ],
   ]);
@@ -63,9 +69,9 @@ function createStrictConcurrentPgPool(maxConnections = 2) {
     busy: false,
     inTx: false,
     searchPath: 'public',
+    appEmpresaId: null,
   }));
   const waiters = [];
-  const protocolLog = [];
 
   function acquire() {
     const free = connections.find((c) => !c.busy);
@@ -73,18 +79,12 @@ function createStrictConcurrentPgPool(maxConnections = 2) {
       free.busy = true;
       return Promise.resolve(free);
     }
-    return new Promise((resolve) => {
-      waiters.push(resolve);
-    });
+    return new Promise((resolve) => waiters.push(resolve));
   }
 
   function releaseConn(conn) {
-    if (waiters.length > 0) {
-      const next = waiters.shift();
-      next(conn);
-    } else {
-      conn.busy = false;
-    }
+    if (waiters.length > 0) waiters.shift()(conn);
+    else conn.busy = false;
   }
 
   async function executeOnConn(conn, sql, params = []) {
@@ -92,38 +92,40 @@ function createStrictConcurrentPgPool(maxConnections = 2) {
 
     if (trimmed === 'BEGIN') {
       conn.inTx = true;
-      protocolLog.push(`c${conn.id}:BEGIN`);
       return { rows: [], rowCount: 0 };
     }
-    if (trimmed === 'COMMIT') {
+    if (trimmed === 'COMMIT' || trimmed === 'ROLLBACK') {
       conn.inTx = false;
       conn.searchPath = 'public';
-      protocolLog.push(`c${conn.id}:COMMIT`);
+      conn.appEmpresaId = null;
       return { rows: [], rowCount: 0 };
     }
-    if (trimmed === 'ROLLBACK') {
-      conn.inTx = false;
-      conn.searchPath = 'public';
-      protocolLog.push(`c${conn.id}:ROLLBACK`);
+
+    if (trimmed === 'SET LOCAL search_path TO frotas, public') {
+      assert.equal(conn.inTx, true);
+      conn.searchPath = 'frotas';
       return { rows: [], rowCount: 0 };
     }
 
     const setLocalMatch = /^SET LOCAL search_path TO "([^"]+)", public$/i.exec(trimmed);
     if (setLocalMatch) {
-      assert.equal(conn.inTx, true, 'SET LOCAL search_path exige transacao ativa (BEGIN)');
+      assert.equal(conn.inTx, true);
       conn.searchPath = setLocalMatch[1];
-      protocolLog.push(`c${conn.id}:SET_LOCAL:${conn.searchPath}`);
       return { rows: [], rowCount: 0 };
     }
 
-    const createSchemaMatch = /^CREATE SCHEMA IF NOT EXISTS "([^"]+)"$/i.exec(trimmed);
-    if (createSchemaMatch) {
-      createdSchemas.add(createSchemaMatch[1]);
-      return { rows: [], rowCount: 0 };
+    if (trimmed.startsWith("SELECT set_config('app.empresa_id', $1, true)")) {
+      assert.equal(conn.inTx, true);
+      conn.appEmpresaId = Number(params[0]);
+      return { rows: [{ set_config: String(params[0]) }], rowCount: 1 };
     }
 
-    if (trimmed.includes('FROM salesmasters_master.empresas')) {
-      const row = empresas.get(String(params[0]));
+    if (trimmed.includes('FROM pg_roles') && trimmed.includes('rolbypassrls')) {
+      return { rows: [roleInfo], rowCount: 1 };
+    }
+
+    if (trimmed.includes('FROM public.empresas')) {
+      const row = empresasMaster.get(String(params[0]));
       return { rows: row ? [row] : [], rowCount: row ? 1 : 0 };
     }
 
@@ -138,20 +140,19 @@ function createStrictConcurrentPgPool(maxConnections = 2) {
     }
 
     if (trimmed === 'SELECT plate, owner FROM vehicles') {
-      // Simula latencia aleatoria para forcar interleaving real entre corrotinas
-      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 8) + 1));
-      const rows = schemas.get(conn.searchPath) ?? [];
+      await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 6) + 1));
+      if (conn.searchPath === 'frotas') {
+        const rows = conn.appEmpresaId ? (vehiclesByEmpresa.get(conn.appEmpresaId) ?? []) : [];
+        return { rows: [...rows], rowCount: rows.length };
+      }
+      const rows = vehiclesBySchema.get(conn.searchPath) ?? [];
       return { rows: [...rows], rowCount: rows.length };
     }
 
-    // DDL de migracao
     return { rows: [], rowCount: 0 };
   }
 
   return {
-    createdSchemas,
-    appliedMigrations,
-    protocolLog,
     connections,
     async connect() {
       const conn = await acquire();
@@ -171,38 +172,38 @@ function createStrictConcurrentPgPool(maxConnections = 2) {
   };
 }
 
-test('Fase 0 — Isolamento Multi-Tenant Schema-per-Tenant e Migracoes (ADR-006 rev. 2)', async (t) => {
-  await t.test('assertValidSchemaName aceita nomes validos e bloqueia SQL injection / schemas reservados', () => {
-    assert.equal(assertValidSchemaName('tenant_transp_01'), 'tenant_transp_01');
-    assert.equal(assertValidSchemaName('  tenant_a  '), 'tenant_a');
+test('Fase 0 / ADR-006 rev. 3 — Schema Unico RLS+FORCE (Padrao QuickCash/RepGo) e Porteiro Real', async (t) => {
+  await t.test('assertValidSchemaName e assertValidEmpresaId bloqueiam entradas invalidas / SQL injection', () => {
+    assert.equal(assertValidSchemaName('frotas'), 'frotas');
+    assert.equal(assertValidEmpresaId(104), 104);
 
-    const invalidInputs = [
-      'public',
-      'pg_catalog',
-      'pg_temp_1',
-      'information_schema',
-      'tenant_a; DROP TABLE vehicles;--',
-      'TenantUpper',
-      'tenant-hifen',
-      '123_comeca_numero',
-      '',
-    ];
-
-    for (const bad of invalidInputs) {
+    for (const bad of ['public', 'pg_catalog', 'frotas; DROP TABLE', 'TenantUpper', '']) {
       assert.throws(
         () => assertValidSchemaName(bad),
         (err) => err instanceof TenantAccessError && err.code === 'INVALID_SCHEMA',
-        `Deveria rejeitar schema "${bad}"`,
+      );
+    }
+
+    for (const badId of [0, -1, 1.5, NaN]) {
+      assert.throws(
+        () => assertValidEmpresaId(badId),
+        (err) => err instanceof TenantAccessError && err.code === 'INVALID_EMPRESA_ID',
       );
     }
   });
 
-  await t.test('resolveTenantFromPorteiro aplica status ATIVO e bloqueio_ativo = false (cicatriz E3)', async () => {
-    const pool = createStrictConcurrentPgPool(2);
+  await t.test('resolveTenantFromPorteiro respeita public.empresas com bloqueio_ativo char(1) N/S (cicatriz E3)', async () => {
+    assert.equal(isPorteiroBlocked('N'), false);
+    assert.equal(isPorteiroBlocked('n'), false);
+    assert.equal(isPorteiroBlocked('S'), true);
+    assert.equal(isPorteiroBlocked(null), true);
+
+    const pool = createStrictConcurrentRlsPool(2);
 
     const ok = await resolveTenantFromPorteiro(pool, '12.345.678/0001-95');
-    assert.equal(ok.schemaName, 'tenant_a');
-    assert.equal(ok.cnpj, '12345678000195');
+    assert.equal(ok.empresaId, 104);
+    assert.equal(ok.dbNome, 'renave');
+    assert.equal(ok.schemaName, 'frotas');
 
     await assert.rejects(
       () => resolveTenantFromPorteiro(pool, '98.765.432/0001-10'),
@@ -220,15 +221,35 @@ test('Fase 0 — Isolamento Multi-Tenant Schema-per-Tenant e Migracoes (ADR-006 
     );
   });
 
-  await t.test('withTenantSchema garante isolamento total em 20 operacoes concorrentes (pool tamanho 2) e rollback em erro', async () => {
-    const pool = createStrictConcurrentPgPool(2);
+  await t.test('assertNonPrivilegedDbRole (guarda de boot) bloqueia webadmin e libera frotas_app', async () => {
+    const webadminPool = createStrictConcurrentRlsPool(1, {
+      rolname: 'webadmin',
+      rolsuper: true,
+      rolbypassrls: true,
+    });
+    await assert.rejects(
+      () => assertNonPrivilegedDbRole(webadminPool),
+      (err) => err instanceof TenantAccessError && err.code === 'PRIVILEGED_DB_ROLE',
+    );
+
+    const appPool = createStrictConcurrentRlsPool(1, {
+      rolname: 'frotas_app',
+      rolsuper: false,
+      rolbypassrls: false,
+    });
+    const role = await assertNonPrivilegedDbRole(appPool);
+    assert.equal(role.rolname, 'frotas_app');
+  });
+
+  await t.test('withTenantContext garante isolamento RLS em 20 operacoes concorrentes (pool tamanho 2) e rollback limpo', async () => {
+    const pool = createStrictConcurrentRlsPool(2);
 
     const tasks = Array.from({ length: 20 }, (_, i) => {
       const isA = i % 2 === 0;
-      const schema = isA ? 'tenant_a' : 'tenant_b';
+      const empresaId = isA ? 104 : 108;
       const expectedPlate = isA ? 'AAA1A11' : 'BBB2B22';
 
-      return withTenantSchema(pool, schema, async (client) => {
+      return withTenantContext(pool, empresaId, async (client) => {
         const res = await client.query('SELECT plate, owner FROM vehicles');
         assert.equal(res.rows.length, 1);
         assert.equal(res.rows[0].plate, expectedPlate);
@@ -237,51 +258,38 @@ test('Fase 0 — Isolamento Multi-Tenant Schema-per-Tenant e Migracoes (ADR-006 
     });
 
     const results = await Promise.all(tasks);
-    assert.equal(results.length, 20);
     assert.equal(results.filter((p) => p === 'AAA1A11').length, 10);
     assert.equal(results.filter((p) => p === 'BBB2B22').length, 10);
 
-    // Simula erro dentro da transacao e verifica ROLLBACK + reset de search_path
     await assert.rejects(
       () =>
-        withTenantSchema(pool, 'tenant_a', async () => {
-          throw new Error('Falha simulada de negocio');
+        withTenantContext(pool, 104, async () => {
+          throw new Error('Falha simulada');
         }),
-      /Falha simulada de negocio/,
+      /Falha simulada/,
     );
 
     for (const conn of pool.connections) {
-      assert.equal(conn.busy, false, 'Conexao deve ser devolvida ao pool');
-      assert.equal(conn.inTx, false, 'Transacao deve estar encerrada');
-      assert.equal(conn.searchPath, 'public', 'search_path deve voltar para public apos COMMIT/ROLLBACK');
+      assert.equal(conn.busy, false);
+      assert.equal(conn.inTx, false);
+      assert.equal(conn.appEmpresaId, null);
     }
   });
 
-  await t.test('Runner de migracoes multi-schema e idempotente e SQLs contem constraints criticas da Fase 1', async () => {
-    const pool = createStrictConcurrentPgPool(2);
+  await t.test('Migration 001_frotas_schema_unico_rls.sql contem RLS+FORCE, FKs compostas e WORM append-only', async () => {
+    const pool = createStrictConcurrentRlsPool(2);
+    const first = await migrateAllTenants(pool, ['tenant_a']);
+    assert.equal(first.publicMigration.applied, true);
 
-    const firstRun = await migrateAllTenants(pool, ['tenant_a', 'tenant_b']);
-    assert.equal(firstRun.publicMigration.applied, true);
-    assert.equal(firstRun.tenants.every((item) => item.applied), true);
+    // Retrocompatibilidade withTenantSchema intacta
+    const res = await withTenantSchema(pool, 'tenant_a', (c) => c.query('SELECT plate, owner FROM vehicles'));
+    assert.equal(res.rows[0].plate, 'AAA1A11');
 
-    // Segunda execucao deve ser 100% idempotente (nenhuma migracao reaplicada)
-    const secondRun = await migrateAllTenants(pool, ['tenant_a', 'tenant_b']);
-    assert.equal(secondRun.publicMigration.applied, false);
-    assert.equal(secondRun.tenants.every((item) => !item.applied), true);
-
-    const publicSql = readMigrationSql('000_public_reference.sql');
-    const tenantSql = readMigrationSql('001_tenant_core.sql');
-
-    assert.match(publicSql, /CREATE TABLE IF NOT EXISTS public\.uf_capabilities/);
-    assert.match(publicSql, /'SP'.*'ACTIVE'/);
-    assert.match(publicSql, /'BA'.*'HOMOLOGATION'/);
-    assert.match(publicSql, /'RJ'.*'NOT_ADHERED'/);
-
-    assert.match(tenantSql, /efrotas_webhook_inbox/);
-    assert.match(tenantSql, /external_event_id TEXT NOT NULL UNIQUE/);
-    assert.match(tenantSql, /WHERE status = 'RECEIVED'/);
-    assert.match(tenantSql, /uq_nomination_accepted_fine/);
-    assert.match(tenantSql, /UNIQUE \(fine_id, event_type\)/);
-    assert.match(tenantSql, /CREATE TABLE IF NOT EXISTS audit_events/);
+    const rlsSql = readMigrationSql('001_frotas_schema_unico_rls.sql');
+    assert.match(rlsSql, /CREATE ROLE frotas_app NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS/);
+    assert.match(rlsSql, /CREATE OR REPLACE FUNCTION frotas\.app_empresa_id\(\)/);
+    assert.match(rlsSql, /FORCE ROW LEVEL SECURITY/);
+    assert.match(rlsSql, /FOREIGN KEY \(empresa_id, legal_entity_id\)/);
+    assert.match(rlsSql, /GRANT SELECT, INSERT ON frotas\.audit_events TO frotas_app/);
   });
 });

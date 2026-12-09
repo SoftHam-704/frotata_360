@@ -1,27 +1,36 @@
-# ADR-006 — PostgreSQL Schema-per-Tenant (Padrão da Casa) e Fronteira Fiscal com MeuDFe
+# ADR-006 — PostgreSQL Schema Único (`frotas`) + `RLS + FORCE` (Padrão QuickCash v2 / RepGo) e Fronteira Fiscal com MeuDFe
 
-- **Status:** Aceita (Revisão 2 — alinhada ao padrão E3/E4 da SoftHam)
-- **Data:** 2026-12-08
+- **Status:** Aceita (Revisão 3 — alinhada ao modelo `E3` em produção no QuickCash v2 / RepGo na SaveInCloud)
+- **Data:** 2026-12-09
 - **Decisores:** Hamilton (Direção SoftHam Sistemas) / Gerência de Projeto
 
-> **Histórico de revisão:** a Revisão 1 propôs schema único com Row-Level Security (`app.current_tenant_id`) e emissor NF-e próprio. Em **2026-12-08**, o Hamilton aprovou (`D-01` e `D-02`) o alinhamento ao padrão comprovado em produção na SoftHam (RepOne, TyresControl, MeuDFe) e o adiamento da parte fiscal para a Fase 2.
+> **Histórico de revisão:**
+> - **Revisão 1:** schema único com RLS simples e emissor NF-e próprio.
+> - **Revisão 2 (2026-12-08):** schema-per-tenant (modelo antigo de TyresControl/MeuDFe).
+> - **Revisão 3 (2026-12-09):** após revisão conjunta com o Hamilton do modelo evoluído em produção no **QuickCash v2** (`E3` na SaveInCloud desde 2026-08-07), adotamos **Schema Único `frotas` + `RLS + FORCE` + role sem privilégio `frotas_app` + FKs compostas anti-cross-tenant**, mantendo a fronteira fiscal com o MeuDFe para a Fase 2.
 
 ## Contexto
 
-Os produtos em produção na SoftHam (`basetyres` no TyresControl e `base_dfe` no MeuDFe, espelhando o RepOne — `E3`/`E4`) utilizam **isolamento físico por schema PostgreSQL (schema-per-tenant)** coordenado pelo porteiro compartilhado `salesmasters_master.empresas` e `SET LOCAL search_path` por transação. Adotar um modelo divergente (RLS em schema único) criaria atrito operacional, risco de erro humano e incompatibilidade com as ferramentas e playbooks da IRIS (`PLY-006`). Além disso, a Fase 1 do Frotas 360 foca em multas e compliance de frota circulante, não havendo emissão de NF-e nesta fase.
+O SoftHam Frotas 360 precisa escalar para centenas de frotas corporativas com onboarding em minutos, fila única de webhooks SERPRO e-Frotas (`< 1s`) e links Zero-App para motoristas (`/m/:token`). No modelo *schema-per-tenant*, cada novo cliente exigiria DDL e cada migration precisaria rodar em N schemas. O QuickCash v2 e o RepGo já provaram em produção (`E3`) na SaveInCloud um modelo de **Schema Único + `RLS + FORCE`** com 4 trancas de segurança no próprio motor do PostgreSQL 16.
 
 ## Decisão
 
-1. **Banco dedicado com Schema-per-Tenant (`basefrotas`):**
-   - Cada empresa cliente (tenant) possui seu próprio schema PostgreSQL dentro de `basefrotas`, resolvido no login/requisição pelo porteiro `salesmasters_master.empresas` (respeitando `status = 'ATIVO'` e `bloqueio_ativo`).
-   - Toda consulta de negócio roda dentro de um helper transacional obrigatório que executa `SET LOCAL search_path TO <tenant_schema>, public`, impedindo vazamento de `search_path` entre requisições no pool de conexões `pg`.
-   - Tabelas de referência nacional compartilhadas (como `uf_capabilities`) residem no schema `public`.
-   - Tabelas de domínio do tenant suportam múltiplos CNPJs (`legal_entities`) para grupos econômicos (matriz + filiais) dentro do mesmo schema do cliente.
+1. **Banco `renave` (SaveInCloud) com Schema Único `frotas` + `RLS + FORCE`:**
+   - **Porteiro compartilhado:** banco separado `salesmasters_master`, tabela `public.empresas` (respeitando `status = 'ATIVO'` e `bloqueio_ativo = 'N'`, `char(1)`). Resolve `CNPJ → empresa_id` (`INTEGER = empresas.id`).
+   - **Tabela espelho `frotas.empresa`** + `empresa_id INTEGER NOT NULL` em 100% das tabelas de domínio (suportando múltiplos CNPJs por conta em `frotas.legal_entities`).
+   - **Helper fail-closed `frotas.app_empresa_id()`:** lê `nullif(current_setting('app.empresa_id', true), '')::integer`. Sem contexto retorna `NULL` → `empresa_id = NULL` é sempre falso → **zero linhas**.
+   - **4 Trancas de Isolamento:**
+     1. `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` em 100% das 11 tabelas do schema `frotas`;
+     2. **Dois papéis obrigatórios:** `webadmin` (somente migrations/provisionamento — proibido servir requests HTTP pela guarda de boot `assertNonPrivilegedDbRole`) e **`frotas_app`** (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS`);
+     3. **FKs compostas anti-cross-tenant** `(empresa_id, col) REFERENCES pai(empresa_id, id)` fechando o oráculo de existência cruzada (já que FK simples bypassa RLS);
+     4. **Transação por query (`withTenantContext`):** `BEGIN` → `SET LOCAL search_path TO frotas, public` → `SELECT set_config('app.empresa_id', $1, true)` → `COMMIT`/`ROLLBACK` (nunca gruda tenant na conexão do pool).
+   - **WORM garantido no motor PostgreSQL:** `frotas_app` recebe apenas `SELECT, INSERT` em `frotas.audit_events` (sem `UPDATE` nem `DELETE`).
+   - Tabelas de referência nacional (`public.uf_capabilities`, `public.schema_migrations`) permanecem em `public`.
 2. **Fronteira fiscal na Fase 1 e Fase 2:**
    - **Fase 1:** nenhuma emissão de NF-e/CT-e/MDF-e é construída no Frotas 360.
-   - **Fase 2 (Desmobilização):** quando o módulo de venda/desmobilização for ativado, a decisão entre encaminhamento/integração via contrato interno com o **MeuDFe** (`base_dfe` / ACBr API REST) ou gateway fiscal dedicado passará por War Game específico antes de qualquer código.
+   - **Fase 2 (Desmobilização):** integração fiscal com o **MeuDFe** (`base_dfe`) ou gateway dedicado será decidida por War Game específico antes de qualquer código.
 
 ## Consequências
 
-- **Positivas:** 100% compatível com o padrão operacional, backups por cliente, controle do porteiro e futura IRIS Fase B (views `v_iris_*` + role read-only) da SoftHam; elimina risco de duplicação prematura do MeuDFe.
-- **Compromissos assumidos:** migrações de schema devem rodar via runner multi-schema automatizado (aplicando em todos os schemas ativos do `basefrotas`); nunca usar `SET search_path` fora de transação no pool `pg`.
+- **Positivas:** 1 migration única em segundos; onboarding de novo cliente com 1 `INSERT`; fila única `efrotas_webhook_inbox` para todas as frotas; isolamento enforced pelo PostgreSQL 16; 100% compatível com o novo padrão `E3` da casa (QuickCash/RepGo) e futura IRIS Fase B (`security_invoker = true`).
+- **Compromissos assumidos:** manter a guarda de boot `assertNonPrivilegedDbRole` ativa (nunca subir a API como `webadmin` em produção) e manter FKs compostas em todas as novas tabelas de domínio.
