@@ -123,49 +123,45 @@ export async function getCompanySettingsPg(
   appPool: PgPoolLike,
   empresaId: number,
 ): Promise<CompanySettingsRecord> {
-  try {
-    return await withTenantContext(appPool, empresaId, async (client) => {
-      const res = await client.query<{
-        empresa_id: number;
-        business_profile: BusinessProfile;
-        brand_subtitle: string;
-        dealer_cnae_principal: string | null;
-        dealer_uf: string | null;
-        renave_integrator_provider: RenaveIntegratorProvider;
-        show_dealer_prep_costs: boolean;
-        updated_by_user_id: string | null;
-        updated_at: string;
-      }>(
-        `SELECT empresa_id, business_profile, brand_subtitle, dealer_cnae_principal,
-                dealer_uf, renave_integrator_provider, show_dealer_prep_costs,
-                updated_by_user_id, updated_at
-           FROM frotas.company_settings
-          WHERE empresa_id = $1
-          LIMIT 1`,
-        [empresaId],
-      );
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const res = await client.query<{
+      empresa_id: number;
+      business_profile: BusinessProfile;
+      brand_subtitle: string;
+      dealer_cnae_principal: string | null;
+      dealer_uf: string | null;
+      renave_integrator_provider: RenaveIntegratorProvider;
+      show_dealer_prep_costs: boolean;
+      updated_by_user_id: string | null;
+      updated_at: string;
+    }>(
+      `SELECT empresa_id, business_profile, brand_subtitle, dealer_cnae_principal,
+              dealer_uf, renave_integrator_provider, show_dealer_prep_costs,
+              updated_by_user_id, updated_at
+         FROM frotas.company_settings
+        WHERE empresa_id = $1
+        LIMIT 1`,
+      [empresaId],
+    );
 
-      if (!res?.rows || res.rows.length === 0) {
-        return buildDefaultCompanySettings(empresaId);
-      }
+    if (!res?.rows || res.rows.length === 0) {
+      return buildDefaultCompanySettings(empresaId);
+    }
 
-      const row = res.rows[0];
-      return {
-        empresaId: String(row.empresa_id),
-        businessProfile: row.business_profile,
-        brandSubtitle: row.brand_subtitle,
-        dealerCnaePrincipal: row.dealer_cnae_principal,
-        dealerUf: row.dealer_uf,
-        renaveIntegratorProvider: row.renave_integrator_provider,
-        showDealerPrepCosts: row.show_dealer_prep_costs,
-        updatedByUserId: row.updated_by_user_id,
-        updatedAt: new Date(row.updated_at).toISOString(),
-        isDefault: false,
-      };
-    });
-  } catch {
-    return buildDefaultCompanySettings(empresaId);
-  }
+    const row = res.rows[0];
+    return {
+      empresaId: String(row.empresa_id),
+      businessProfile: row.business_profile,
+      brandSubtitle: row.brand_subtitle,
+      dealerCnaePrincipal: row.dealer_cnae_principal,
+      dealerUf: row.dealer_uf,
+      renaveIntegratorProvider: row.renave_integrator_provider,
+      showDealerPrepCosts: row.show_dealer_prep_costs,
+      updatedByUserId: row.updated_by_user_id,
+      updatedAt: new Date(row.updated_at).toISOString(),
+      isDefault: false,
+    };
+  });
 }
 
 export async function upsertCompanySettingsPg(

@@ -23,6 +23,7 @@ import {
   type AuthTokenPayload,
 } from './infra/security.ts';
 import type { FrotasStore } from './infra/store.ts';
+import { assertCanAssignRole, requireAdmin } from './infra/authz-roles.ts';
 import { getClockHealthSummary } from './infra/ntp-health.ts';
 import { askIrisPhaseA, getIrisPhaseAHealth } from './infra/iris-phase-a.ts';
 import {
@@ -551,6 +552,12 @@ export function createFrotasServer(
           return;
         }
         const userAgent = String(req.headers['user-agent'] ?? 'unknown');
+        const publicClientIp =
+          String(req.headers['x-forwarded-for'] ?? '')
+            .split(',')[0]
+            .trim() ||
+          req.socket.remoteAddress ||
+          '127.0.0.1';
         const result = await decidePublicNominationPg(
           options.authPools.appPool,
           decodeURIComponent(publicDecideMatch[1]),
@@ -558,7 +565,7 @@ export function createFrotasServer(
             decision: body.decision,
             cpfLast4: body.cpfLast4,
             contestReason: body.contestReason,
-            ipAddress: clientIp,
+            ipAddress: publicClientIp,
             userAgent,
           },
         );
@@ -617,10 +624,12 @@ export function createFrotasServer(
         }
 
         if (method === 'PUT' && pathname === '/api/v1/settings/company') {
-          if (auth.role !== 'ADMIN') {
-            sendJson(res, 403, {
-              error: 'Somente administradores podem alterar o ramo de atividade da empresa.',
-            });
+          const authz = requireAdmin(
+            auth.role,
+            'alterar as configuracoes e o ramo de atividade da empresa',
+          );
+          if (!authz.ok) {
+            sendJson(res, authz.statusCode, { error: authz.error });
             return;
           }
           const body = await readJsonBody<{
@@ -851,6 +860,11 @@ export function createFrotasServer(
             }
 
             if (method === 'PUT' && pathname === '/api/v1/renave-dealer/uf-fees') {
+              const authz = requireAdmin(auth.role, 'alterar taxas e regras por UF');
+              if (!authz.ok) {
+                sendJson(res, authz.statusCode, { error: authz.error });
+                return;
+              }
               const body = await readJsonBody<RenaveUfFeeConfig>(req);
               const saved = usePg
                 ? await upsertUfFeeConfigPg(appPool!, pgEmpresaId!, auth.sub, body)
@@ -1167,6 +1181,11 @@ export function createFrotasServer(
           }
 
           if (method === 'POST' && pathname === '/api/v1/users') {
+            const authz = requireAdmin(auth.role, 'criar usuarios da empresa');
+            if (!authz.ok) {
+              sendJson(res, authz.statusCode, { error: authz.error });
+              return;
+            }
             const body = await readJsonBody<{
               nome?: string;
               sobrenome?: string;
@@ -1175,6 +1194,11 @@ export function createFrotasServer(
               role?: 'ADMIN' | 'FLEET_MANAGER' | 'OPERATOR';
               deveTrocarSenha?: boolean;
             }>(req);
+            const roleCheck = assertCanAssignRole(auth.role, body.role);
+            if (!roleCheck.ok) {
+              sendJson(res, roleCheck.statusCode, { error: roleCheck.error });
+              return;
+            }
             if (!body.nome || !body.sobrenome || !body.senha) {
               sendJson(res, 400, { error: 'Informe nome, sobrenome e senha.' });
               return;
@@ -1193,6 +1217,11 @@ export function createFrotasServer(
 
           const userIdMatch = pathname.match(/^\/api\/v1\/users\/([^/]+)$/);
           if (method === 'PUT' && userIdMatch) {
+            const authz = requireAdmin(auth.role, 'editar usuarios ou alterar permissoes');
+            if (!authz.ok) {
+              sendJson(res, authz.statusCode, { error: authz.error });
+              return;
+            }
             const body = await readJsonBody<{
               nome?: string;
               sobrenome?: string;
@@ -1202,6 +1231,11 @@ export function createFrotasServer(
               ativo?: boolean;
               senha?: string;
             }>(req);
+            const roleCheck = assertCanAssignRole(auth.role, body.role);
+            if (!roleCheck.ok) {
+              sendJson(res, roleCheck.statusCode, { error: roleCheck.error });
+              return;
+            }
             if (!body.nome || !body.sobrenome) {
               sendJson(res, 400, { error: 'Informe nome e sobrenome.' });
               return;
@@ -1220,6 +1254,11 @@ export function createFrotasServer(
           }
 
           if (method === 'DELETE' && userIdMatch) {
+            const authz = requireAdmin(auth.role, 'excluir usuarios da empresa');
+            if (!authz.ok) {
+              sendJson(res, authz.statusCode, { error: authz.error });
+              return;
+            }
             const deleted = await deleteUserPg(appPool, pgEmpresaId, userIdMatch[1], auth.sub);
             sendJson(res, 200, deleted);
             return;
@@ -1280,6 +1319,11 @@ export function createFrotasServer(
           }
 
           if (method === 'POST' && pathname === '/api/v1/certificates') {
+            const authz = requireAdmin(auth.role, 'enviar certificado digital e-CNPJ A1');
+            if (!authz.ok) {
+              sendJson(res, authz.statusCode, { error: authz.error });
+              return;
+            }
             const body = await readJsonBody<{
               pfxBase64?: string;
               passphrase?: string;
@@ -1304,6 +1348,11 @@ export function createFrotasServer(
 
           const certRevokeMatch = pathname.match(/^\/api\/v1\/certificates\/([^/]+)\/revoke$/);
           if (method === 'POST' && certRevokeMatch) {
+            const authz = requireAdmin(auth.role, 'revogar certificado digital e-CNPJ A1');
+            if (!authz.ok) {
+              sendJson(res, authz.statusCode, { error: authz.error });
+              return;
+            }
             const revoked = await revokeCertificateA1RlsPg(
               appPool,
               pgEmpresaId,
@@ -1617,6 +1666,11 @@ export function createFrotasServer(
           }
 
           if (method === 'PUT' && pathname === '/api/v1/alerts/config') {
+            const authz = requireAdmin(auth.role, 'alterar a configuracao do robo de alertas');
+            if (!authz.ok) {
+              sendJson(res, authz.statusCode, { error: authz.error });
+              return;
+            }
             const body = await readJsonBody<{
               enabled?: boolean;
               managerWhatsapp?: string | null;

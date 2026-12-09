@@ -64,14 +64,14 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v3.md](RELATORIO-GERENTE
 
 | ID | Achado | Tratado na fase |
 |---|---|---|
-| A-01 | Só uma rota confere papel | N1 |
-| A-02 | Sem tag; ~3.300 linhas não commitadas | N0 (D-22) |
-| A-03 | `clientIp` fora de escopo em `server.ts:561` | N0 confirma; N1 corrige |
-| A-04 | `fase15` e `fase16` fora do `pnpm test` | N0 |
+| A-01 | Só uma rota confere papel | **Resolvido na N1** (`authz-roles.ts`, 8 rotas sensíveis + `fase17`) |
+| A-02 | Sem tag; ~3.300 linhas não commitadas | **Resolvido na N0** (`1500510` + tag `v1.1-baseline-pre-nichos` no `origin`) |
+| A-03 | `clientIp` fora de escopo em `server.ts:561` | **Resolvido na N1** (`publicClientIp` em `/api/v1/public/m/:token/decide` + `fase17`) |
+| A-04 | `fase15` e `fase16` fora do `pnpm test` | **Resolvido na N0** (`package.json`) |
 | A-05 | Nenhum teste em PostgreSQL real | N2 |
 | A-06 | Sem executor nem reversão de migrations | N2 (D-23) |
 | A-07 | `onboard-tenant.mjs` quebrado | N6 |
-| A-08 | Erro de leitura vira `FROTA` | N1 |
+| A-08 | Erro de leitura vira `FROTA` | **Resolvido na N1** (`getCompanySettingsPg` propaga erro + `fase17`) |
 | A-09 | CNAE e UF com duas fontes | N2, N4 |
 | A-10 | Um único inquilino de demonstração | N6 |
 | A-11 | Protocolos RENAVE simulados sem aviso | N5 |

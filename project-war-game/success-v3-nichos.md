@@ -82,7 +82,7 @@ Para cada um dos três nichos, com uma empresa de demonstração:
 
 ### 3.6 Segurança e isolamento
 
-- [ ] `fase17`: toda rota sensível responde 403 a operador.
+- [x] `fase17`: toda rota sensível responde 403 a operador.
 - [ ] Teste em PostgreSQL real: todas as tabelas de `frotas` com RLS + FORCE; duas empresas não se enxergam nos campos novos.
 - [ ] `business_profile` nunca diverge dos nichos (restrição no banco e teste).
 - [ ] Migration 010 com reversão testada.

@@ -272,6 +272,9 @@ function createFullRlsMockPools() {
             const rows = savings.filter((s) => s.empresa_id === currentEmpresaId);
             return { rows, rowCount: rows.length };
           }
+          if (q.includes('FROM frotas.company_settings')) {
+            return { rows: [], rowCount: 0 };
+          }
           if (q.includes('FROM frotas.certificates_a1')) {
             return { rows: certs, rowCount: certs.length };
           }

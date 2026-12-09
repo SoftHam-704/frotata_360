@@ -325,6 +325,29 @@ export async function updateUserPg(
       );
     }
 
+    const currentRes = await client.query<{ role: UserRole; ativo: boolean }>(
+      'SELECT role, ativo FROM frotas.usuarios WHERE id = $1 LIMIT 1',
+      [userId],
+    );
+    if (currentRes.rows.length === 0) {
+      throw new Error('Usuario nao encontrado.');
+    }
+    const current = currentRes.rows[0];
+    if (current.role === 'ADMIN' && current.ativo && (input.role !== 'ADMIN' || !input.ativo)) {
+      const otherAdmins = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM frotas.usuarios
+          WHERE empresa_id = $1
+            AND role = 'ADMIN'
+            AND ativo = TRUE
+            AND id <> $2`,
+        [empresaId, userId],
+      );
+      if ((otherAdmins.rows[0]?.cnt ?? 0) === 0) {
+        throw new Error('Nao e permitido rebaixar ou inativar o ultimo administrador ativo da empresa.');
+      }
+    }
+
     if (input.senha && input.senha.trim()) {
       const senhaHash = hashPassword(input.senha);
       const res = await client.query<{ id: string }>(
@@ -409,6 +432,27 @@ export async function deleteUserPg(
     throw new Error('Nao e permitido excluir o proprio usuario autenticado.');
   }
   return withTenantContext(pool, empresaId, async (client) => {
+    const targetRes = await client.query<{ role: UserRole; ativo: boolean }>(
+      'SELECT role, ativo FROM frotas.usuarios WHERE id = $1 LIMIT 1',
+      [userId],
+    );
+    if (targetRes.rows.length === 0) {
+      throw new Error('Usuario nao encontrado.');
+    }
+    if (targetRes.rows[0].role === 'ADMIN' && targetRes.rows[0].ativo) {
+      const otherAdmins = await client.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt
+           FROM frotas.usuarios
+          WHERE empresa_id = $1
+            AND role = 'ADMIN'
+            AND ativo = TRUE
+            AND id <> $2`,
+        [empresaId, userId],
+      );
+      if ((otherAdmins.rows[0]?.cnt ?? 0) === 0) {
+        throw new Error('Nao e permitido excluir o ultimo administrador ativo da empresa.');
+      }
+    }
     await client.query('DELETE FROM frotas.refresh_tokens WHERE usuario_id = $1', [userId]);
     const res = await client.query<{ id: string }>(
       'DELETE FROM frotas.usuarios WHERE id = $1 RETURNING id',

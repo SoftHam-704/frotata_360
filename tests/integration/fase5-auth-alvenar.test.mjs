@@ -127,6 +127,9 @@ function createAuthTestPools() {
             if (u) u.ultimo_login_em = params[1];
             return { rows: [], rowCount: 1 };
           }
+          if (q.includes('FROM frotas.company_settings')) {
+            return { rows: [], rowCount: 0 };
+          }
           throw new Error(`Query nao suportada no pool auth: ${q}`);
         },
         release() {},
