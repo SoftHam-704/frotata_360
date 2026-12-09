@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  FileWarning,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -10,28 +11,54 @@ import {
   RefreshCw,
   Smartphone,
   Sun,
+  Truck,
+  UserRound,
+  Users,
   X,
 } from 'lucide-react';
-import { ControlTower } from './components/ControlTower';
+import { LoginBladeView } from './components/auth/LoginBladeView';
+import { ControlTower, type DashboardNavigateTarget } from './components/ControlTower';
 import { DesignSystemShowcase } from './components/DesignSystemShowcase';
 import { DriverZeroApp } from './components/DriverZeroApp';
 import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
-import { LoginScreen } from './components/LoginScreen';
+import { DriversCrud } from './components/crud/modules/DriversCrud';
+import { FinesCrud } from './components/crud/modules/FinesCrud';
+import { UsersCrud } from './components/crud/modules/UsersCrud';
+import { VehiclesCrud } from './components/crud/modules/VehiclesCrud';
 import { SoftHamLogo } from './components/ui/Primitives';
 import {
   confirmFineIndicationApi,
   contestFineIndicationApi,
   createDriverApi,
   createFineApi,
+  createUserApi,
   createVehicleApi,
+  deleteDriverApi,
+  deleteFineApi,
+  deleteUserApi,
+  deleteVehicleApi,
+  dispatchFineBatchApi,
   dispatchFineLinkApi,
   fetchControlTowerOverviewApi,
   fetchCurrentUserApi,
+  fetchUsersApi,
+  updateDriverApi,
+  updateFineApi,
+  updateUserApi,
+  updateVehicleApi,
+  type CompanyUserApiItem,
   type ControlTowerOverviewResponse,
   type LoginByNameResponse,
 } from './lib/apiClient';
 
-type ActiveView = 'control-tower' | 'driver-zero-app' | 'design-system';
+type ActiveView =
+  | 'control-tower'
+  | 'driver-zero-app'
+  | 'crud-vehicles'
+  | 'crud-drivers'
+  | 'crud-fines'
+  | 'crud-users'
+  | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
 const STORAGE_KEY_SESSION = 'softham_frotas360_session_v1';
@@ -57,6 +84,14 @@ function loadStoredSession(): LoginByNameResponse | null {
   return null;
 }
 
+interface SidebarNavItem {
+  id: ActiveView;
+  label: string;
+  caption: string;
+  icon: React.ReactNode;
+  counter?: string;
+}
+
 export default function App() {
   const [session, setSession] = useState<LoginByNameResponse | null>(loadStoredSession);
   const [activeView, setActiveView] = useState<ActiveView>('control-tower');
@@ -70,6 +105,7 @@ export default function App() {
     return 'dark';
   });
   const [overview, setOverview] = useState<ControlTowerOverviewResponse | null>(null);
+  const [users, setUsers] = useState<CompanyUserApiItem[]>([]);
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [overviewError, setOverviewError] = useState('');
   const [selectedInfractionId, setSelectedInfractionId] = useState<string>('');
@@ -77,24 +113,29 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [irisOpen, setIrisOpen] = useState(false);
 
-  const reloadOverview = useCallback(async (token: string) => {
+  const reloadAll = useCallback(async (token: string) => {
     setLoadingOverview(true);
     setOverviewError('');
     try {
-      const data = await fetchControlTowerOverviewApi(token);
-      setOverview(data);
+      const [ov, usrRes] = await Promise.all([
+        fetchControlTowerOverviewApi(token),
+        fetchUsersApi(token).catch(() => ({ items: [] as CompanyUserApiItem[] })),
+      ]);
+      setOverview(ov);
+      setUsers(usrRes.items);
       setElapsedSeconds(0);
       setSelectedInfractionId((prev) =>
-        data.infractions.some((i) => i.id === prev) ? prev : data.infractions[0]?.id ?? '',
+        ov.infractions.some((i) => i.id === prev) ? prev : ov.infractions[0]?.id ?? '',
       );
     } catch (err) {
-      setOverviewError(err instanceof Error ? err.message : 'Falha ao carregar dados do SaveInCloud.');
+      setOverviewError(
+        err instanceof Error ? err.message : 'Falha ao carregar dados do SaveInCloud.',
+      );
     } finally {
       setLoadingOverview(false);
     }
   }, []);
 
-  // Sync Tailwind .dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -109,18 +150,12 @@ export default function App() {
     }
   }, [theme]);
 
-  // Load live SaveInCloud Postgres overview when authenticated
   useEffect(() => {
     if (!session?.accessToken) {
       setOverview(null);
+      setUsers([]);
       return;
     }
-    void reloadOverview(session.accessToken);
-  }, [session?.accessToken, reloadOverview]);
-
-  // Validate hydrated session token against API (clear on 401/403)
-  useEffect(() => {
-    if (!session?.accessToken) return;
     let cancelled = false;
     fetchCurrentUserApi(session.accessToken).catch((err: unknown) => {
       if (cancelled) return;
@@ -134,10 +169,18 @@ export default function App() {
         setSession(null);
       }
     });
+    void reloadAll(session.accessToken);
     return () => {
       cancelled = true;
     };
-  }, [session?.accessToken]);
+  }, [session?.accessToken, reloadAll]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const handleLoginSuccess = (nextSession: LoginByNameResponse) => {
     try {
@@ -159,20 +202,18 @@ export default function App() {
     setSession(null);
   };
 
-  // Live 1-second clock for 72h urgency countdowns
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
   const infractions = overview?.infractions ?? [];
 
   const handleSendWhatsAppLink = async (infractionId: string) => {
     if (!session?.accessToken) return;
     await dispatchFineLinkApi(session.accessToken, infractionId);
-    await reloadOverview(session.accessToken);
+    await reloadAll(session.accessToken);
+  };
+
+  const handleBatchSendWhatsAppLinks = async (infractionIds: string[]) => {
+    if (!session?.accessToken || infractionIds.length === 0) return;
+    await dispatchFineBatchApi(session.accessToken, infractionIds);
+    await reloadAll(session.accessToken);
   };
 
   const handleOpenDriverFlow = (infractionId: string) => {
@@ -185,69 +226,30 @@ export default function App() {
   const handleConfirmIndication = async (infractionId: string, cpfLast4: string) => {
     if (!session?.accessToken) return;
     await confirmFineIndicationApi(session.accessToken, infractionId, cpfLast4);
-    await reloadOverview(session.accessToken);
+    await reloadAll(session.accessToken);
   };
 
   const handleContestInfraction = async (infractionId: string, reason: string) => {
     if (!session?.accessToken) return;
     await contestFineIndicationApi(session.accessToken, infractionId, reason);
-    await reloadOverview(session.accessToken);
+    await reloadAll(session.accessToken);
   };
 
-  const handleCreateVehicle = async (payload: {
-    plate: string;
-    renavam: string;
-    uf: string;
-    modelName: string;
-    crlvExpiresAt?: string;
-  }) => {
-    if (!session?.accessToken) return;
-    await createVehicleApi(session.accessToken, payload);
-    await reloadOverview(session.accessToken);
-  };
-
-  const handleCreateDriver = async (payload: {
-    name: string;
-    cpf: string;
-    cnhNumber: string;
-    cnhCategory: string;
-    cnhExpiresAt: string;
-    phoneWhatsapp?: string;
-  }) => {
-    if (!session?.accessToken) return;
-    await createDriverApi(session.accessToken, payload);
-    await reloadOverview(session.accessToken);
-  };
-
-  const handleCreateFine = async (payload: {
-    plate: string;
-    aitNumber: string;
-    issuingAgency?: string;
-    infractionCode?: string;
-    description: string;
-    originalAmountCents: number;
-    driverId?: string | null;
-  }) => {
-    if (!session?.accessToken) return;
-    await createFineApi(session.accessToken, payload);
-    await reloadOverview(session.accessToken);
+  const handleNavigateModule = (target: DashboardNavigateTarget) => {
+    setActiveView(target);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openUrgentCount = infractions.filter(
-    (i) => i.status === 'pending_driver' || i.status === 'link_sent'
+    (i) => i.status === 'pending_driver' || i.status === 'link_sent',
   ).length;
 
-  const navItems: {
-    id: ActiveView;
-    label: string;
-    caption: string;
-    icon: React.ReactNode;
-    counter?: string;
-  }[] = [
+  const executiveNavItems: SidebarNavItem[] = [
     {
       id: 'control-tower',
       label: 'Torre de Controle 360°',
-      caption: 'KPIs, Fila 72h & Ranking',
+      caption: 'KPIs, Fila 72h & Dossiê',
       icon: <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
       counter: openUrgentCount > 0 ? String(openUrgentCount).padStart(2, '0') : undefined,
     },
@@ -257,6 +259,40 @@ export default function App() {
       caption: 'PWA Motorista & CRLV-e',
       icon: <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
+  ];
+
+  const crudNavItems: SidebarNavItem[] = [
+    {
+      id: 'crud-vehicles',
+      label: 'Veículos',
+      caption: 'Frota Circulante & CRLV-e',
+      icon: <Truck className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      counter: overview ? String(overview.vehicles.length).padStart(2, '0') : undefined,
+    },
+    {
+      id: 'crud-drivers',
+      label: 'Motoristas',
+      caption: 'Condutores, CNH & Zero-App',
+      icon: <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      counter: overview ? String(overview.drivers.length).padStart(2, '0') : undefined,
+    },
+    {
+      id: 'crud-fines',
+      label: 'Multas / AITs',
+      caption: 'e-Frotas, SNE 40% & NIC',
+      icon: <FileWarning className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      counter: overview ? String(overview.infractions.length).padStart(2, '0') : undefined,
+    },
+    {
+      id: 'crud-users',
+      label: 'Usuários da Empresa',
+      caption: 'Acesso Padrão Alvenar',
+      icon: <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
+      counter: users.length > 0 ? String(users.length).padStart(2, '0') : undefined,
+    },
+  ];
+
+  const systemNavItems: SidebarNavItem[] = [
     {
       id: 'design-system',
       label: 'Design System Oficial',
@@ -265,16 +301,93 @@ export default function App() {
     },
   ];
 
-  const currentBreadcrumb = {
+  const currentBreadcrumb: Record<ActiveView, string> = {
     'control-tower': 'Torre de Controle 360°',
     'driver-zero-app': 'Fluxo Zero-App do Motorista',
+    'crud-vehicles': 'Cadastros · Veículos',
+    'crud-drivers': 'Cadastros · Motoristas',
+    'crud-fines': 'Cadastros · Multas / AITs',
+    'crud-users': 'Cadastros · Usuários da Empresa',
     'design-system': 'Design System Oficial',
-  }[activeView];
+  };
+
+  if (!session) {
+    return (
+      <LoginBladeView
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        onAuthenticated={handleLoginSuccess}
+      />
+    );
+  }
+
+  const companyCnpjDisplay =
+    overview?.company.cnpj || formatCnpjDisplay(session.user.cnpj) || '55.360.360/0001-96';
+
+  const renderNavGroup = (heading: string, items: SidebarNavItem[]) => (
+    <div className="flex flex-col gap-1">
+      <p className="px-3 pt-2 pb-1 font-data text-[10px] font-bold uppercase tracking-[0.12em] text-[var(--text-muted)]">
+        {heading}
+      </p>
+      {items.map((item) => {
+        const active = activeView === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => {
+              setActiveView(item.id);
+              setMobileMenuOpen(false);
+            }}
+            className={`relative w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+              active
+                ? 'text-[#FDFEFF]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)]/70 hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {active && (
+              <motion.span
+                layoutId="sidebar-active-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="absolute inset-0 rounded-xl bg-[#033744]/95 border border-[#68ACBF]/40 shadow-[0_8px_24px_-12px_rgba(4,124,148,0.65)]"
+              />
+            )}
+            <div className="relative z-10 flex items-center gap-3 min-w-0">
+              <span className={active ? 'text-[#68ACBF]' : 'text-[var(--text-muted)]'}>
+                {item.icon}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold truncate">{item.label}</p>
+                <p
+                  className={`text-[11px] truncate ${
+                    active ? 'text-[#9CB9C1]' : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  {item.caption}
+                </p>
+              </div>
+            </div>
+            {item.counter && (
+              <span
+                className={`relative z-10 font-data text-[11px] font-bold px-1.5 py-0.5 rounded ${
+                  active
+                    ? 'bg-[#047C94] text-[#FDFEFF]'
+                    : 'bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {item.counter}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
 
   const renderSidebarContent = () => (
-    <div className="flex flex-col h-full justify-between">
+    <div className="flex flex-col h-full justify-between overflow-y-auto">
       <div>
-        <div className="h-16 px-5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+        <div className="h-16 px-5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
           <SoftHamLogo />
           <button
             type="button"
@@ -286,75 +399,24 @@ export default function App() {
           </button>
         </div>
 
-        <nav aria-label="Navegação principal" className="p-3.5 flex flex-col gap-1.5">
-          {navItems.map((item) => {
-            const active = activeView === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setActiveView(item.id);
-                  setMobileMenuOpen(false);
-                }}
-                className={`relative w-full text-left px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                  active
-                    ? 'text-[#FDFEFF]'
-                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-surface-elevated)]/70 hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {active && (
-                  <motion.span
-                    layoutId="sidebar-active-pill"
-                    transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                    className="absolute inset-0 rounded-xl bg-[#033744]/95 border border-[#68ACBF]/40 shadow-[0_8px_24px_-12px_rgba(4,124,148,0.65)]"
-                  />
-                )}
-                <div className="relative z-10 flex items-center gap-3 min-w-0">
-                  <span className={active ? 'text-[#68ACBF]' : 'text-[var(--text-muted)]'}>
-                    {item.icon}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold truncate">{item.label}</p>
-                    <p
-                      className={`text-[11px] truncate ${
-                        active ? 'text-[#9CB9C1]' : 'text-[var(--text-muted)]'
-                      }`}
-                    >
-                      {item.caption}
-                    </p>
-                  </div>
-                </div>
-                {item.counter && (
-                  <span
-                    className={`relative z-10 font-data text-[11px] font-bold px-1.5 py-0.5 rounded ${
-                      active
-                        ? 'bg-[#047C94] text-[#FDFEFF]'
-                        : 'bg-[var(--status-warning-bg)] text-[var(--status-warning)]'
-                    }`}
-                  >
-                    {item.counter}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav aria-label="Navegação principal" className="p-3.5 flex flex-col gap-3">
+          {renderNavGroup('Operação Executiva', executiveNavItems)}
+          {renderNavGroup('Cadastros (2 Abas)', crudNavItems)}
+          {renderNavGroup('Sistema', systemNavItems)}
         </nav>
       </div>
 
       {/* Bottom Workspace Controls */}
-      <div className="p-4 border-t border-[var(--border-subtle)] flex flex-col gap-3">
+      <div className="p-4 border-t border-[var(--border-subtle)] flex flex-col gap-2.5 shrink-0">
         <div className="text-xs">
           <p className="font-bold text-[var(--text-primary)] truncate">
-            {overview?.company.name || session?.user.tenantName || 'SoftHam Frotas 360'}
+            {overview?.company.name || session.user.tenantName || 'SoftHam Frotas 360'}
           </p>
-          {(overview?.company.cnpj || session?.user.cnpj) && (
-            <p className="font-data text-[11px] text-[var(--text-muted)] mt-0.5">
-              CNPJ {overview?.company.cnpj || formatCnpjDisplay(session?.user.cnpj)}
-            </p>
-          )}
+          <p className="font-data text-[11px] text-[var(--text-muted)] mt-0.5">
+            CNPJ {companyCnpjDisplay}
+          </p>
           <p className="font-data text-[11px] text-[#047C94] dark:text-[#68ACBF] mt-0.5 truncate">
-            {session?.user.name} · {session?.user.role}
+            {session.user.name} · {session.user.role}
           </p>
           <p className="font-data text-[10px] text-[var(--status-regular)] mt-1">
             SaveInCloud RLS+FORCE · {overview?.auditCount ?? 0} WORM
@@ -363,11 +425,14 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => session?.accessToken && void reloadOverview(session.accessToken)}
+          onClick={() => void reloadAll(session.accessToken)}
           disabled={loadingOverview}
           className="w-full h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw
+            className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
           {loadingOverview ? 'Sincronizando...' : 'Atualizar dados (SaveInCloud)'}
         </button>
 
@@ -382,10 +447,6 @@ export default function App() {
       </div>
     </div>
   );
-
-  if (!session) {
-    return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
-  }
 
   return (
     <div className="min-h-screen softham-ambient-canvas text-[var(--text-primary)] flex">
@@ -421,7 +482,6 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Clean Single-Row Glass Top Bar */}
         <header className="h-16 px-4 sm:px-6 lg:px-8 glass-chrome border-b border-[var(--border-subtle)] sticky top-0 z-30 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -440,7 +500,7 @@ export default function App() {
                 /
               </span>
               <span className="font-bold text-[var(--text-primary)] truncate">
-                {currentBreadcrumb}
+                {currentBreadcrumb[activeView]}
               </span>
             </div>
           </div>
@@ -476,7 +536,6 @@ export default function App() {
           </div>
         </header>
 
-        {/* Viewport Container with Smooth View Transitions */}
         <main className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8">
           <AnimatePresence mode="wait">
             <motion.div
@@ -486,13 +545,15 @@ export default function App() {
               exit={{ opacity: 0, y: -6 }}
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
             >
-              {activeView === 'control-tower' && (
-                overviewError ? (
+              {activeView === 'control-tower' &&
+                (overviewError ? (
                   <div className="rounded-xl glass-surface p-6 text-center">
-                    <p className="text-sm font-bold text-[var(--status-critical)]">{overviewError}</p>
+                    <p className="text-sm font-bold text-[var(--status-critical)]">
+                      {overviewError}
+                    </p>
                     <button
                       type="button"
-                      onClick={() => void reloadOverview(session.accessToken)}
+                      onClick={() => void reloadAll(session.accessToken)}
                       className="mt-3 px-4 py-2 rounded-lg bg-[#047C94] text-[#FDFEFF] text-xs font-bold cursor-pointer"
                     >
                       Tentar novamente
@@ -511,16 +572,87 @@ export default function App() {
                     plateRankings={overview.plateRankings}
                     monthlyHistory={overview.monthlyHistory}
                     kpis={overview.kpis}
-                    vehicles={overview.vehicles}
-                    drivers={overview.drivers}
                     elapsedSeconds={elapsedSeconds}
                     onSendWhatsAppLink={handleSendWhatsAppLink}
+                    onBatchSendWhatsAppLinks={handleBatchSendWhatsAppLinks}
                     onOpenDriverFlow={handleOpenDriverFlow}
-                    onCreateVehicle={handleCreateVehicle}
-                    onCreateDriver={handleCreateDriver}
-                    onCreateFine={handleCreateFine}
+                    onNavigateModule={handleNavigateModule}
                   />
-                )
+                ))}
+
+              {activeView === 'crud-vehicles' && (
+                <VehiclesCrud
+                  companyCnpj={companyCnpjDisplay}
+                  vehicles={overview?.vehicles ?? []}
+                  onCreate={async (payload) => {
+                    await createVehicleApi(session.accessToken, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onUpdate={async (id, payload) => {
+                    await updateVehicleApi(session.accessToken, id, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onDelete={async (id) => {
+                    await deleteVehicleApi(session.accessToken, id);
+                    await reloadAll(session.accessToken);
+                  }}
+                />
+              )}
+
+              {activeView === 'crud-drivers' && (
+                <DriversCrud
+                  drivers={overview?.drivers ?? []}
+                  onCreate={async (payload) => {
+                    await createDriverApi(session.accessToken, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onUpdate={async (id, payload) => {
+                    await updateDriverApi(session.accessToken, id, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onDelete={async (id) => {
+                    await deleteDriverApi(session.accessToken, id);
+                    await reloadAll(session.accessToken);
+                  }}
+                />
+              )}
+
+              {activeView === 'crud-fines' && (
+                <FinesCrud
+                  infractions={infractions}
+                  drivers={overview?.drivers ?? []}
+                  onCreate={async (payload) => {
+                    await createFineApi(session.accessToken, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onUpdate={async (id, payload) => {
+                    await updateFineApi(session.accessToken, id, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onDelete={async (id) => {
+                    await deleteFineApi(session.accessToken, id);
+                    await reloadAll(session.accessToken);
+                  }}
+                />
+              )}
+
+              {activeView === 'crud-users' && (
+                <UsersCrud
+                  companyCnpj={companyCnpjDisplay}
+                  users={users}
+                  onCreate={async (payload) => {
+                    await createUserApi(session.accessToken, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onUpdate={async (id, payload) => {
+                    await updateUserApi(session.accessToken, id, payload);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onDelete={async (id) => {
+                    await deleteUserApi(session.accessToken, id);
+                    await reloadAll(session.accessToken);
+                  }}
+                />
               )}
 
               {activeView === 'driver-zero-app' && (

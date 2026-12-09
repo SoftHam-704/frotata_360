@@ -27,8 +27,13 @@ import { getClockHealthSummary } from './infra/ntp-health.ts';
 import { askIrisPhaseA, getIrisPhaseAHealth } from './infra/iris-phase-a.ts';
 import {
   AuthServiceError,
+  changePasswordPg,
+  createUserPg,
+  deleteUserPg,
+  listUsersPg,
   loginByCnpjAndNamePg,
   normalizeLoginPart,
+  updateUserPg,
 } from './infra/auth-service.ts';
 import {
   confirmDriverNominationPg,
@@ -36,8 +41,14 @@ import {
   createDriverPg,
   createFinePg,
   createVehiclePg,
+  deleteDriverPg,
+  deleteFinePg,
+  deleteVehiclePg,
   dispatchZeroAppLinkPg,
   getControlTowerOverviewPg,
+  updateDriverPg,
+  updateFinePg,
+  updateVehiclePg,
 } from './infra/control-tower-pg.ts';
 import { TenantAccessError, withTenantContext, type PgPoolLike } from './infra/tenant-schema.ts';
 
@@ -583,6 +594,205 @@ export function createFrotasServer(
             return;
           }
 
+          const vehicleIdMatch = pathname.match(/^\/api\/v1\/vehicles\/([^/]+)$/);
+          if (method === 'PUT' && vehicleIdMatch) {
+            const body = await readJsonBody<{
+              plate?: string;
+              renavam?: string;
+              uf?: BrazilianUf;
+              modelName?: string;
+              crlvExpiresAt?: string | null;
+              hasActiveGravame?: boolean;
+              status?: 'ACTIVE' | 'MAINTENANCE' | 'DEMOBILIZING' | 'INACTIVE';
+            }>(req);
+            if (!body.plate || !body.renavam || !body.uf) {
+              sendJson(res, 400, { error: 'Campos obrigatorios: plate, renavam e uf.' });
+              return;
+            }
+            const updated = await updateVehiclePg(appPool, pgEmpresaId, auth.sub, vehicleIdMatch[1], {
+              plate: body.plate,
+              renavam: body.renavam,
+              uf: body.uf,
+              modelName: body.modelName,
+              crlvExpiresAt: body.crlvExpiresAt,
+              hasActiveGravame: body.hasActiveGravame,
+              status: body.status,
+            });
+            sendJson(res, 200, updated);
+            return;
+          }
+
+          if (method === 'DELETE' && vehicleIdMatch) {
+            const deleted = await deleteVehiclePg(appPool, pgEmpresaId, auth.sub, vehicleIdMatch[1]);
+            sendJson(res, 200, deleted);
+            return;
+          }
+
+          const driverIdMatch = pathname.match(/^\/api\/v1\/drivers\/([^/]+)$/);
+          if (method === 'PUT' && driverIdMatch) {
+            const body = await readJsonBody<{
+              name?: string;
+              cpf?: string;
+              cnhNumber?: string;
+              cnhCategory?: string;
+              cnhExpiresAt?: string;
+              phoneWhatsapp?: string;
+              status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
+            }>(req);
+            if (!body.name || !body.cpf || !body.cnhNumber || !body.cnhExpiresAt) {
+              sendJson(res, 400, {
+                error: 'Campos obrigatorios: name, cpf, cnhNumber e cnhExpiresAt.',
+              });
+              return;
+            }
+            const updated = await updateDriverPg(appPool, pgEmpresaId, auth.sub, driverIdMatch[1], {
+              name: body.name,
+              cpf: body.cpf,
+              cnhNumber: body.cnhNumber,
+              cnhCategory: body.cnhCategory,
+              cnhExpiresAt: body.cnhExpiresAt,
+              phoneWhatsapp: body.phoneWhatsapp,
+              status: body.status,
+            });
+            sendJson(res, 200, updated);
+            return;
+          }
+
+          if (method === 'DELETE' && driverIdMatch) {
+            const deleted = await deleteDriverPg(appPool, pgEmpresaId, auth.sub, driverIdMatch[1]);
+            sendJson(res, 200, deleted);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/fines/dispatch-batch') {
+            const body = await readJsonBody<{ fineIds?: string[] }>(req);
+            const ids = Array.isArray(body.fineIds) ? body.fineIds : [];
+            const results = [];
+            for (const fid of ids) {
+              results.push(await dispatchZeroAppLinkPg(appPool, pgEmpresaId, auth.sub, fid));
+            }
+            sendJson(res, 200, { dispatchedCount: results.length, items: results });
+            return;
+          }
+
+          const fineIdMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)$/);
+          if (method === 'PUT' && fineIdMatch) {
+            const body = await readJsonBody<{
+              plate?: string;
+              aitNumber?: string;
+              issuingAgency?: string;
+              infractionCode?: string;
+              description?: string;
+              originalAmountCents?: number;
+              sneEligible?: boolean;
+              driverIdDeadlineIso?: string;
+              driverId?: string | null;
+              status?: string;
+            }>(req);
+            if (!body.plate || !body.aitNumber || !body.description || body.originalAmountCents === undefined) {
+              sendJson(res, 400, {
+                error: 'Campos obrigatorios: plate, aitNumber, description e originalAmountCents.',
+              });
+              return;
+            }
+            const updated = await updateFinePg(appPool, pgEmpresaId, auth.sub, fineIdMatch[1], {
+              plate: body.plate,
+              aitNumber: body.aitNumber,
+              issuingAgency: body.issuingAgency,
+              infractionCode: body.infractionCode,
+              description: body.description,
+              originalAmountCents: Number(body.originalAmountCents),
+              sneEligible: body.sneEligible,
+              driverIdDeadlineIso: body.driverIdDeadlineIso,
+              driverId: body.driverId,
+              status: body.status,
+            });
+            sendJson(res, 200, updated);
+            return;
+          }
+
+          if (method === 'DELETE' && fineIdMatch) {
+            const deleted = await deleteFinePg(appPool, pgEmpresaId, auth.sub, fineIdMatch[1]);
+            sendJson(res, 200, deleted);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/users') {
+            const items = await listUsersPg(appPool, pgEmpresaId);
+            sendJson(res, 200, { items });
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/users') {
+            const body = await readJsonBody<{
+              nome?: string;
+              sobrenome?: string;
+              email?: string | null;
+              senha?: string;
+              role?: 'ADMIN' | 'FLEET_MANAGER' | 'OPERATOR';
+              deveTrocarSenha?: boolean;
+            }>(req);
+            if (!body.nome || !body.sobrenome || !body.senha) {
+              sendJson(res, 400, { error: 'Informe nome, sobrenome e senha.' });
+              return;
+            }
+            const created = await createUserPg(appPool, pgEmpresaId, {
+              nome: body.nome,
+              sobrenome: body.sobrenome,
+              email: body.email,
+              senha: body.senha,
+              role: body.role ?? 'OPERATOR',
+              deveTrocarSenha: body.deveTrocarSenha ?? true,
+            });
+            sendJson(res, 201, created);
+            return;
+          }
+
+          const userIdMatch = pathname.match(/^\/api\/v1\/users\/([^/]+)$/);
+          if (method === 'PUT' && userIdMatch) {
+            const body = await readJsonBody<{
+              nome?: string;
+              sobrenome?: string;
+              email?: string | null;
+              role?: 'ADMIN' | 'FLEET_MANAGER' | 'OPERATOR';
+              deveTrocarSenha?: boolean;
+              ativo?: boolean;
+              senha?: string;
+            }>(req);
+            if (!body.nome || !body.sobrenome) {
+              sendJson(res, 400, { error: 'Informe nome e sobrenome.' });
+              return;
+            }
+            const updated = await updateUserPg(appPool, pgEmpresaId, userIdMatch[1], {
+              nome: body.nome,
+              sobrenome: body.sobrenome,
+              email: body.email,
+              role: body.role ?? 'OPERATOR',
+              deveTrocarSenha: Boolean(body.deveTrocarSenha),
+              ativo: body.ativo !== false,
+              senha: body.senha,
+            });
+            sendJson(res, 200, updated);
+            return;
+          }
+
+          if (method === 'DELETE' && userIdMatch) {
+            const deleted = await deleteUserPg(appPool, pgEmpresaId, userIdMatch[1], auth.sub);
+            sendJson(res, 200, deleted);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/auth/change-password') {
+            const body = await readJsonBody<{ newPassword?: string }>(req);
+            if (!body.newPassword) {
+              sendJson(res, 400, { error: 'Informe a nova senha.' });
+              return;
+            }
+            const result = await changePasswordPg(appPool, pgEmpresaId, auth.sub, body.newPassword);
+            sendJson(res, 200, result);
+            return;
+          }
+
           if (method === 'GET' && pathname === '/api/v1/audit/events') {
             const items = await withTenantContext(appPool, pgEmpresaId, async (client) => {
               const r = await client.query(
@@ -1017,18 +1227,28 @@ export function createFrotasServer(
 
       sendJson(res, 404, { error: 'Recurso nao encontrado.' });
     } catch (err) {
+      if (err instanceof AuthServiceError) {
+        const status = err.code === 'DUPLICATE_USER_NAME' ? 409 : 422;
+        sendJson(res, status, { error: err.message, code: err.code });
+        return;
+      }
       const pgCode = (err as { code?: string } | null)?.code;
       const message = err instanceof Error ? err.message : 'Erro interno inesperado.';
       const status =
-        pgCode === '23505'
+        pgCode === '23505' || pgCode === '23503'
           ? 409
-          : /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori|nao conferem|cadastre ao menos/i.test(
+          : /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori|nao conferem|cadastre ao menos|nao e permitido|pelo menos 6/i.test(
                 message,
               )
             ? 422
             : 500;
       sendJson(res, status, {
-        error: pgCode === '23505' ? 'Registro duplicado (placa, RENAVAM, CPF ou AIT ja cadastrado).' : message,
+        error:
+          pgCode === '23505'
+            ? 'Registro duplicado (placa, RENAVAM, CPF ou AIT ja cadastrado).'
+            : pgCode === '23503'
+              ? 'Registro possui vinculos de auditoria/termos ativos. Inative-o em vez de excluir.'
+              : message,
       });
     }
   });

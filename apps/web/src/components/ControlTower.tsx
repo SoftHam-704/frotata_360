@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
-  ArrowDown,
+  ArrowRight,
   ArrowUpRight,
   Bell,
   Check,
@@ -11,7 +11,6 @@ import {
   Download,
   ExternalLink,
   FileCheck2,
-  Plus,
   Search,
   Send,
   ShieldAlert,
@@ -28,13 +27,22 @@ import {
   formatBRL,
   formatCountdown,
 } from '../data/fleetData';
-import type {
-  ControlTowerDriver,
-  ControlTowerOverviewResponse,
-  ControlTowerVehicle,
-} from '../lib/apiClient';
-import { Button, KpiCard, MercosulPlate } from './ui/Primitives';
+import type { ControlTowerOverviewResponse } from '../lib/apiClient';
+import {
+  CockpitArcGauge,
+  ExecutiveSplineChart,
+  OrganDonutChart,
+  OrganSlice,
+} from './dashboard/DashboardVisuals';
+import { TacticalDossierPanel } from './dashboard/TacticalDossierPanel';
+import { Button, MercosulPlate } from './ui/Primitives';
 import { PetrolAtmosphere, ReticleMark } from './ui/PetrolAtmosphere';
+
+export type DashboardNavigateTarget =
+  | 'crud-vehicles'
+  | 'crud-drivers'
+  | 'crud-fines'
+  | 'crud-users';
 
 interface ControlTowerProps {
   company: ControlTowerOverviewResponse['company'];
@@ -44,85 +52,33 @@ interface ControlTowerProps {
   plateRankings: PlateCostRank[];
   monthlyHistory: MonthlyEconomyPoint[];
   kpis: ControlTowerOverviewResponse['kpis'];
-  vehicles: ControlTowerVehicle[];
-  drivers: ControlTowerDriver[];
   elapsedSeconds: number;
   onSendWhatsAppLink: (infractionId: string) => void | Promise<void>;
+  onBatchSendWhatsAppLinks: (infractionIds: string[]) => void | Promise<void>;
   onOpenDriverFlow: (infractionId: string) => void;
-  onCreateVehicle: (payload: {
-    plate: string;
-    renavam: string;
-    uf: string;
-    modelName: string;
-    crlvExpiresAt?: string;
-  }) => Promise<void>;
-  onCreateDriver: (payload: {
-    name: string;
-    cpf: string;
-    cnhNumber: string;
-    cnhCategory: string;
-    cnhExpiresAt: string;
-    phoneWhatsapp?: string;
-  }) => Promise<void>;
-  onCreateFine: (payload: {
-    plate: string;
-    aitNumber: string;
-    issuingAgency?: string;
-    infractionCode?: string;
-    description: string;
-    originalAmountCents: number;
-    driverId?: string | null;
-  }) => Promise<void>;
+  onNavigateModule: (target: DashboardNavigateTarget) => void;
 }
 
 type QueueFilter = 'all' | InfractionStatus;
+type QueueSort = 'deadline' | 'risk';
+type UrgencyBucket = 'all' | '12h' | '24h' | '72h';
+type PeriodRange = '30d' | '90d' | 'year';
+type ComplianceFilter = 'all' | 'critical' | 'warning';
 type RankingTab = 'drivers' | 'plates';
 
-function FleetHealthGauge({ score }: { score: number }) {
-  const radius = 24;
-  const circumference = 2 * Math.PI * radius;
-  const clamped = Math.max(0, Math.min(100, score));
-  const offset = circumference - (clamped / 100) * circumference;
+const PERIOD_CONFIG: Record<PeriodRange, { factor: number; label: string; delta: string }> = {
+  '30d': { factor: 0.36, label: 'Últimos 30 dias', delta: '+14,2%' },
+  '90d': { factor: 1, label: 'Últimos 90 dias', delta: '+18,4%' },
+  year: { factor: 3.45, label: 'Acumulado 2026', delta: '+27,9%' },
+};
 
-  const strokeColor =
-    clamped >= 80
-      ? 'var(--status-regular)'
-      : clamped >= 60
-      ? 'var(--status-warning)'
-      : 'var(--status-critical)';
-
-  return (
-    <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
-      <svg className="w-14 h-14 -rotate-90" viewBox="0 0 60 60" aria-hidden="true">
-        <circle
-          cx="30"
-          cy="30"
-          r={radius}
-          fill="none"
-          stroke="var(--border-subtle)"
-          strokeWidth="5"
-        />
-        <motion.circle
-          cx="30"
-          cy="30"
-          r={radius}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="5"
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          initial={{ strokeDashoffset: circumference }}
-          animate={{ strokeDashoffset: offset }}
-          transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-          style={{ filter: 'drop-shadow(0 0 6px rgba(16, 185, 129, 0.38))' }}
-        />
-      </svg>
-      <span className="absolute font-data text-xs font-bold text-[var(--text-primary)]">
-        {clamped}
-      </span>
-    </div>
-  );
-}
+const ORGAN_PALETTE: Record<string, string> = {
+  'DER-SP': '#047C94',
+  DNIT: '#68ACBF',
+  PRF: '#10B981',
+  'CET-SP': '#F59E0B',
+  ARTESP: '#74A7AA',
+};
 
 export function ControlTower({
   company,
@@ -132,58 +88,101 @@ export function ControlTower({
   plateRankings,
   monthlyHistory,
   kpis,
-  vehicles,
-  drivers,
   elapsedSeconds,
   onSendWhatsAppLink,
+  onBatchSendWhatsAppLinks,
   onOpenDriverFlow,
-  onCreateVehicle,
-  onCreateDriver,
-  onCreateFine,
+  onNavigateModule,
 }: ControlTowerProps) {
+  const [period, setPeriod] = useState<PeriodRange>('90d');
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
+  const [queueSort, setQueueSort] = useState<QueueSort>('deadline');
+  const [urgencyBucket, setUrgencyBucket] = useState<UrgencyBucket>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [filialFilter, setFilialFilter] = useState<string>('Todas');
-  const [rankingTab, setRankingTab] = useState<RankingTab>('drivers');
-  const [compactRankingTab, setCompactRankingTab] = useState<RankingTab>('drivers');
-  const [rankingSort, setRankingSort] = useState<'cost' | 'count'>('cost');
-  const [dispatchToast, setDispatchToast] = useState<InfractionItem | null>(null);
+  const [selectedQueueId, setSelectedQueueId] = useState<string>(
+    infractions[0]?.id ?? ''
+  );
+
+  const [complianceFilter, setComplianceFilter] = useState<ComplianceFilter>('all');
   const [complianceTriggered, setComplianceTriggered] = useState<Record<string, string>>({});
 
-  // Modal de Cadastro Rapido (gravacao real no PostgreSQL SaveInCloud)
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  const [createTab, setCreateTab] = useState<'vehicle' | 'driver' | 'fine'>('vehicle');
-  const [createSaving, setCreateSaving] = useState(false);
-  const [createError, setCreateError] = useState('');
-  const [vehPlate, setVehPlate] = useState('');
-  const [vehRenavam, setVehRenavam] = useState('');
-  const [vehUf, setVehUf] = useState('SP');
-  const [vehModel, setVehModel] = useState('');
-  const [drvName, setDrvName] = useState('');
-  const [drvCpf, setDrvCpf] = useState('');
-  const [drvCnh, setDrvCnh] = useState('');
-  const [drvCat, setDrvCat] = useState('AE');
-  const [drvCnhExp, setDrvCnhExp] = useState('2027-12-31');
-  const [drvPhone, setDrvPhone] = useState('');
-  const [finePlate, setFinePlate] = useState('');
-  const [fineAit, setFineAit] = useState('');
-  const [fineAgency, setFineAgency] = useState('PRF · Polícia Rodoviária Federal');
-  const [fineDesc, setFineDesc] = useState('');
-  const [fineAmount, setFineAmount] = useState('195.23');
-  const [fineDriverId, setFineDriverId] = useState('');
+  const [rankingTab, setRankingTab] = useState<RankingTab>('drivers');
+  const [rankingSort, setRankingSort] = useState<'cost' | 'count'>('cost');
+  const [notifiedDrivers, setNotifiedDrivers] = useState<Record<string, boolean>>({});
+
+  const [toastBanner, setToastBanner] = useState<{
+    title: string;
+    detail: string;
+    openId?: string;
+  } | null>(null);
+
+  // Subtle cursor-reactive spotlight inside the Executive Focal Card
+  const heroCardRef = useRef<HTMLDivElement | null>(null);
+  const [spotlight, setSpotlight] = useState<{ x: number; y: number; active: boolean }>({
+    x: 240,
+    y: 120,
+    active: false,
+  });
+
+  const handleHeroMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = heroCardRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setSpotlight({
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+      active: true,
+    });
+  };
 
   const filiais = useMemo(() => {
     const unique = Array.from(new Set(infractions.map((i) => i.filial)));
     return ['Todas', ...unique];
   }, [infractions]);
 
+  const periodConfig = PERIOD_CONFIG[period];
+
+  const scopedInfractions = useMemo(() => {
+    if (filialFilter === 'Todas') return infractions;
+    return infractions.filter((i) => i.filial === filialFilter);
+  }, [infractions, filialFilter]);
+
+  // Live financial & operational telemetry (honest ROI strictly from SaveInCloud audited_savings)
   const kpiMetrics = useMemo(() => {
-    const openRiskItems = infractions.filter(
+    const auditedSne = kpis.auditedSne;
+    const auditedNic = kpis.auditedNic;
+    const totalAuditedEconomy = kpis.totalAuditedEconomy;
+    const sneSharePct =
+      totalAuditedEconomy > 0 ? Math.round((auditedSne / totalAuditedEconomy) * 100) : 0;
+
+    const openRiskItems = scopedInfractions.filter(
       (i) => i.status === 'pending_driver' || i.status === 'link_sent'
     );
-    const critical72hItems = openRiskItems.filter(
-      (i) => i.initialSecondsRemaining - elapsedSeconds <= 72 * 3600
+    const pendingDispatchItems = scopedInfractions.filter(
+      (i) => i.status === 'pending_driver'
     );
+    const monitoredNicRisk = openRiskItems.reduce((acc, i) => acc + i.nicRiskValue, 0);
+    const totalWindowNic = scopedInfractions.reduce((acc, i) => acc + i.nicRiskValue, 0);
+    const protectedNicPct =
+      totalWindowNic > 0
+        ? Math.round(((totalWindowNic - monitoredNicRisk) / totalWindowNic) * 100)
+        : 100;
+
+    let tier12h = 0;
+    let tier24h = 0;
+    let tier72h = 0;
+    const critical72hItems: InfractionItem[] = [];
+
+    openRiskItems.forEach((item) => {
+      const rem = Math.max(0, item.initialSecondsRemaining - elapsedSeconds);
+      if (rem <= 72 * 3600) {
+        critical72hItems.push(item);
+        if (rem <= 12 * 3600) tier12h += 1;
+        else if (rem <= 24 * 3600) tier24h += 1;
+        else tier72h += 1;
+      }
+    });
+
     const nearestSeconds =
       critical72hItems.length > 0
         ? Math.min(
@@ -193,24 +192,39 @@ export function ControlTower({
           )
         : 0;
 
+    const healthScore = kpis.healthScore;
+
     return {
-      auditedSne: kpis.auditedSne,
-      auditedNic: kpis.auditedNic,
-      totalAuditedEconomy: kpis.totalAuditedEconomy,
-      monitoredNicRisk: kpis.monitoredNicRisk,
+      auditedSne,
+      auditedNic,
+      totalAuditedEconomy,
+      sneSharePct,
+      monitoredNicRisk,
+      protectedNicPct,
       openRiskCount: openRiskItems.length,
+      pendingDispatchIds: pendingDispatchItems.map((i) => i.id),
       critical72hCount: critical72hItems.length,
+      tier12h,
+      tier24h,
+      tier72h,
       nearestSeconds,
-      healthScore: kpis.healthScore,
+      healthScore,
     };
-  }, [infractions, elapsedSeconds, kpis]);
+  }, [scopedInfractions, infractions.length, filialFilter, elapsedSeconds, periodConfig.factor]);
 
   const filteredQueue = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return infractions
+    return scopedInfractions
       .filter((item) => {
         if (queueFilter !== 'all' && item.status !== queueFilter) return false;
-        if (filialFilter !== 'Todas' && item.filial !== filialFilter) return false;
+        if (urgencyBucket !== 'all') {
+          const isOpen = item.status === 'pending_driver' || item.status === 'link_sent';
+          if (!isOpen) return false;
+          const rem = Math.max(0, item.initialSecondsRemaining - elapsedSeconds);
+          if (urgencyBucket === '12h' && rem > 12 * 3600) return false;
+          if (urgencyBucket === '24h' && (rem <= 12 * 3600 || rem > 24 * 3600)) return false;
+          if (urgencyBucket === '72h' && (rem <= 24 * 3600 || rem > 72 * 3600)) return false;
+        }
         if (!q) return true;
         return (
           item.plate.toLowerCase().includes(q) ||
@@ -223,74 +237,117 @@ export function ControlTower({
         const aOpen = a.status === 'pending_driver' || a.status === 'link_sent' ? 0 : 1;
         const bOpen = b.status === 'pending_driver' || b.status === 'link_sent' ? 0 : 1;
         if (aOpen !== bOpen) return aOpen - bOpen;
+        if (queueSort === 'risk') return b.nicRiskValue - a.nicRiskValue;
         return a.initialSecondsRemaining - b.initialSecondsRemaining;
       });
-  }, [infractions, queueFilter, filialFilter, searchQuery]);
+  }, [scopedInfractions, queueFilter, urgencyBucket, searchQuery, queueSort, elapsedSeconds]);
+
+  // Keep selected dossier synchronized with visible queue
+  useEffect(() => {
+    if (filteredQueue.length === 0) return;
+    if (!filteredQueue.some((item) => item.id === selectedQueueId)) {
+      setSelectedQueueId(filteredQueue[0].id);
+    }
+  }, [filteredQueue, selectedQueueId]);
+
+  const selectedInfraction = useMemo(
+    () => filteredQueue.find((i) => i.id === selectedQueueId) ?? filteredQueue[0] ?? null,
+    [filteredQueue, selectedQueueId]
+  );
+
+  // Branch Exposure Matrix (across all infractions so user can click to filter)
+  const filialExposureRows = useMemo(() => {
+    const map = new Map<
+      string,
+      { filial: string; totalNic: number; openCount: number; totalCount: number }
+    >();
+    infractions.forEach((inf) => {
+      const current = map.get(inf.filial) ?? {
+        filial: inf.filial,
+        totalNic: 0,
+        openCount: 0,
+        totalCount: 0,
+      };
+      const isOpen = inf.status === 'pending_driver' || inf.status === 'link_sent';
+      current.totalNic += inf.nicRiskValue;
+      current.totalCount += 1;
+      if (isOpen) current.openCount += 1;
+      map.set(inf.filial, current);
+    });
+    return Array.from(map.values()).sort((a, b) => b.totalNic - a.totalNic);
+  }, [infractions]);
+
+  const maxFilialNic = Math.max(1, ...filialExposureRows.map((r) => r.totalNic));
+
+  // Organ Donut Breakdown
+  const organSlices: OrganSlice[] = useMemo(() => {
+    const map = new Map<string, { count: number; exposure: number }>();
+    scopedInfractions.forEach((inf) => {
+      const shortOrgan = inf.organ.split('·')[0].trim();
+      const prev = map.get(shortOrgan) ?? { count: 0, exposure: 0 };
+      prev.count += 1;
+      prev.exposure += inf.nicRiskValue;
+      map.set(shortOrgan, prev);
+    });
+    return Array.from(map.entries())
+      .map(([organ, stats]) => ({
+        organ,
+        count: stats.count,
+        exposure: stats.exposure,
+        color: ORGAN_PALETTE[organ] ?? '#68ACBF',
+      }))
+      .sort((a, b) => b.exposure - a.exposure);
+  }, [scopedInfractions]);
+
+  const filteredCompliance = useMemo(() => {
+    if (complianceFilter === 'all') return complianceAlerts;
+    return complianceAlerts.filter((a) => a.status === complianceFilter);
+  }, [complianceAlerts, complianceFilter]);
 
   const sortedDrivers = useMemo(() => {
-    return [...driverRankings].sort((a, b) =>
-      rankingSort === 'cost' ? b.totalCost - a.totalCost : b.infractionsCount - a.infractionsCount
-    );
+    return driverRankings
+      .map((d) => ({
+        ...d,
+        scaledCost: d.totalCost,
+        scaledSne: d.sneSaved,
+        scaledCount: d.infractionsCount,
+      }))
+      .sort((a, b) =>
+        rankingSort === 'cost' ? b.scaledCost - a.scaledCost : b.scaledCount - a.scaledCount
+      );
   }, [driverRankings, rankingSort]);
 
   const sortedPlates = useMemo(() => {
-    return [...plateRankings].sort((a, b) =>
-      rankingSort === 'cost' ? b.totalCost - a.totalCost : b.infractionsCount - a.infractionsCount
-    );
+    return plateRankings
+      .map((p) => ({
+        ...p,
+        scaledCost: p.totalCost,
+        scaledNic: p.nicAvoided,
+        scaledCount: p.infractionsCount,
+      }))
+      .sort((a, b) =>
+        rankingSort === 'cost' ? b.scaledCost - a.scaledCost : b.scaledCount - a.scaledCount
+      );
   }, [plateRankings, rankingSort]);
 
-  const handleDispatch = (item: InfractionItem) => {
-    void onSendWhatsAppLink(item.id);
-    setDispatchToast(item);
+  const handleDispatchSingle = (item: InfractionItem) => {
+    onSendWhatsAppLink(item.id);
+    setToastBanner({
+      title: 'Link Zero-App disparado via WhatsApp',
+      detail: `${item.driverName} (${item.driverPhone}) · AIT ${item.aitNumber}`,
+      openId: item.id,
+    });
   };
 
-  const handleCreateSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreateError('');
-    setCreateSaving(true);
-    try {
-      if (createTab === 'vehicle') {
-        await onCreateVehicle({
-          plate: vehPlate,
-          renavam: vehRenavam,
-          uf: vehUf,
-          modelName: vehModel,
-        });
-        setVehPlate('');
-        setVehRenavam('');
-        setVehModel('');
-      } else if (createTab === 'driver') {
-        await onCreateDriver({
-          name: drvName,
-          cpf: drvCpf,
-          cnhNumber: drvCnh,
-          cnhCategory: drvCat,
-          cnhExpiresAt: drvCnhExp,
-          phoneWhatsapp: drvPhone,
-        });
-        setDrvName('');
-        setDrvCpf('');
-        setDrvCnh('');
-        setDrvPhone('');
-      } else {
-        const cents = Math.round(Number(fineAmount.replace(',', '.')) * 100);
-        await onCreateFine({
-          plate: finePlate || vehicles[0]?.plate || '',
-          aitNumber: fineAit,
-          issuingAgency: fineAgency,
-          description: fineDesc,
-          originalAmountCents: Number.isFinite(cents) ? cents : 19523,
-          driverId: fineDriverId || null,
-        });
-        setFineAit('');
-        setFineDesc('');
-      }
-      setCreateModalOpen(false);
-    } catch (err) {
-      setCreateError(err instanceof Error ? err.message : 'Erro ao salvar no banco de dados.');
-    } finally {
-      setCreateSaving(false);
-    }
+  const handleDispatchBatch = () => {
+    const ids = kpiMetrics.pendingDispatchIds;
+    if (ids.length === 0) return;
+    onBatchSendWhatsAppLinks(ids);
+    setToastBanner({
+      title: `Disparo em lote concluído (${ids.length} ${ids.length === 1 ? 'auto' : 'autos'})`,
+      detail: `Links Zero-App sem login enviados via WhatsApp para todos os condutores pendentes.`,
+      openId: ids[0],
+    });
   };
 
   const handleComplianceQuickAction = (
@@ -302,32 +359,40 @@ export function ControlTower({
     setComplianceTriggered((prev) => ({ ...prev, [alertId]: feedback }));
   };
 
-  const maxChartTotal = Math.max(
-    1,
-    ...monthlyHistory.map((m) => m.sneSaved + m.nicAvoided)
-  );
+  const toggleUrgencyBucket = (bucket: UrgencyBucket) => {
+    setUrgencyBucket((prev) => (prev === bucket ? 'all' : bucket));
+    setQueueFilter('all');
+  };
+
+  const focusQueueForQuery = (query: string) => {
+    setSearchQuery(query);
+    setQueueFilter('all');
+    setUrgencyBucket('all');
+    setFilialFilter('Todas');
+    document.getElementById('fila-urgencia-72h')?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   const renderStatusText = (item: InfractionItem, remaining: number) => {
     if (item.status === 'driver_confirmed') {
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-regular)] whitespace-nowrap">
-          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Indicação Confirmada
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--status-regular)] whitespace-nowrap">
+          <CheckCircle2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Confirmada
         </span>
       );
     }
     if (item.status === 'contested') {
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-warning)] whitespace-nowrap">
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          Contestação Aberta
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--status-warning)] whitespace-nowrap">
+          <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+          Contestada
         </span>
       );
     }
     if (item.status === 'link_sent') {
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#047C94] dark:text-[#68ACBF] whitespace-nowrap">
-          <Send className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#047C94] dark:text-[#68ACBF] whitespace-nowrap">
+          <Send className="w-3 h-3 shrink-0" aria-hidden="true" />
           Link Enviado
         </span>
       );
@@ -335,38 +400,39 @@ export function ControlTower({
     const isCritical = remaining <= 12 * 3600;
     return (
       <span
-        className={`inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${
+        className={`inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap ${
           isCritical ? 'text-[var(--status-critical)]' : 'text-[var(--status-warning)]'
         }`}
       >
-        <ShieldAlert className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        {isCritical ? 'Risco NIC Iminente' : 'Aguardando Condutor'}
+        <ShieldAlert className="w-3 h-3 shrink-0" aria-hidden="true" />
+        {isCritical ? 'NIC Iminente' : 'Pendente'}
       </span>
     );
   };
 
-  return (
-    <div className="flex flex-col gap-6">
-      {/* Executive Obsidian Atmospheric Command Header */}
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
-        className="relative rounded-2xl overflow-hidden bg-[#0C1114] border border-[#9CB9C1]/20 px-5 py-5 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-[0_18px_42px_-24px_rgba(1,1,1,0.9)]"
-      >
-        <div className="absolute inset-0 softham-dot-matrix opacity-70 pointer-events-none" />
-        <PetrolAtmosphere
-          variant="hero"
-          className="absolute inset-y-0 right-0 w-full lg:w-3/4 opacity-90"
-        />
-        <ReticleMark className="absolute top-3.5 right-4 hidden sm:block" />
+  const compliancePillars = [
+    { label: 'CRLV-e Digital', pct: 98.5, valueText: '98,5%', color: 'bg-[#10B981]' },
+    { label: 'CNH & Toxicológico', pct: 96.2, valueText: '96,2%', color: 'bg-[#047C94]' },
+    { label: 'Procuração e-CNPJ A1', pct: 78, valueText: '47d', color: 'bg-[#68ACBF]' },
+  ];
 
-        <div className="relative z-10">
-          <h1 className="text-2xl font-bold tracking-tight text-[#FDFEFF]">
-            Torre de Controle 360°
-          </h1>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#9CB9C1]">
-            <span className="font-medium text-[#FDFEFF]/90">
+  return (
+    <div className="flex flex-col gap-5">
+      {/* ====================================================================
+       * 1. Clean Executive Command Strip (Title + Global Controls)
+       * ==================================================================== */}
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-2xl sm:text-[28px] font-bold tracking-[-0.025em] text-[var(--text-primary)] leading-none">
+              Torre de Controle 360°
+            </h1>
+            <span className="font-data text-xs font-medium text-[#047C94] dark:text-[#68ACBF]">
+              {periodConfig.label}
+            </span>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-muted)]">
+            <span className="font-medium text-[var(--text-primary)]">
               {company.name}
             </span>
             <span aria-hidden="true">·</span>
@@ -374,13 +440,48 @@ export function ControlTower({
             <span aria-hidden="true">·</span>
             <span>{company.serproAgreement}</span>
             <span aria-hidden="true">·</span>
-            <span className="font-data text-[#68ACBF]">
+            <span className="font-data text-[var(--text-secondary)]">
               {company.activeVehicles} veículos monitorados
             </span>
           </div>
         </div>
 
-        <div className="relative z-10 flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Period Switch */}
+          <div
+            role="group"
+            aria-label="Período de análise"
+            className="flex items-center gap-0.5 p-1 rounded-lg bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]"
+          >
+            {(
+              [
+                { id: '30d', label: '30d' },
+                { id: '90d', label: '90d' },
+                { id: 'year', label: '2026' },
+              ] as { id: PeriodRange; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setPeriod(opt.id)}
+                className={`relative px-2.5 py-1 rounded-md font-data text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  period === opt.id
+                    ? 'text-[#FDFEFF]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {period === opt.id && (
+                  <motion.span
+                    layoutId="tower-period-pill"
+                    transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    className="absolute inset-0 rounded-md bg-[#033744] border border-[#68ACBF]/45"
+                  />
+                )}
+                <span className="relative z-10">{opt.label}</span>
+              </button>
+            ))}
+          </div>
+
           <label htmlFor="filial-select" className="sr-only">
             Filtrar por filial
           </label>
@@ -388,10 +489,10 @@ export function ControlTower({
             id="filial-select"
             value={filialFilter}
             onChange={(e) => setFilialFilter(e.target.value)}
-            className="h-9 px-3 rounded-lg text-xs font-medium bg-[#0C1114]/80 backdrop-blur-md text-[#FDFEFF] border border-[#9CB9C1]/25 hover:border-[#68ACBF]/60 focus:outline-none focus:border-[#68ACBF] cursor-pointer"
+            className="h-9 px-3 rounded-lg text-xs font-medium bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] focus:outline-none focus:border-[#047C94] cursor-pointer"
           >
             {filiais.map((f) => (
-              <option key={f} value={f} className="bg-[#0C1114] text-[#FDFEFF]">
+              <option key={f} value={f}>
                 Filial: {f}
               </option>
             ))}
@@ -400,68 +501,59 @@ export function ControlTower({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => {
-              setCreateError('');
-              setCreateModalOpen(true);
-            }}
+            onClick={() => onOpenDriverFlow(selectedInfraction?.id ?? infractions[0].id)}
           >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            Novo Cadastro
+            <Smartphone className="w-3.5 h-3.5 text-[#68ACBF]" aria-hidden="true" />
+            Zero-App
           </Button>
 
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={infractions.length === 0}
-            onClick={() => infractions[0] && onOpenDriverFlow(infractions[0].id)}
-          >
-            <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
-            Simular Fluxo Zero-App
-          </Button>
+          {kpiMetrics.pendingDispatchIds.length > 0 && (
+            <Button variant="primary" size="sm" onClick={handleDispatchBatch}>
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              Disparar Lote ({kpiMetrics.pendingDispatchIds.length})
+            </Button>
+          )}
         </div>
-      </motion.div>
+      </div>
 
-      {/* Dispatch Notification Banner */}
+      {/* Live Action Notification Banner */}
       <AnimatePresence>
-        {dispatchToast && (
+        {toastBanner && (
           <motion.div
             role="status"
-            initial={{ opacity: 0, y: -10, scale: 0.99 }}
+            initial={{ opacity: 0, y: -8, scale: 0.99 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -8, scale: 0.99 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 0, y: -6, scale: 0.99 }}
+            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             className="rounded-xl glass-surface border-[#047C94]/50 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
             <div className="flex items-start sm:items-center gap-3 min-w-0">
               <CheckCircle2 className="w-4 h-4 text-[var(--status-regular)] shrink-0 mt-0.5 sm:mt-0" />
               <div className="text-xs text-[var(--text-secondary)] min-w-0">
                 <span className="font-bold text-[var(--text-primary)]">
-                  Link Zero-App disparado via WhatsApp
+                  {toastBanner.title}
                 </span>{' '}
-                para{' '}
-                <span className="font-medium text-[var(--text-primary)]">
-                  {dispatchToast.driverName}
-                </span>{' '}
-                <span className="font-data">({dispatchToast.driverPhone})</span> · AIT{' '}
-                <span className="font-data">{dispatchToast.aitNumber}</span>.
+                — {toastBanner.detail}
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  const id = dispatchToast.id;
-                  setDispatchToast(null);
-                  onOpenDriverFlow(id);
-                }}
-              >
-                Abrir Tela do Motorista
-                <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </Button>
+              {toastBanner.openId && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    const targetId = toastBanner.openId!;
+                    setToastBanner(null);
+                    onOpenDriverFlow(targetId);
+                  }}
+                >
+                  Abrir Tela do Motorista
+                  <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Button>
+              )}
               <button
                 type="button"
-                onClick={() => setDispatchToast(null)}
+                onClick={() => setToastBanner(null)}
                 aria-label="Fechar aviso"
                 className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-elevated)] cursor-pointer"
               >
@@ -472,81 +564,314 @@ export function ControlTower({
         )}
       </AnimatePresence>
 
-      {/* 4 Executive KPI Cards — Zero truncation, concise & financially honest */}
+      {/* ====================================================================
+       * 2. SIGNATURE ASYMMETRIC EXECUTIVE HERO BENTO STAGE (Above the Fold)
+       * ==================================================================== */}
       <section
-        aria-label="Indicadores executivos principais"
-        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4"
+        aria-label="Painel executivo de economia, risco NIC e saúde da frota"
+        className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch"
       >
-        <KpiCard
-          index={0}
-          title="Economia Real Auditada (R$)"
-          value={formatBRL(kpiMetrics.totalAuditedEconomy)}
-          subtitle="SNE resgatado em prazo crítico (≤7d) + NIC evitada"
-          detailLine={`SNE ≤7d ${formatBRL(kpiMetrics.auditedSne)} · NIC ${formatBRL(kpiMetrics.auditedNic)}`}
-          accentTone="regular"
-        />
-
-        <KpiCard
-          index={1}
-          title="Risco NIC Monitorado (R$)"
-          value={formatBRL(kpiMetrics.monitoredNicRisk)}
-          subtitle={
-            kpiMetrics.openRiskCount > 0
-              ? `${kpiMetrics.openRiskCount} autos sem indicação protocolada`
-              : 'Zero exposição NIC em aberto'
-          }
-          detailLine="Exposição Art. 257 §8º CTB"
-          accentTone={kpiMetrics.monitoredNicRisk > 3000 ? 'critical' : 'warning'}
-        />
-
-        <KpiCard
-          index={2}
-          title="Prazos Críticos 72h"
-          value={String(kpiMetrics.critical72hCount).padStart(2, '0')}
-          subtitle={
-            kpiMetrics.critical72hCount > 0
-              ? 'Autos exigindo indicação imediata'
-              : 'Prazos de 72h resolvidos'
-          }
-          detailLine={
-            kpiMetrics.critical72hCount > 0
-              ? `Menor prazo: ${formatCountdown(kpiMetrics.nearestSeconds)}`
-              : 'Próximo vencimento acima de 72h'
-          }
-          accentTone={kpiMetrics.critical72hCount > 0 ? 'warning' : 'regular'}
-        />
-
-        <KpiCard
-          index={3}
-          title="Índice de Saúde da Frota (0–100)"
-          value={`${kpiMetrics.healthScore} / 100`}
-          subtitle="Regular · meta CONTRAN ≥ 80"
-          detailLine="CRLV-e 98,5% · CNH 96,2% · e-CNPJ 47d"
-          accentTone="regular"
-          rightVisual={<FleetHealthGauge score={kpiMetrics.healthScore} />}
-        />
-      </section>
-
-      {/* Main Operational Split: 72h Urgency Queue (8 cols) + Compliance, Compact Ranking & Trend (4 cols) */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Fila de Urgência 72h */}
-        <motion.section
-          initial={{ opacity: 0, y: 12 }}
+        {/* LEFT FOCAL ANCHOR (7 cols): Obsidian Silk Card — Economia Real Auditada + Interactive Dual-Spline */}
+        <motion.article
+          ref={heroCardRef}
+          onMouseMove={handleHeroMouseMove}
+          onMouseLeave={() => setSpotlight((s) => ({ ...s, active: false }))}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
-          aria-label="Fila de Urgência 72h"
-          className="xl:col-span-8 rounded-xl glass-surface overflow-hidden"
+          transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+          className="xl:col-span-7 relative rounded-2xl overflow-hidden bg-[#0C1114] border border-[#9CB9C1]/22 p-5 sm:p-6 flex flex-col justify-between gap-5 shadow-[0_24px_54px_-28px_rgba(1,1,1,0.95)]"
         >
-          <div className="p-5 border-b border-[var(--border-subtle)] flex flex-col gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          {/* Ambient Dot Matrix + Deep Petrol Silk + Subtle Cursor Spotlight */}
+          <div className="absolute inset-0 softham-dot-matrix opacity-55 pointer-events-none" />
+          <PetrolAtmosphere
+            variant="hero"
+            className="absolute inset-y-0 right-0 w-full opacity-80"
+          />
+          <ReticleMark className="absolute top-4 right-4 hidden sm:block" />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+            style={{
+              opacity: spotlight.active ? 1 : 0,
+              background: `radial-gradient(360px circle at ${spotlight.x}px ${spotlight.y}px, rgba(104, 172, 191, 0.11), transparent 72%)`,
+            }}
+          />
+
+          {/* Top Financial Headline */}
+          <div className="relative z-10 flex flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  Fila de Urgência 72h — Indicação de Condutor & SNE
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  Dispare o link sem login no WhatsApp do condutor sugerido para travar a multa NIC.
+                <p className="text-xs font-medium text-[#9CB9C1]">
+                  Economia Real Auditada (R$)
+                </p>
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <p className="font-data text-3xl sm:text-[40px] font-bold tracking-[-0.03em] text-[#FDFEFF] tabular-nums leading-none">
+                    {formatBRL(kpiMetrics.totalAuditedEconomy)}
+                  </p>
+                  <span className="font-data text-xs font-bold text-[#10B981]">
+                    {periodConfig.delta} vs. ciclo anterior
+                  </span>
+                </div>
+                <p className="mt-2 text-xs font-medium text-[#10B981]">
+                  SNE resgatado em prazo crítico (≤7d) + NIC evitada
                 </p>
               </div>
+            </div>
+
+            {/* Honest Audited Composition Bar (SNE ≤7d vs NIC Evitada) */}
+            <div className="flex flex-col gap-1.5 pt-1">
+              <div className="h-2 w-full rounded-full bg-[#010101]/70 border border-[#9CB9C1]/15 overflow-hidden flex">
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.7, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-full bg-gradient-to-r from-[#047C94] to-[#68ACBF] origin-left"
+                  style={{ width: `${kpiMetrics.sneSharePct}%` }}
+                />
+                <motion.div
+                  initial={{ scaleX: 0 }}
+                  animate={{ scaleX: 1 }}
+                  transition={{ duration: 0.7, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
+                  className="h-full bg-[#10B981] origin-left"
+                  style={{ width: `${100 - kpiMetrics.sneSharePct}%` }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 font-data text-[11px]">
+                <span className="text-[#9CB9C1]">
+                  SNE ≤7d:{' '}
+                  <strong className="text-[#68ACBF]">
+                    {formatBRL(kpiMetrics.auditedSne)}
+                  </strong>{' '}
+                  ({kpiMetrics.sneSharePct}%)
+                </span>
+                <span className="text-[#9CB9C1]">
+                  NIC evitada:{' '}
+                  <strong className="text-[#10B981]">
+                    {formatBRL(kpiMetrics.auditedNic)}
+                  </strong>{' '}
+                  ({100 - kpiMetrics.sneSharePct}%)
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Embedded Interactive Cubic Spline Chart */}
+          <div className="relative z-10 pt-3 border-t border-[#9CB9C1]/15">
+            <ExecutiveSplineChart
+              data={monthlyHistory}
+              periodMultiplier={period === '30d' ? 0.52 : period === 'year' ? 1.85 : 1}
+            />
+          </div>
+        </motion.article>
+
+        {/* RIGHT TELEMETRY TRIAD (5 cols): Health Cockpit Dial + NIC Risk + 72h Critical Clock */}
+        <div className="xl:col-span-5 flex flex-col gap-4 justify-between">
+          {/* Top Card: Índice de Saúde da Frota (Calibrated 220° Cockpit Gauge) */}
+          <motion.article
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+            className="rounded-2xl glass-surface glass-kpi-sheen p-5 flex flex-col sm:flex-row items-center gap-5"
+          >
+            <CockpitArcGauge score={kpiMetrics.healthScore} />
+
+            <div className="flex-1 w-full flex flex-col gap-2.5 min-w-0">
+              <div>
+                <p className="text-xs font-bold text-[var(--text-primary)]">
+                  Índice de Saúde da Frota (0–100)
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-[var(--status-regular)]">
+                  Regular · meta CONTRAN ≥ 80
+                </p>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {compliancePillars.map((pillar) => (
+                  <div key={pillar.label} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--text-secondary)]">{pillar.label}</span>
+                      <span className="font-data font-bold text-[var(--text-primary)]">
+                        {pillar.valueText}
+                      </span>
+                    </div>
+                    <div className="h-1 w-full rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${pillar.color}`}
+                        style={{ width: `${pillar.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </motion.article>
+
+          {/* Bottom 2-Up Precision Cards: Risco NIC Monitorado + Prazos Críticos 72h */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1">
+            {/* Risco NIC Monitorado (R$) */}
+            <motion.article
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.11, ease: [0.16, 1, 0.3, 1] }}
+              className={`rounded-2xl glass-surface glass-kpi-sheen p-5 flex flex-col justify-between gap-3 transition-colors ${
+                kpiMetrics.monitoredNicRisk > 3000
+                  ? 'hover:border-[var(--status-critical-border)]'
+                  : 'hover:border-[var(--status-warning-border)]'
+              }`}
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-medium text-[var(--text-muted)]">
+                    Risco NIC Monitorado (R$)
+                  </p>
+                </div>
+                <p className="mt-2 font-data text-2xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums leading-none">
+                  {formatBRL(kpiMetrics.monitoredNicRisk)}
+                </p>
+
+                <div className="mt-3 flex flex-col gap-1">
+                  <div className="h-1.5 w-full rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#047C94] to-[#10B981] transition-all duration-300"
+                      style={{ width: `${Math.max(5, kpiMetrics.protectedNicPct)}%` }}
+                    />
+                  </div>
+                  <span className="font-data text-[10px] text-[var(--text-muted)]">
+                    {kpiMetrics.protectedNicPct}% da exposição protegida
+                  </span>
+                </div>
+              </div>
+
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-col gap-0.5">
+                <p
+                  className={`text-xs font-medium leading-snug ${
+                    kpiMetrics.monitoredNicRisk > 3000
+                      ? 'text-[var(--status-critical)]'
+                      : 'text-[var(--status-warning)]'
+                  }`}
+                >
+                  {kpiMetrics.openRiskCount > 0
+                    ? `${kpiMetrics.openRiskCount} autos sem indicação protocolada`
+                    : 'Zero exposição NIC em aberto'}
+                </p>
+                <p className="font-data text-[11px] text-[var(--text-muted)]">
+                  Exposição Art. 257 §8º CTB
+                </p>
+              </div>
+            </motion.article>
+
+            {/* Prazos Críticos 72h (Interactive Tier Selector) */}
+            <motion.article
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.34, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
+              className="rounded-2xl glass-surface glass-kpi-sheen p-5 flex flex-col justify-between gap-3 hover:border-[var(--status-warning-border)] transition-colors"
+            >
+              <div>
+                <p className="text-xs font-medium text-[var(--text-muted)]">
+                  Prazos Críticos 72h
+                </p>
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <p className="font-data text-2xl font-bold tracking-tight text-[var(--text-primary)] tabular-nums leading-none">
+                    {String(kpiMetrics.critical72hCount).padStart(2, '0')}
+                  </p>
+                  {kpiMetrics.critical72hCount > 0 && (
+                    <span className="font-data text-xs font-bold text-[var(--status-critical)] inline-flex items-center gap-1">
+                      <Clock className="w-3 h-3" aria-hidden="true" />
+                      {formatCountdown(kpiMetrics.nearestSeconds)}
+                    </span>
+                  )}
+                </div>
+
+                {/* Clickable 3-tier Urgency Filter Buttons */}
+                <div
+                  className="mt-3 grid grid-cols-3 gap-1.5"
+                  role="group"
+                  aria-label="Filtrar fila por faixa de urgência"
+                >
+                  {(
+                    [
+                      { id: '12h', label: '≤12h', count: kpiMetrics.tier12h, critical: true },
+                      { id: '24h', label: '24h', count: kpiMetrics.tier24h, critical: false },
+                      { id: '72h', label: '72h', count: kpiMetrics.tier72h, critical: false },
+                    ] as const
+                  ).map((tier) => {
+                    const active = urgencyBucket === tier.id;
+                    return (
+                      <button
+                        key={tier.id}
+                        type="button"
+                        onClick={() => toggleUrgencyBucket(tier.id)}
+                        className={`py-1 px-1.5 rounded-md font-data text-[10px] font-bold border text-center transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#047C94] text-[#FDFEFF] border-[#68ACBF]'
+                            : tier.critical && tier.count > 0
+                            ? 'bg-[var(--status-critical-bg)] text-[var(--status-critical)] border-[var(--status-critical-border)] hover:border-[var(--status-critical)]'
+                            : 'bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        {tier.label} · {tier.count}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-2.5 border-t border-[var(--border-subtle)] flex flex-col gap-0.5">
+                <p
+                  className={`text-xs font-medium leading-snug ${
+                    kpiMetrics.critical72hCount > 0
+                      ? 'text-[var(--status-warning)]'
+                      : 'text-[var(--status-regular)]'
+                  }`}
+                >
+                  {kpiMetrics.critical72hCount > 0
+                    ? 'Autos exigindo indicação imediata'
+                    : 'Prazos de 72h resolvidos'}
+                </p>
+                <p className="font-data text-[11px] text-[var(--text-muted)]">
+                  Clique nas faixas para filtrar a fila
+                </p>
+              </div>
+            </motion.article>
+          </div>
+        </div>
+      </section>
+
+      {/* ====================================================================
+       * 3. TACTICAL SPLIT-PANE COCKPIT — Fila de Urgência 72h + Dossiê Live
+       * ==================================================================== */}
+      <motion.section
+        id="fila-urgencia-72h"
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.34, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
+        aria-label="Cockpit tático da Fila de Urgência 72h"
+        className="rounded-2xl glass-surface overflow-hidden"
+      >
+        {/* Cockpit Toolbar */}
+        <div className="p-5 border-b border-[var(--border-subtle)] flex flex-col gap-3.5">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-base font-bold text-[var(--text-primary)]">
+                  Fila de Urgência 72h — Cockpit de Indicação & SNE
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => onNavigateModule('crud-fines')}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  Gerenciar todos os AITs
+                  <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                Selecione um auto à esquerda para simular o impacto NIC ao vivo e disparar o link sem login no WhatsApp.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
               <div className="relative w-full sm:w-64">
                 <Search
                   className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -561,9 +886,35 @@ export function ControlTower({
                   className="w-full h-9 pl-9 pr-3 rounded-lg text-xs bg-[var(--bg-surface-elevated)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] border border-[var(--border-subtle)] focus:outline-none focus:border-[#047C94]"
                 />
               </div>
-            </div>
 
-            {/* Segmented Filter Controls */}
+              <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-surface-elevated)] shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setQueueSort('deadline')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    queueSort === 'deadline'
+                      ? 'bg-[#033744] text-[#FDFEFF]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Menor Prazo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQueueSort('risk')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    queueSort === 'risk'
+                      ? 'bg-[#033744] text-[#FDFEFF]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Maior Risco NIC
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div
               role="tablist"
               aria-label="Filtrar fila por status"
@@ -571,22 +922,22 @@ export function ControlTower({
             >
               {(
                 [
-                  { id: 'all', label: `Todos (${infractions.length})` },
+                  { id: 'all', label: `Todos (${scopedInfractions.length})` },
                   {
                     id: 'pending_driver',
-                    label: `Pendentes (${infractions.filter((i) => i.status === 'pending_driver').length})`,
+                    label: `Pendentes (${scopedInfractions.filter((i) => i.status === 'pending_driver').length})`,
                   },
                   {
                     id: 'link_sent',
-                    label: `Link Enviado (${infractions.filter((i) => i.status === 'link_sent').length})`,
+                    label: `Link Enviado (${scopedInfractions.filter((i) => i.status === 'link_sent').length})`,
                   },
                   {
                     id: 'driver_confirmed',
-                    label: `Confirmados (${infractions.filter((i) => i.status === 'driver_confirmed').length})`,
+                    label: `Confirmados (${scopedInfractions.filter((i) => i.status === 'driver_confirmed').length})`,
                   },
                   {
                     id: 'contested',
-                    label: `Contestados (${infractions.filter((i) => i.status === 'contested').length})`,
+                    label: `Contestados (${scopedInfractions.filter((i) => i.status === 'contested').length})`,
                   },
                 ] as { id: QueueFilter; label: string }[]
               ).map((tab) => (
@@ -595,7 +946,10 @@ export function ControlTower({
                   type="button"
                   role="tab"
                   aria-selected={queueFilter === tab.id}
-                  onClick={() => setQueueFilter(tab.id)}
+                  onClick={() => {
+                    setQueueFilter(tab.id);
+                    setUrgencyBucket('all');
+                  }}
                   className={`relative px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     queueFilter === tab.id
                       ? 'text-[#FDFEFF]'
@@ -613,112 +967,144 @@ export function ControlTower({
                 </button>
               ))}
             </div>
-          </div>
 
-          {filteredQueue.length === 0 ? (
-            <div className="p-10 text-center flex flex-col items-center gap-3">
-              <FileCheck2 className="w-8 h-8 text-[var(--text-muted)]" aria-hidden="true" />
-              <p className="text-sm font-medium text-[var(--text-primary)]">
-                Nenhum auto encontrado para o filtro atual
-              </p>
-              <p className="text-xs text-[var(--text-muted)] max-w-sm">
-                Limpe a busca ou altere o filtro de status para visualizar todos os prazos da fila.
-              </p>
-              <Button
-                variant="outline"
-                size="sm"
+            {(urgencyBucket !== 'all' || filialFilter !== 'Todas' || searchQuery.trim() !== '') && (
+              <button
+                type="button"
                 onClick={() => {
-                  setQueueFilter('all');
-                  setSearchQuery('');
+                  setUrgencyBucket('all');
                   setFilialFilter('Todas');
+                  setSearchQuery('');
+                  setQueueFilter('all');
                 }}
+                className="text-xs font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline cursor-pointer whitespace-nowrap"
               >
-                Limpar filtros
-              </Button>
-            </div>
-          ) : (
-            <div className="divide-y divide-[var(--border-subtle)]">
-              <AnimatePresence initial={false}>
-                {filteredQueue.map((item) => {
-                  const remaining = Math.max(0, item.initialSecondsRemaining - elapsedSeconds);
-                  const isResolved = item.status === 'driver_confirmed';
-                  const isCriticalClock = !isResolved && remaining <= 12 * 3600;
+                Limpar filtros ativos
+              </button>
+            )}
+          </div>
+        </div>
 
-                  return (
-                    <motion.div
-                      layout
-                      key={item.id}
-                      initial={{ opacity: 0, y: 6 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0, y: -4 }}
-                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                      className="p-4 sm:px-5 hover:bg-[var(--bg-surface-hover)]/55 transition-colors flex flex-col gap-3"
-                    >
-                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                      {/* Left: Plate + Driver, Origin Badge & Infraction Context */}
-                      <div className="flex items-start gap-3.5 min-w-0">
+        {/* Master-Detail Split Grid */}
+        {filteredQueue.length === 0 ? (
+          <div className="p-12 text-center flex flex-col items-center gap-3">
+            <FileCheck2 className="w-8 h-8 text-[var(--text-muted)]" aria-hidden="true" />
+            <p className="text-sm font-medium text-[var(--text-primary)]">
+              Nenhum auto encontrado para o filtro atual
+            </p>
+            <p className="text-xs text-[var(--text-muted)] max-w-sm">
+              Limpe a busca ou altere o filtro de status para visualizar todos os prazos da fila.
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setQueueFilter('all');
+                setUrgencyBucket('all');
+                setSearchQuery('');
+                setFilialFilter('Todas');
+              }}
+            >
+              Limpar filtros
+            </Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 xl:grid-cols-12">
+            {/* LEFT MASTER LIST (7 cols) */}
+            <div className="xl:col-span-7 divide-y divide-[var(--border-subtle)] xl:border-r xl:border-[var(--border-subtle)]">
+              {filteredQueue.map((item) => {
+                const remaining = Math.max(0, item.initialSecondsRemaining - elapsedSeconds);
+                const isResolved = item.status === 'driver_confirmed';
+                const isCriticalClock = !isResolved && remaining <= 12 * 3600;
+                const isSelected = selectedInfraction?.id === item.id;
+                const urgencyPct = isResolved
+                  ? 100
+                  : Math.max(6, Math.min(100, Math.round((remaining / (72 * 3600)) * 100)));
+
+                return (
+                  <div
+                    key={item.id}
+                    onClick={() => setSelectedQueueId(item.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setSelectedQueueId(item.id);
+                      }
+                    }}
+                    className={`p-4 sm:px-5 transition-colors cursor-pointer flex flex-col gap-2.5 ${
+                      isSelected
+                        ? 'bg-[#033744]/16 dark:bg-[#033744]/40'
+                        : 'hover:bg-[var(--bg-surface-hover)]/55'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0">
                         <MercosulPlate plate={item.plate} size="sm" />
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-bold text-[var(--text-primary)]">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="text-sm font-bold text-[var(--text-primary)] truncate">
                               {item.driverName}
                             </span>
-                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] whitespace-nowrap">
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--bg-surface-elevated)] text-[var(--text-secondary)] border border-[var(--border-subtle)] whitespace-nowrap">
                               {item.suggestionSource}
                             </span>
-                            <span className="text-xs text-[var(--text-muted)] hidden sm:inline" aria-hidden="true">
-                              ·
-                            </span>
-                            <span className="text-xs text-[var(--text-muted)]">
-                              {item.vehicleModel} · {item.filial}
-                            </span>
                           </div>
-                          <p className="mt-1 text-xs text-[var(--text-secondary)] line-clamp-1">
+                          <p className="mt-0.5 text-xs text-[var(--text-secondary)] truncate">
                             <span className="font-data text-[var(--text-primary)]">
                               {item.ctbArticle}
                             </span>{' '}
                             — {item.description}
                           </p>
-                          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[var(--text-muted)]">
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--text-muted)]">
                             <span className="font-data">{item.aitNumber}</span>
                             <span aria-hidden="true">·</span>
-                            <span>{item.dateTime}</span>
+                            <span>{item.filial}</span>
                             <span aria-hidden="true">·</span>
                             {renderStatusText(item, remaining)}
                           </div>
                         </div>
                       </div>
 
-                      {/* Right: Countdown + Financial Risk */}
-                      <div className="flex items-center justify-between md:justify-end gap-5 shrink-0 pl-0 md:pl-3">
-                        <div className="text-left md:text-right">
-                          <p className="text-[11px] text-[var(--text-muted)]">
-                            {isResolved ? 'Protocolo SERPRO' : 'Prazo NIC restante'}
-                          </p>
+                      <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0">
+                        <div className="text-left sm:text-right min-w-[108px]">
                           {isResolved ? (
-                            <p className="font-data text-xs font-bold text-[var(--status-regular)] mt-0.5">
-                              {item.protocolNumber}
+                            <p className="font-data text-[11px] font-bold text-[var(--status-regular)]">
+                              NIC Protegido
                             </p>
                           ) : (
-                            <p
-                              className={`font-data text-sm font-bold mt-0.5 flex items-center md:justify-end gap-1.5 ${
-                                isCriticalClock
-                                  ? 'text-[var(--status-critical)]'
-                                  : 'text-[var(--status-warning)]'
-                              }`}
-                            >
-                              <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                              {formatCountdown(remaining)}
-                            </p>
+                            <>
+                              <p
+                                className={`font-data text-xs font-bold flex items-center sm:justify-end gap-1 ${
+                                  isCriticalClock
+                                    ? 'text-[var(--status-critical)]'
+                                    : 'text-[var(--status-warning)]'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                {formatCountdown(remaining)}
+                              </p>
+                              <div className="mt-1 w-full h-1 rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    isCriticalClock
+                                      ? 'bg-[var(--status-critical)]'
+                                      : 'bg-[var(--status-warning)]'
+                                  }`}
+                                  style={{ width: `${urgencyPct}%` }}
+                                />
+                              </div>
+                            </>
                           )}
                         </div>
 
-                        <div className="text-right">
-                          <p className="text-[11px] text-[var(--text-muted)]">
-                            Risco NIC ({item.nicMultiplier}x)
+                        <div className="text-right min-w-[82px]">
+                          <p className="text-[10px] text-[var(--text-muted)]">
+                            NIC ({item.nicMultiplier}x)
                           </p>
                           <p
-                            className={`font-data text-sm font-bold mt-0.5 ${
+                            className={`font-data text-xs font-bold ${
                               isResolved
                                 ? 'line-through text-[var(--text-muted)]'
                                 : 'text-[var(--text-primary)]'
@@ -730,9 +1116,9 @@ export function ControlTower({
                       </div>
                     </div>
 
-                    {/* Locked Single-Line Action Footer (zero wrap on desktop) */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2.5 border-t border-[var(--border-subtle)]/70">
-                      <div className="flex items-center gap-2 text-xs whitespace-nowrap min-w-0 overflow-hidden">
+                    {/* Locked Single-Line Row Action Strip */}
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]/65">
+                      <div className="flex items-center gap-2 text-[11px] whitespace-nowrap min-w-0 overflow-hidden">
                         <span className="text-[var(--text-muted)]">
                           Base{' '}
                           <strong className="font-data text-[var(--text-secondary)]">
@@ -746,77 +1132,203 @@ export function ControlTower({
                           SNE{' '}
                           <strong className="font-data">{formatBRL(item.sne40Value)}</strong>
                         </span>
-                        {item.linkSentAt && item.status === 'link_sent' && (
-                          <>
-                            <span className="text-[var(--text-muted)] hidden md:inline" aria-hidden="true">
-                              ·
-                            </span>
-                            <span className="text-[var(--text-muted)] font-data hidden md:inline">
-                              Env. {item.linkSentAt}
-                            </span>
-                          </>
-                        )}
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 flex-nowrap justify-end">
+                      <div
+                        className="flex items-center gap-1.5 shrink-0 flex-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-8 px-2.5 text-xs"
+                          className="h-7 px-2 text-[11px]"
                           onClick={() => onOpenDriverFlow(item.id)}
                         >
-                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          <ExternalLink className="w-3 h-3" aria-hidden="true" />
                           Abrir Zero-App
                         </Button>
-                        {item.status !== 'driver_confirmed' && (
+                        {!isResolved && (
                           <Button
-                            variant={item.status === 'pending_driver' ? 'primary' : 'secondary'}
+                            variant={
+                              item.status === 'pending_driver' ? 'primary' : 'secondary'
+                            }
                             size="sm"
-                            className="h-8 px-3 text-xs"
-                            onClick={() => handleDispatch(item)}
+                            className="h-7 px-2.5 text-[11px]"
+                            onClick={() => handleDispatchSingle(item)}
                           >
-                            <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                            <Send className="w-3 h-3" aria-hidden="true" />
                             {item.status === 'link_sent'
-                              ? 'Reenviar Link ao Motorista'
+                              ? 'Reenviar Link'
                               : 'Enviar Link ao Motorista'}
                           </Button>
                         )}
                       </div>
                     </div>
-                  </motion.div>
+                  </div>
                 );
               })}
-              </AnimatePresence>
             </div>
-          )}
+
+            {/* RIGHT LIVE TACTICAL DOSSIER (5 cols) */}
+            <div className="xl:col-span-5 bg-[var(--bg-surface-elevated)]/25">
+              <div className="xl:sticky xl:top-20">
+                <TacticalDossierPanel
+                  item={selectedInfraction}
+                  elapsedSeconds={elapsedSeconds}
+                  onSendWhatsAppLink={handleDispatchSingle}
+                  onOpenDriverFlow={onOpenDriverFlow}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </motion.section>
+
+      {/* ====================================================================
+       * 4. INTELLIGENCE ROW: Regional Exposure & Organs (7 cols) + Compliance (5 cols)
+       * ==================================================================== */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+        {/* Regional Filial Exposure Matrix + Autuador Organ Ring */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.34, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
+          aria-label="Pressão por filial e órgão autuador"
+          className="xl:col-span-7 rounded-2xl glass-surface p-5 flex flex-col justify-between gap-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2 pb-3.5 border-b border-[var(--border-subtle)]">
+            <div>
+              <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                Radar de Exposição NIC — Filiais & Órgãos Autuadores
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                Clique em qualquer filial para filtrar toda a Torre de Controle instantaneamente.
+              </p>
+            </div>
+            {filialFilter !== 'Todas' && (
+              <button
+                type="button"
+                onClick={() => setFilialFilter('Todas')}
+                className="text-[11px] font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline cursor-pointer"
+              >
+                Exibir todas filiais
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center flex-1">
+            {/* Filial Clickable Bars (6 cols) */}
+            <div className="lg:col-span-6 flex flex-col gap-3">
+              {filialExposureRows.map((row) => {
+                const pct = Math.round((row.totalNic / maxFilialNic) * 100);
+                const isActive = filialFilter === row.filial;
+                return (
+                  <button
+                    key={row.filial}
+                    type="button"
+                    onClick={() =>
+                      setFilialFilter((prev) => (prev === row.filial ? 'Todas' : row.filial))
+                    }
+                    className={`w-full text-left p-2.5 rounded-xl border transition-all cursor-pointer ${
+                      isActive
+                        ? 'bg-[#033744]/25 border-[#68ACBF]/55'
+                        : 'bg-[var(--bg-surface-elevated)]/40 border-transparent hover:border-[var(--border-subtle)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-bold text-[var(--text-primary)] truncate">
+                        {row.filial}
+                      </span>
+                      <span className="font-data font-bold text-[var(--text-primary)] shrink-0">
+                        {formatBRL(row.totalNic)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-1.5 w-full rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isActive
+                            ? 'bg-[#68ACBF]'
+                            : row.openCount > 0
+                            ? 'bg-[#047C94]'
+                            : 'bg-[#10B981]'
+                        }`}
+                        style={{ width: `${Math.max(8, pct)}%` }}
+                      />
+                    </div>
+                    <p className="mt-1 font-data text-[10px] text-[var(--text-muted)]">
+                      {row.openCount} em aberto · {row.totalCount}{' '}
+                      {row.totalCount === 1 ? 'auto' : 'autos'} na janela
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Interactive Organ Donut (6 cols) */}
+            <div className="lg:col-span-6 lg:pl-4 lg:border-l lg:border-[var(--border-subtle)]">
+              <p className="font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text-muted)] mb-3">
+                Distribuição por Órgão Autuador
+              </p>
+              <OrganDonutChart slices={organSlices} />
+            </div>
+          </div>
         </motion.section>
 
-        {/* Right Column: Compliance Documental + Compact Ranking + Economia Mensal */}
-        <aside className="xl:col-span-4 flex flex-col gap-5">
-          {/* Compliance Documental CONTRAN with Quick Action per Alert */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, delay: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            aria-label="Compliance documental"
-            className="rounded-xl glass-surface overflow-hidden"
-          >
-            <div className="p-4 sm:px-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                  Compliance Documental
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  CRLV-e, CNH e procuração e-CNPJ A1
-                </p>
+        {/* Compliance Documental CONTRAN (5 cols) */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.34, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          aria-label="Compliance documental CONTRAN"
+          className="xl:col-span-5 rounded-2xl glass-surface overflow-hidden flex flex-col justify-between"
+        >
+          <div>
+            <div className="p-5 border-b border-[var(--border-subtle)] flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                    Compliance Documental
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    CRLV-e, CNH e procuração e-CNPJ A1
+                  </p>
+                </div>
+                <span className="font-data text-xs font-bold text-[var(--status-regular)]">
+                  99,1% regular
+                </span>
               </div>
-              <span className="font-data text-xs font-bold text-[var(--text-secondary)]">
-                {company.activeVehicles} veículos
-              </span>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--bg-surface-elevated)] w-fit">
+                  {(
+                    [
+                      { id: 'all', label: 'Todos' },
+                      { id: 'critical', label: 'Críticos' },
+                      { id: 'warning', label: 'Atenção' },
+                    ] as { id: ComplianceFilter; label: string }[]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setComplianceFilter(opt.id)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        complianceFilter === opt.id
+                          ? 'bg-[#047C94] text-[#FDFEFF]'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="font-data text-[11px] text-[var(--text-muted)]">
+                  342 veículos
+                </span>
+              </div>
             </div>
 
             <div className="divide-y divide-[var(--border-subtle)]">
-              {complianceAlerts.map((alert) => {
+              {filteredCompliance.map((alert) => {
                 const triggeredMsg = complianceTriggered[alert.id];
                 const statusColor =
                   alert.status === 'critical'
@@ -832,7 +1344,7 @@ export function ControlTower({
                 return (
                   <div
                     key={alert.id}
-                    className="p-4 sm:px-5 hover:bg-[var(--bg-surface-hover)]/50 transition-colors flex flex-col gap-2"
+                    className="p-4 sm:px-5 hover:bg-[var(--bg-surface-hover)]/50 transition-colors flex flex-col gap-1.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -880,193 +1392,39 @@ export function ControlTower({
                 );
               })}
             </div>
-          </motion.section>
+          </div>
 
-          {/* Compact Ranking de Custo por Motorista / Placa */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, delay: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            aria-label="Resumo rápido de ranking de custo"
-            className="rounded-xl glass-surface overflow-hidden"
-          >
-            <div className="p-4 sm:px-5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Ranking de Custo
-              </h2>
-              <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--bg-surface-elevated)]">
-                {(['drivers', 'plates'] as RankingTab[]).map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setCompactRankingTab(tab)}
-                    className={`relative px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                      compactRankingTab === tab
-                        ? 'text-[#FDFEFF]'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {compactRankingTab === tab && (
-                      <motion.span
-                        layoutId="compact-rank-pill"
-                        transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                        className="absolute inset-0 rounded-md bg-[#047C94]"
-                      />
-                    )}
-                    <span className="relative z-10">
-                      {tab === 'drivers' ? 'Motorista' : 'Placa'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="divide-y divide-[var(--border-subtle)]">
-              {compactRankingTab === 'drivers'
-                ? driverRankings.slice(0, 3).map((drv, idx) => (
-                    <div
-                      key={drv.id}
-                      className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
-                          <span className="font-data text-[var(--text-muted)] mr-1.5">
-                            0{idx + 1}
-                          </span>
-                          {drv.name}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                          {drv.infractionsCount} autos ·{' '}
-                          <span className="font-data">{drv.cnhPoints} pts CNH</span>
-                        </p>
-                      </div>
-                      <span className="font-data text-xs font-bold text-[var(--text-primary)] shrink-0">
-                        {formatBRL(drv.totalCost)}
-                      </span>
-                    </div>
-                  ))
-                : plateRankings.slice(0, 3).map((plt, idx) => (
-                    <div
-                      key={plt.id}
-                      className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
-                          <span className="font-data text-[var(--text-muted)] mr-1.5">
-                            0{idx + 1}
-                          </span>
-                          <span className="font-data">{plt.plate}</span> · {plt.model}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                          {plt.infractionsCount} autos · {plt.filial}
-                        </p>
-                      </div>
-                      <span className="font-data text-xs font-bold text-[var(--text-primary)] shrink-0">
-                        {formatBRL(plt.totalCost)}
-                      </span>
-                    </div>
-                  ))}
-            </div>
-
-            <div className="px-4 sm:px-5 py-2.5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/40">
-              <a
-                href="#ranking-completo"
-                onClick={() => setRankingTab(compactRankingTab)}
-                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline"
-              >
-                Ver tabela completa de 90 dias
-                <ArrowDown className="w-3 h-3" aria-hidden="true" />
-              </a>
-            </div>
-          </motion.section>
-
-          {/* Economia Auditada Mensal */}
-          <motion.section
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35, delay: 0.26, ease: [0.16, 1, 0.3, 1] }}
-            aria-label="Evolução da economia auditada"
-            className="rounded-xl glass-surface p-5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                  Economia Auditada — 6 Meses
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  SNE em prazo crítico (≤7d) + NIC evitada
-                </p>
-              </div>
-              <span className="font-data text-xs font-bold text-[var(--status-regular)]">
-                +18,4%
-              </span>
-            </div>
-
-            <div className="mt-4 flex items-end justify-between gap-2.5 h-32 pt-2">
-              {monthlyHistory.map((point, barIndex) => {
-                const total = point.sneSaved + point.nicAvoided;
-                const totalHeightPct = total > 0 ? Math.round((total / maxChartTotal) * 100) : 8;
-                const snePct = total > 0 ? Math.round((point.sneSaved / total) * 100) : 50;
-
-                return (
-                  <div
-                    key={point.month}
-                    className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end group"
-                    title={`${point.month}: SNE ≤7d ${formatBRL(point.sneSaved)} + NIC evitada ${formatBRL(point.nicAvoided)}`}
-                  >
-                    <span className="font-data text-[10px] text-[var(--text-muted)] opacity-80 group-hover:opacity-100 group-hover:text-[var(--text-primary)] transition-opacity">
-                      {Math.round(total / 1000)}k
-                    </span>
-                    <motion.div
-                      initial={{ scaleY: 0, opacity: 0.4 }}
-                      animate={{ scaleY: 1, opacity: 1 }}
-                      transition={{
-                        duration: 0.5,
-                        delay: 0.22 + barIndex * 0.06,
-                        ease: [0.16, 1, 0.3, 1],
-                      }}
-                      className="w-full max-w-[32px] rounded-t-md overflow-hidden flex flex-col justify-end origin-bottom transition-transform duration-150 group-hover:-translate-y-0.5 shadow-[0_0_16px_-6px_rgba(4,124,148,0.45)]"
-                      style={{ height: `${Math.max(22, totalHeightPct)}%` }}
-                    >
-                      <div
-                        className="w-full bg-[#10B981]/90 dark:bg-[#10B981]"
-                        style={{ height: `${100 - snePct}%` }}
-                      />
-                      <div
-                        className="w-full bg-[#047C94]"
-                        style={{ height: `${snePct}%` }}
-                      />
-                    </motion.div>
-                    <span className="text-[11px] font-medium text-[var(--text-muted)]">
-                      {point.month}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="mt-4 pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs text-[var(--text-muted)]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#047C94]" aria-hidden="true" />
-                SNE Resgatado (≤7d)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="w-2.5 h-2.5 rounded-[2px] bg-[#10B981]" aria-hidden="true" />
-                NIC Evitada
-              </span>
-            </div>
-          </motion.section>
-        </aside>
+          <div className="px-5 py-3 border-t border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/40 flex items-center justify-between text-[11px]">
+            <button
+              type="button"
+              onClick={() => onNavigateModule('crud-vehicles')}
+              className="font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              Cadastro de Veículos
+              <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateModule('crud-drivers')}
+              className="font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+            >
+              Cadastro de Motoristas
+              <ArrowRight className="w-3 h-3" aria-hidden="true" />
+            </button>
+          </div>
+        </motion.section>
       </div>
 
-      {/* Bottom Section: Full Ranking de Custo de Infração por Motorista e por Placa */}
+      {/* ====================================================================
+       * 5. CONSOLIDADO DE RISCO — Ranking de Custo (Motoristas & Placas)
+       * ==================================================================== */}
       <motion.section
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay: 0.28, ease: [0.16, 1, 0.3, 1] }}
+        transition={{ duration: 0.34, delay: 0.25, ease: [0.16, 1, 0.3, 1] }}
         id="ranking-completo"
         aria-label="Ranking completo de custo de infração"
-        className="rounded-xl glass-surface overflow-hidden"
+        className="rounded-2xl glass-surface overflow-hidden"
       >
         <div className="p-5 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -1074,34 +1432,35 @@ export function ControlTower({
               Ranking de Custo de Infração — Motoristas & Placas
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-              Visão consolidada dos últimos 90 dias para gestão de reincidência e treinamento preventivo.
+              Consolidado ({periodConfig.label.toLowerCase()}) — clique no nome ou placa para filtrar os autos na fila 72h.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-surface-elevated)]">
-              <button
-                type="button"
-                onClick={() => setRankingTab('drivers')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  rankingTab === 'drivers'
-                    ? 'bg-[#047C94] text-[#FDFEFF]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Por Motorista
-              </button>
-              <button
-                type="button"
-                onClick={() => setRankingTab('plates')}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                  rankingTab === 'plates'
-                    ? 'bg-[#047C94] text-[#FDFEFF]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                Por Placa
-              </button>
+              {(['drivers', 'plates'] as RankingTab[]).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setRankingTab(tab)}
+                  className={`relative px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    rankingTab === tab
+                      ? 'text-[#FDFEFF]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {rankingTab === tab && (
+                    <motion.span
+                      layoutId="ranking-tab-pill"
+                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                      className="absolute inset-0 rounded-md bg-[#047C94]"
+                    />
+                  )}
+                  <span className="relative z-10">
+                    {tab === 'drivers' ? 'Por Motorista' : 'Por Placa'}
+                  </span>
+                </button>
+              ))}
             </div>
 
             <div className="flex items-center gap-1 p-1 rounded-lg bg-[var(--bg-surface-elevated)]">
@@ -1135,27 +1494,29 @@ export function ControlTower({
           {rankingTab === 'drivers' ? (
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/45 font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text-muted)]">
                   <th className="py-3 px-5">#</th>
                   <th className="py-3 px-4">Motorista</th>
                   <th className="py-3 px-4">Filial</th>
                   <th className="py-3 px-4 text-right">CNH / Pontos</th>
                   <th className="py-3 px-4 text-right">Infrações</th>
-                  <th className="py-3 px-4 text-right">Indicação no Prazo</th>
-                  <th className="py-3 px-4 text-right">SNE Resgatado (≤7d)</th>
-                  <th className="py-3 px-5 text-right">Custo Total (90d)</th>
+                  <th className="py-3 px-4 text-right">No Prazo</th>
+                  <th className="py-3 px-4 text-right">SNE Resgatado</th>
+                  <th className="py-3 px-4 text-right">Custo Total</th>
+                  <th className="py-3 px-5 text-right">Ação</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
                 {sortedDrivers.map((drv, idx) => {
-                  const maxCost = sortedDrivers[0]?.totalCost || 1;
-                  const barPct = Math.round((drv.totalCost / maxCost) * 100);
+                  const maxCost = sortedDrivers[0]?.scaledCost || 1;
+                  const barPct = Math.round((drv.scaledCost / maxCost) * 100);
                   const ptsColor =
                     drv.cnhPoints >= 25
                       ? 'text-[var(--status-critical)]'
                       : drv.cnhPoints >= 18
                       ? 'text-[var(--status-warning)]'
                       : 'text-[var(--text-primary)]';
+                  const isNotified = Boolean(notifiedDrivers[drv.id]);
 
                   return (
                     <tr
@@ -1166,7 +1527,13 @@ export function ControlTower({
                         {String(idx + 1).padStart(2, '0')}
                       </td>
                       <td className="py-3 px-4">
-                        <p className="font-bold text-[var(--text-primary)]">{drv.name}</p>
+                        <button
+                          type="button"
+                          onClick={() => focusQueueForQuery(drv.name)}
+                          className="font-bold text-[var(--text-primary)] hover:text-[#047C94] dark:hover:text-[#68ACBF] transition-colors cursor-pointer text-left"
+                        >
+                          {drv.name}
+                        </button>
                         <div className="mt-1.5 w-32 h-1 rounded-full bg-[var(--bg-surface-elevated)] overflow-hidden">
                           <div
                             className="h-full bg-[#047C94] rounded-full"
@@ -1179,16 +1546,35 @@ export function ControlTower({
                         Cat. {drv.cnhCategory} · {drv.cnhPoints} pts
                       </td>
                       <td className="py-3 px-4 text-right font-data text-[var(--text-primary)]">
-                        {drv.infractionsCount}
+                        {drv.scaledCount}
                       </td>
                       <td className="py-3 px-4 text-right font-data text-[var(--text-secondary)]">
                         {drv.onTimeRate}%
                       </td>
                       <td className="py-3 px-4 text-right font-data text-[var(--status-regular)] font-medium">
-                        {formatBRL(drv.sneSaved)}
+                        {formatBRL(drv.scaledSne)}
                       </td>
-                      <td className="py-3 px-5 text-right font-data font-bold text-[var(--text-primary)]">
-                        {formatBRL(drv.totalCost)}
+                      <td className="py-3 px-4 text-right font-data font-bold text-[var(--text-primary)]">
+                        {formatBRL(drv.scaledCost)}
+                      </td>
+                      <td className="py-3 px-5 text-right">
+                        {isNotified ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--status-regular)] whitespace-nowrap">
+                            <Check className="w-3 h-3" aria-hidden="true" />
+                            Alertado
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNotifiedDrivers((prev) => ({ ...prev, [drv.id]: true }))
+                            }
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline whitespace-nowrap cursor-pointer"
+                          >
+                            <Bell className="w-3 h-3" aria-hidden="true" />
+                            Alertar
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1198,14 +1584,15 @@ export function ControlTower({
           ) : (
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/45 font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--text-muted)]">
                   <th className="py-3 px-5">#</th>
                   <th className="py-3 px-4">Placa Mercosul</th>
                   <th className="py-3 px-4">Veículo / Filial</th>
                   <th className="py-3 px-4">CRLV-e Digital</th>
                   <th className="py-3 px-4 text-right">Infrações</th>
                   <th className="py-3 px-4 text-right">NIC Evitada</th>
-                  <th className="py-3 px-5 text-right">Custo Total (90d)</th>
+                  <th className="py-3 px-4 text-right">Custo Total</th>
+                  <th className="py-3 px-5 text-right">Cadastro</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)] text-xs">
@@ -1226,7 +1613,14 @@ export function ControlTower({
                         {String(idx + 1).padStart(2, '0')}
                       </td>
                       <td className="py-3 px-4">
-                        <MercosulPlate plate={row.plate} size="sm" />
+                        <button
+                          type="button"
+                          onClick={() => focusQueueForQuery(row.plate)}
+                          className="cursor-pointer hover:opacity-90 transition-opacity"
+                          title={`Filtrar autos da placa ${row.plate}`}
+                        >
+                          <MercosulPlate plate={row.plate} size="sm" />
+                        </button>
                       </td>
                       <td className="py-3 px-4">
                         <p className="font-bold text-[var(--text-primary)]">{row.model}</p>
@@ -1236,13 +1630,23 @@ export function ControlTower({
                         {row.crlvDue}
                       </td>
                       <td className="py-3 px-4 text-right font-data text-[var(--text-primary)]">
-                        {row.infractionsCount}
+                        {row.scaledCount}
                       </td>
                       <td className="py-3 px-4 text-right font-data text-[var(--status-regular)] font-medium">
-                        {formatBRL(row.nicAvoided)}
+                        {formatBRL(row.scaledNic)}
                       </td>
-                      <td className="py-3 px-5 text-right font-data font-bold text-[var(--text-primary)]">
-                        {formatBRL(row.totalCost)}
+                      <td className="py-3 px-4 text-right font-data font-bold text-[var(--text-primary)]">
+                        {formatBRL(row.scaledCost)}
+                      </td>
+                      <td className="py-3 px-5 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onNavigateModule('crud-vehicles')}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#047C94] dark:text-[#68ACBF] hover:underline whitespace-nowrap cursor-pointer"
+                        >
+                          Ver Frota
+                          <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -1252,272 +1656,6 @@ export function ControlTower({
           )}
         </div>
       </motion.section>
-
-      {/* Modal de Cadastro Rapido (PostgreSQL SaveInCloud) */}
-      <AnimatePresence>
-        {createModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setCreateModalOpen(false)}
-              className="fixed inset-0 bg-black/70 backdrop-blur-sm"
-            />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 10 }}
-              className="relative z-10 w-full max-w-md rounded-2xl bg-[#0C1114] border border-[#9CB9C1]/25 p-6 text-[#FDFEFF] shadow-2xl"
-            >
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h2 className="text-base font-bold">Novo Cadastro · SaveInCloud</h2>
-                  <p className="text-[11px] font-mono text-[#78959D]">
-                    Gravado em renave.frotas (RLS+FORCE · WORM)
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setCreateModalOpen(false)}
-                  className="p-1.5 rounded-lg text-[#78959D] hover:text-[#FDFEFF] cursor-pointer"
-                  aria-label="Fechar"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#010101] border border-[#9CB9C1]/15 mb-4">
-                {(
-                  [
-                    ['vehicle', 'Veículo'],
-                    ['driver', 'Motorista'],
-                    ['fine', 'Multa AIT'],
-                  ] as const
-                ).map(([tabId, label]) => (
-                  <button
-                    key={tabId}
-                    type="button"
-                    onClick={() => {
-                      setCreateTab(tabId);
-                      setCreateError('');
-                    }}
-                    className={`py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                      createTab === tabId
-                        ? 'bg-[#047C94] text-[#FDFEFF]'
-                        : 'text-[#9CB9C1] hover:text-[#FDFEFF]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <form onSubmit={(e) => void handleCreateSubmit(e)} className="space-y-3">
-                {createTab === 'vehicle' && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Placa</label>
-                        <input
-                          required
-                          placeholder="ABC1D23"
-                          value={vehPlate}
-                          onChange={(e) => setVehPlate(e.target.value.toUpperCase())}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">UF</label>
-                        <input
-                          required
-                          maxLength={2}
-                          value={vehUf}
-                          onChange={(e) => setVehUf(e.target.value.toUpperCase())}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">RENAVAM (11 dígitos)</label>
-                      <input
-                        required
-                        placeholder="01234567890"
-                        value={vehRenavam}
-                        onChange={(e) => setVehRenavam(e.target.value)}
-                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Modelo</label>
-                      <input
-                        required
-                        placeholder="Volvo FH 540 6x4"
-                        value={vehModel}
-                        onChange={(e) => setVehModel(e.target.value)}
-                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
-                      />
-                    </div>
-                  </>
-                )}
-
-                {createTab === 'driver' && (
-                  <>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Nome completo</label>
-                      <input
-                        required
-                        placeholder="João da Silva"
-                        value={drvName}
-                        onChange={(e) => setDrvName(e.target.value)}
-                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">CPF (11 dígitos)</label>
-                        <input
-                          required
-                          placeholder="00000000000"
-                          value={drvCpf}
-                          onChange={(e) => setDrvCpf(e.target.value)}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">WhatsApp</label>
-                        <input
-                          placeholder="11999990000"
-                          value={drvPhone}
-                          onChange={(e) => setDrvPhone(e.target.value)}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">CNH</label>
-                        <input
-                          required
-                          placeholder="01234567890"
-                          value={drvCnh}
-                          onChange={(e) => setDrvCnh(e.target.value)}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Cat.</label>
-                        <input
-                          required
-                          value={drvCat}
-                          onChange={(e) => setDrvCat(e.target.value.toUpperCase())}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Validade</label>
-                        <input
-                          required
-                          type="date"
-                          value={drvCnhExp}
-                          onChange={(e) => setDrvCnhExp(e.target.value)}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-2 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                    </div>
-                  </>
-                )}
-
-                {createTab === 'fine' && (
-                  <>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Placa</label>
-                        <input
-                          required
-                          placeholder={vehicles[0]?.plate || 'FTR3A10'}
-                          value={finePlate}
-                          onChange={(e) => setFinePlate(e.target.value.toUpperCase())}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Nº AIT</label>
-                        <input
-                          required
-                          placeholder="PRF-2026-99001"
-                          value={fineAit}
-                          onChange={(e) => setFineAit(e.target.value.toUpperCase())}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Valor (R$)</label>
-                        <input
-                          required
-                          value={fineAmount}
-                          onChange={(e) => setFineAmount(e.target.value)}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs font-mono text-[#FDFEFF]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Condutor</label>
-                        <select
-                          value={fineDriverId}
-                          onChange={(e) => setFineDriverId(e.target.value)}
-                          className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-2.5 py-2 text-xs text-[#FDFEFF]"
-                        >
-                          <option value="">Auto-sugerir da escala</option>
-                          {drivers.map((d) => (
-                            <option key={d.id} value={d.id}>
-                              {d.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Órgão Autuador</label>
-                      <input
-                        value={fineAgency}
-                        onChange={(e) => setFineAgency(e.target.value)}
-                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold text-[#9CB9C1] mb-1">Descrição da infração</label>
-                      <input
-                        required
-                        placeholder="Excesso de velocidade até 20%"
-                        value={fineDesc}
-                        onChange={(e) => setFineDesc(e.target.value)}
-                        className="w-full rounded-lg bg-[#010101] border border-[#9CB9C1]/25 px-3 py-2 text-xs text-[#FDFEFF]"
-                      />
-                    </div>
-                  </>
-                )}
-
-                {createError && (
-                  <p role="alert" className="text-xs text-red-400 bg-red-950/50 border border-red-500/30 rounded-lg px-3 py-2">
-                    {createError}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setCreateModalOpen(false)}>
-                    Cancelar
-                  </Button>
-                  <Button type="submit" variant="primary" size="sm" disabled={createSaving}>
-                    {createSaving ? 'Gravando...' : 'Salvar no Banco'}
-                  </Button>
-                </div>
-              </form>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </div>
   );
 }

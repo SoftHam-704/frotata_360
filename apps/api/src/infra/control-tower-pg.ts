@@ -151,8 +151,9 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         crlv_expires_at: string | null;
         has_active_gravame: boolean;
         status: string;
+        created_at: string;
       }>(
-        `SELECT id, legal_entity_id, plate, renavam, uf, model_name, crlv_expires_at, has_active_gravame, status
+        `SELECT id, legal_entity_id, plate, renavam, uf, model_name, crlv_expires_at, has_active_gravame, status, created_at
            FROM frotas.vehicles
           ORDER BY created_at DESC`,
       ),
@@ -165,8 +166,9 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         cnh_expires_at: string;
         phone_whatsapp: string | null;
         status: string;
+        created_at: string;
       }>(
-        `SELECT id, name, cpf, cnh_number, cnh_category, cnh_expires_at, phone_whatsapp, status
+        `SELECT id, name, cpf, cnh_number, cnh_category, cnh_expires_at, phone_whatsapp, status, created_at
            FROM frotas.drivers
           ORDER BY name ASC`,
       ),
@@ -606,28 +608,41 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         serproAgreement: 'SERPRO e-Frotas · SNE Ativo',
         ecnpjExpiryDays,
       },
-      vehicles: vehiclesRes.rows.map((v) => ({
-        id: v.id,
-        legalEntityId: v.legal_entity_id,
-        plate: v.plate,
-        renavam: v.renavam,
-        uf: v.uf,
-        modelName: v.model_name ?? '',
-        crlvExpiresAt: v.crlv_expires_at,
-        hasActiveGravame: v.has_active_gravame,
-        status: v.status,
-      })),
-      drivers: driversRes.rows.map((d) => ({
-        id: d.id,
-        name: d.name,
-        cpfMasked: maskCpf(d.cpf),
-        cpfLast4: d.cpf.replace(/\D/g, '').slice(-4),
-        cnhNumber: d.cnh_number,
-        cnhCategory: d.cnh_category,
-        cnhExpiresAt: d.cnh_expires_at,
-        phoneWhatsapp: d.phone_whatsapp ?? '',
-        status: d.status,
-      })),
+      vehicles: vehiclesRes.rows.map((v) => {
+        const assign = assignmentByVehicle.get(v.id);
+        const primaryDrv = assign ? driverById.get(assign.driver_id) : undefined;
+        return {
+          id: v.id,
+          legalEntityId: v.legal_entity_id,
+          plate: v.plate,
+          renavam: v.renavam,
+          uf: v.uf,
+          modelName: v.model_name ?? '',
+          crlvExpiresAt: v.crlv_expires_at,
+          hasActiveGravame: v.has_active_gravame,
+          status: v.status,
+          primaryDriver: primaryDrv?.name ?? '',
+          createdAt: formatDateTimeBr(v.created_at),
+        };
+      }),
+      drivers: driversRes.rows.map((d) => {
+        const assignRow = assignmentsRes.rows.find((a) => a.driver_id === d.id);
+        const assignedVeh = assignRow ? vehicleById.get(assignRow.vehicle_id) : undefined;
+        return {
+          id: d.id,
+          name: d.name,
+          cpf: d.cpf,
+          cpfMasked: maskCpf(d.cpf),
+          cpfLast4: d.cpf.replace(/\D/g, '').slice(-4),
+          cnhNumber: d.cnh_number,
+          cnhCategory: d.cnh_category,
+          cnhExpiresAt: d.cnh_expires_at,
+          phoneWhatsapp: d.phone_whatsapp ?? '',
+          defaultVehiclePlate: assignedVeh?.plate ?? '',
+          status: d.status,
+          createdAt: formatDateTimeBr(d.created_at),
+        };
+      }),
       infractions,
       complianceAlerts,
       driverRankings: [...driverRankMap.values()].sort((a, b) => b.totalCost - a.totalCost),
@@ -1183,5 +1198,300 @@ export async function contestDriverNominationPg(
     });
 
     return { fineId, status: 'contested', contestReason: reason };
+  });
+}
+
+export async function updateVehiclePg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  vehicleId: string,
+  input: {
+    plate: string;
+    renavam: string;
+    uf: BrazilianUf;
+    modelName?: string;
+    crlvExpiresAt?: string | null;
+    hasActiveGravame?: boolean;
+    status?: 'ACTIVE' | 'MAINTENANCE' | 'DEMOBILIZING' | 'INACTIVE';
+  },
+) {
+  if (!(input.uf in UF_CAPABILITIES_2026)) {
+    throw new Error(`UF invalida: ${input.uf}`);
+  }
+  const plate = normalizePlate(input.plate);
+  const renavam = normalizeRenavam(input.renavam);
+  const status = input.status ?? 'ACTIVE';
+  const crlvIso = input.crlvExpiresAt
+    ? new Date(input.crlvExpiresAt).toISOString()
+    : new Date(Date.now() + 365 * 86400000).toISOString();
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const res = await client.query<{ id: string }>(
+      `UPDATE frotas.vehicles
+          SET plate = $2,
+              renavam = $3,
+              uf = $4,
+              model_name = $5,
+              crlv_expires_at = $6,
+              has_active_gravame = $7,
+              status = $8,
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING id`,
+      [
+        vehicleId,
+        plate,
+        renavam,
+        input.uf,
+        input.modelName?.trim() || 'Veículo da frota',
+        crlvIso,
+        Boolean(input.hasActiveGravame),
+        status,
+      ],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Veiculo nao encontrado.');
+    }
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'VEHICLE_UPDATED',
+      entityType: 'vehicle',
+      entityId: vehicleId,
+      payload: { plate, renavam, uf: input.uf, status },
+    });
+
+    return {
+      id: vehicleId,
+      plate,
+      renavam,
+      uf: input.uf,
+      modelName: input.modelName?.trim() || 'Veículo da frota',
+      crlvExpiresAt: crlvIso,
+      hasActiveGravame: Boolean(input.hasActiveGravame),
+      status,
+    };
+  });
+}
+
+export async function deleteVehiclePg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  vehicleId: string,
+) {
+  return withTenantContext(pool, empresaId, async (client) => {
+    await client.query('DELETE FROM frotas.vehicle_driver_assignments WHERE vehicle_id = $1', [
+      vehicleId,
+    ]);
+    const res = await client.query<{ id: string; plate: string }>(
+      'DELETE FROM frotas.vehicles WHERE id = $1 RETURNING id, plate',
+      [vehicleId],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Veiculo nao encontrado.');
+    }
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'VEHICLE_DELETED',
+      entityType: 'vehicle',
+      entityId: vehicleId,
+      payload: { plate: res.rows[0].plate },
+    });
+
+    return { deleted: true, id: vehicleId };
+  });
+}
+
+export async function updateDriverPg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  driverId: string,
+  input: {
+    name: string;
+    cpf: string;
+    cnhNumber: string;
+    cnhCategory?: string;
+    cnhExpiresAt: string;
+    phoneWhatsapp?: string;
+    status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
+  },
+) {
+  const cpf = normalizeCpf(input.cpf);
+  const cnhNumber = input.cnhNumber.replace(/\D/g, '');
+  const cnhCategory = (input.cnhCategory ?? 'B').toUpperCase().slice(0, 5);
+  const cnhExpiresIso = new Date(input.cnhExpiresAt).toISOString();
+  const phone = (input.phoneWhatsapp ?? '').replace(/\D/g, '') || null;
+  const status = input.status ?? 'ACTIVE';
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const res = await client.query<{ id: string }>(
+      `UPDATE frotas.drivers
+          SET name = $2,
+              cpf = $3,
+              cnh_number = $4,
+              cnh_category = $5,
+              cnh_expires_at = $6,
+              phone_whatsapp = $7,
+              status = $8,
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING id`,
+      [driverId, input.name.trim(), cpf, cnhNumber, cnhCategory, cnhExpiresIso, phone, status],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Motorista nao encontrado.');
+    }
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'DRIVER_UPDATED',
+      entityType: 'driver',
+      entityId: driverId,
+      payload: { name: input.name.trim(), cnhCategory, status },
+    });
+
+    return { id: driverId, name: input.name.trim(), status };
+  });
+}
+
+export async function deleteDriverPg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  driverId: string,
+) {
+  return withTenantContext(pool, empresaId, async (client) => {
+    await client.query('DELETE FROM frotas.vehicle_driver_assignments WHERE driver_id = $1', [
+      driverId,
+    ]);
+    const res = await client.query<{ id: string; name: string }>(
+      'DELETE FROM frotas.drivers WHERE id = $1 RETURNING id, name',
+      [driverId],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Motorista nao encontrado.');
+    }
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'DRIVER_DELETED',
+      entityType: 'driver',
+      entityId: driverId,
+      payload: { name: res.rows[0].name },
+    });
+
+    return { deleted: true, id: driverId };
+  });
+}
+
+export async function updateFinePg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  fineId: string,
+  input: {
+    plate: string;
+    aitNumber: string;
+    issuingAgency?: string;
+    infractionCode?: string;
+    description: string;
+    originalAmountCents: number;
+    sneEligible?: boolean;
+    driverIdDeadlineIso?: string;
+    driverId?: string | null;
+    status?: string;
+  },
+) {
+  const plate = normalizePlate(input.plate);
+  const aitNumber = input.aitNumber.trim().toUpperCase();
+  const status = input.status ?? 'OPEN';
+  const driverIdPending = status === 'OPEN';
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const vehRes = await client.query<{ id: string }>(
+      'SELECT id FROM frotas.vehicles WHERE plate = $1 LIMIT 1',
+      [plate],
+    );
+    const vehicleId = vehRes.rows[0]?.id ?? null;
+
+    const res = await client.query<{ id: string }>(
+      `UPDATE frotas.traffic_fines
+          SET vehicle_id = $2,
+              plate = $3,
+              ait_number = $4,
+              issuing_agency = $5,
+              infraction_code = $6,
+              description = $7,
+              original_amount_cents = $8,
+              sne_eligible = $9,
+              driver_id_deadline = COALESCE($10, driver_id_deadline),
+              nominated_driver_id = $11,
+              status = $12,
+              driver_id_pending = $13,
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING id`,
+      [
+        fineId,
+        vehicleId,
+        plate,
+        aitNumber,
+        input.issuingAgency?.trim() || 'SERPRO e-Frotas / Órgão Autuador',
+        input.infractionCode?.trim() || '745-50',
+        input.description.trim(),
+        Math.round(Number(input.originalAmountCents)),
+        input.sneEligible ?? true,
+        input.driverIdDeadlineIso ? new Date(input.driverIdDeadlineIso).toISOString() : null,
+        input.driverId ?? null,
+        status,
+        driverIdPending,
+      ],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Multa nao encontrada.');
+    }
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'FINE_UPDATED',
+      entityType: 'traffic_fine',
+      entityId: fineId,
+      payload: { plate, aitNumber, status },
+    });
+
+    return { id: fineId, plate, aitNumber, status };
+  });
+}
+
+export async function deleteFinePg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  fineId: string,
+) {
+  return withTenantContext(pool, empresaId, async (client) => {
+    await client.query('DELETE FROM frotas.driver_nomination_terms WHERE fine_id = $1', [fineId]);
+    await client.query('DELETE FROM frotas.audited_savings WHERE fine_id = $1', [fineId]);
+    const res = await client.query<{ id: string; ait_number: string }>(
+      'DELETE FROM frotas.traffic_fines WHERE id = $1 RETURNING id, ait_number',
+      [fineId],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Multa nao encontrada.');
+    }
+
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'FINE_DELETED',
+      entityType: 'traffic_fine',
+      entityId: fineId,
+      payload: { aitNumber: res.rows[0].ait_number },
+    });
+
+    return { deleted: true, id: fineId };
   });
 }

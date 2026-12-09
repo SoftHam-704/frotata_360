@@ -239,3 +239,211 @@ export async function loginByCnpjAndNamePg(params: {
     user: result,
   };
 }
+
+export interface CompanyUserListItem {
+  id: string;
+  nome: string;
+  sobrenome: string;
+  email: string | null;
+  role: UserRole;
+  deveTrocarSenha: boolean;
+  ativo: boolean;
+  ultimoLoginEm: string | null;
+  createdAt: string;
+}
+
+export async function listUsersPg(
+  pool: PgPoolLike,
+  empresaId: number,
+): Promise<CompanyUserListItem[]> {
+  return withTenantContext(pool, empresaId, async (client) => {
+    const res = await client.query<{
+      id: string;
+      nome: string;
+      sobrenome: string;
+      email: string | null;
+      role: UserRole;
+      deve_trocar_senha: boolean;
+      ativo: boolean;
+      ultimo_login_em: string | null;
+      created_at: string;
+    }>(
+      `SELECT id, nome, sobrenome, email, role, deve_trocar_senha, ativo, ultimo_login_em, created_at
+         FROM frotas.usuarios
+        ORDER BY created_at ASC`,
+    );
+    return res.rows.map((r) => ({
+      id: r.id,
+      nome: r.nome,
+      sobrenome: r.sobrenome,
+      email: r.email,
+      role: r.role,
+      deveTrocarSenha: r.deve_trocar_senha,
+      ativo: r.ativo,
+      ultimoLoginEm: r.ultimo_login_em,
+      createdAt: r.created_at,
+    }));
+  });
+}
+
+export async function updateUserPg(
+  pool: PgPoolLike,
+  empresaId: number,
+  userId: string,
+  input: {
+    nome: string;
+    sobrenome: string;
+    email?: string | null;
+    role: UserRole;
+    deveTrocarSenha: boolean;
+    ativo: boolean;
+    senha?: string;
+  },
+): Promise<AuthenticatedUserSummary> {
+  const nome = input.nome.trim();
+  const sobrenome = input.sobrenome.trim();
+  const nomeNorm = normalizeLoginPart(nome);
+  const sobrenomeNorm = normalizeLoginPart(sobrenome);
+  if (!nomeNorm || !sobrenomeNorm) {
+    throw new AuthServiceError('INVALID_CREDENTIALS', 'Informe nome e sobrenome.');
+  }
+
+  return withTenantContext(pool, empresaId, async (client) => {
+    const dup = await client.query<{ id: string }>(
+      `SELECT id FROM frotas.usuarios
+        WHERE empresa_id = $1
+          AND nome_normalizado = $2
+          AND sobrenome_normalizado = $3
+          AND id <> $4
+        LIMIT 1`,
+      [empresaId, nomeNorm, sobrenomeNorm, userId],
+    );
+    if (dup.rows.length > 0) {
+      throw new AuthServiceError(
+        'DUPLICATE_USER_NAME',
+        `Ja existe outro usuario com nome "${nome} ${sobrenome}" (ignorando acentos e maiusculas).`,
+      );
+    }
+
+    if (input.senha && input.senha.trim()) {
+      const senhaHash = hashPassword(input.senha);
+      const res = await client.query<{ id: string }>(
+        `UPDATE frotas.usuarios
+            SET nome = $2,
+                sobrenome = $3,
+                nome_normalizado = $4,
+                sobrenome_normalizado = $5,
+                email = $6,
+                role = $7,
+                deve_trocar_senha = $8,
+                ativo = $9,
+                senha_hash = $10,
+                updated_at = NOW()
+          WHERE id = $1
+          RETURNING id`,
+        [
+          userId,
+          nome,
+          sobrenome,
+          nomeNorm,
+          sobrenomeNorm,
+          input.email?.trim() || null,
+          input.role,
+          input.deveTrocarSenha,
+          input.ativo,
+          senhaHash,
+        ],
+      );
+      if (res.rows.length === 0) {
+        throw new Error('Usuario nao encontrado.');
+      }
+    } else {
+      const res = await client.query<{ id: string }>(
+        `UPDATE frotas.usuarios
+            SET nome = $2,
+                sobrenome = $3,
+                nome_normalizado = $4,
+                sobrenome_normalizado = $5,
+                email = $6,
+                role = $7,
+                deve_trocar_senha = $8,
+                ativo = $9,
+                updated_at = NOW()
+          WHERE id = $1
+          RETURNING id`,
+        [
+          userId,
+          nome,
+          sobrenome,
+          nomeNorm,
+          sobrenomeNorm,
+          input.email?.trim() || null,
+          input.role,
+          input.deveTrocarSenha,
+          input.ativo,
+        ],
+      );
+      if (res.rows.length === 0) {
+        throw new Error('Usuario nao encontrado.');
+      }
+    }
+
+    return {
+      id: userId,
+      nome,
+      sobrenome,
+      email: input.email?.trim() || null,
+      role: input.role,
+      deveTrocarSenha: input.deveTrocarSenha,
+    };
+  });
+}
+
+export async function deleteUserPg(
+  pool: PgPoolLike,
+  empresaId: number,
+  userId: string,
+  actorUserId: string,
+): Promise<{ deleted: true; id: string }> {
+  if (userId === actorUserId) {
+    throw new Error('Nao e permitido excluir o proprio usuario autenticado.');
+  }
+  return withTenantContext(pool, empresaId, async (client) => {
+    await client.query('DELETE FROM frotas.refresh_tokens WHERE usuario_id = $1', [userId]);
+    const res = await client.query<{ id: string }>(
+      'DELETE FROM frotas.usuarios WHERE id = $1 RETURNING id',
+      [userId],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Usuario nao encontrado.');
+    }
+    return { deleted: true, id: userId };
+  });
+}
+
+export async function changePasswordPg(
+  pool: PgPoolLike,
+  empresaId: number,
+  userId: string,
+  newPassword: string,
+): Promise<{ updated: true }> {
+  if (!newPassword || newPassword.length < 6) {
+    throw new Error('A nova senha deve conter pelo menos 6 caracteres.');
+  }
+  const senhaHash = hashPassword(newPassword);
+  return withTenantContext(pool, empresaId, async (client) => {
+    const res = await client.query<{ id: string }>(
+      `UPDATE frotas.usuarios
+          SET senha_hash = $2,
+              deve_trocar_senha = FALSE,
+              updated_at = NOW()
+        WHERE id = $1
+        RETURNING id`,
+      [userId, senhaHash],
+    );
+    if (res.rows.length === 0) {
+      throw new Error('Usuario nao encontrado.');
+    }
+    return { updated: true };
+  });
+}

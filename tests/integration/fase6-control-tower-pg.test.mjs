@@ -430,15 +430,35 @@ test('Fase 6 — Torre de Controle 360 conectada ao PostgreSQL RLS+FORCE (CRUD +
     assert.equal(ov.auditCount, 5); // vehicle + driver + fine + dispatch + confirm
   });
 
-  await t.test('T2: Frontend App.tsx e ControlTower.tsx consomem overview real sem COMPANY_PROFILE mockado', () => {
-    const appSrc = fs.readFileSync(path.join(ROOT_DIR, 'apps', 'web', 'src', 'App.tsx'), 'utf8');
+  await t.test('T2: Frontend App.tsx, ControlTower.tsx e 4 CRUDs em 2 abas consomem API real sem lixo AI Studio', () => {
+    const webDir = path.join(ROOT_DIR, 'apps', 'web');
+    const appSrc = fs.readFileSync(path.join(webDir, 'src', 'App.tsx'), 'utf8');
     const towerSrc = fs.readFileSync(
-      path.join(ROOT_DIR, 'apps', 'web', 'src', 'components', 'ControlTower.tsx'),
+      path.join(webDir, 'src', 'components', 'ControlTower.tsx'),
       'utf8',
     );
     assert.match(appSrc, /fetchControlTowerOverviewApi/);
     assert.match(appSrc, /SaveInCloud RLS\+FORCE/);
+    assert.match(appSrc, /VehiclesCrud/);
+    assert.match(appSrc, /DriversCrud/);
+    assert.match(appSrc, /FinesCrud/);
+    assert.match(appSrc, /UsersCrud/);
     assert.doesNotMatch(towerSrc, /COMPANY_PROFILE/);
-    assert.match(towerSrc, /Novo Cadastro/);
+    assert.match(towerSrc, /CockpitArcGauge/);
+    assert.match(towerSrc, /TacticalDossierPanel/);
+
+    for (const rel of [
+      'src/components/crud/CrudTwoTabShell.tsx',
+      'src/components/crud/CrudFormSection.tsx',
+      'src/components/dashboard/DashboardVisuals.tsx',
+      'src/components/dashboard/TacticalDossierPanel.tsx',
+      'src/components/auth/LoginBladeView.tsx',
+    ]) {
+      assert.equal(fs.existsSync(path.join(webDir, rel)), true, `Missing ${rel}`);
+    }
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(webDir, 'package.json'), 'utf8'));
+    assert.equal(Boolean(pkg.dependencies['@google/genai']), false);
+    assert.equal(Boolean(pkg.dependencies.express), false);
   });
 });

@@ -447,10 +447,10 @@ test('Fase 5 — Autenticacao Padrao Alvenar (CNPJ + Nome + Sobrenome + Senha, M
     }
   });
 
-  await t.test('T7 (Portal Web Gate): App.tsx exige LoginScreen, persiste em sessionStorage, oferece Sair e passa authToken para IRIS', () => {
+  await t.test('T7 (Portal Web Gate): App.tsx exige LoginBladeView, persiste em sessionStorage, oferece Sair e passa authToken para IRIS', () => {
     const appPath = path.join(ROOT_DIR, 'apps', 'web', 'src', 'App.tsx');
     const src = fs.readFileSync(appPath, 'utf8');
-    assert.match(src, /import \{ LoginScreen \} from '\.\/components\/LoginScreen'/);
+    assert.match(src, /LoginBladeView/);
     assert.match(src, /sessionStorage/);
     assert.match(src, /LogOut/);
     assert.match(src, /if \(!session\)/);

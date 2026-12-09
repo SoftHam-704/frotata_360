@@ -133,18 +133,35 @@ export interface ControlTowerVehicle {
   crlvExpiresAt: string | null;
   hasActiveGravame: boolean;
   status: string;
+  primaryDriver?: string;
+  createdAt?: string;
 }
 
 export interface ControlTowerDriver {
   id: string;
   name: string;
+  cpf?: string;
   cpfMasked: string;
   cpfLast4: string;
   cnhNumber: string;
   cnhCategory: string;
   cnhExpiresAt: string;
   phoneWhatsapp: string;
+  defaultVehiclePlate?: string;
   status: string;
+  createdAt?: string;
+}
+
+export interface CompanyUserApiItem {
+  id: string;
+  nome: string;
+  sobrenome: string;
+  email: string | null;
+  role: 'ADMIN' | 'FLEET_MANAGER' | 'OPERATOR';
+  deveTrocarSenha: boolean;
+  ativo: boolean;
+  ultimoLoginEm: string | null;
+  createdAt: string;
 }
 
 export interface ControlTowerOverviewResponse {
@@ -284,4 +301,150 @@ export function contestFineIndicationApi(
     authToken,
     { method: 'POST', body: JSON.stringify({ reason }) },
   );
+}
+
+export function dispatchFineBatchApi(authToken: string, fineIds: string[]) {
+  return authedJson<{ dispatchedCount: number }>('/api/v1/fines/dispatch-batch', authToken, {
+    method: 'POST',
+    body: JSON.stringify({ fineIds }),
+  });
+}
+
+export function updateVehicleApi(
+  authToken: string,
+  vehicleId: string,
+  payload: {
+    plate: string;
+    renavam: string;
+    uf: string;
+    modelName: string;
+    crlvExpiresAt?: string | null;
+    hasActiveGravame?: boolean;
+    status?: 'ACTIVE' | 'MAINTENANCE' | 'DEMOBILIZING' | 'INACTIVE';
+  },
+) {
+  return authedJson<{ id: string }>(`/api/v1/vehicles/${encodeURIComponent(vehicleId)}`, authToken, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteVehicleApi(authToken: string, vehicleId: string) {
+  return authedJson<{ deleted: boolean }>(
+    `/api/v1/vehicles/${encodeURIComponent(vehicleId)}`,
+    authToken,
+    { method: 'DELETE' },
+  );
+}
+
+export function updateDriverApi(
+  authToken: string,
+  driverId: string,
+  payload: {
+    name: string;
+    cpf: string;
+    cnhNumber: string;
+    cnhCategory: string;
+    cnhExpiresAt: string;
+    phoneWhatsapp?: string;
+    status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
+  },
+) {
+  return authedJson<{ id: string }>(`/api/v1/drivers/${encodeURIComponent(driverId)}`, authToken, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDriverApi(authToken: string, driverId: string) {
+  return authedJson<{ deleted: boolean }>(
+    `/api/v1/drivers/${encodeURIComponent(driverId)}`,
+    authToken,
+    { method: 'DELETE' },
+  );
+}
+
+export function updateFineApi(
+  authToken: string,
+  fineId: string,
+  payload: {
+    plate: string;
+    aitNumber: string;
+    issuingAgency?: string;
+    infractionCode?: string;
+    description: string;
+    originalAmountCents: number;
+    sneEligible?: boolean;
+    driverIdDeadlineIso?: string;
+    driverId?: string | null;
+    status?: string;
+  },
+) {
+  return authedJson<{ id: string }>(`/api/v1/fines/${encodeURIComponent(fineId)}`, authToken, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteFineApi(authToken: string, fineId: string) {
+  return authedJson<{ deleted: boolean }>(
+    `/api/v1/fines/${encodeURIComponent(fineId)}`,
+    authToken,
+    { method: 'DELETE' },
+  );
+}
+
+export function fetchUsersApi(authToken: string) {
+  return authedJson<{ items: CompanyUserApiItem[] }>('/api/v1/users', authToken);
+}
+
+export function createUserApi(
+  authToken: string,
+  payload: {
+    nome: string;
+    sobrenome: string;
+    email?: string | null;
+    senha: string;
+    role: 'ADMIN' | 'FLEET_MANAGER' | 'OPERATOR';
+    deveTrocarSenha: boolean;
+  },
+) {
+  return authedJson<{ id: string }>('/api/v1/users', authToken, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateUserApi(
+  authToken: string,
+  userId: string,
+  payload: {
+    nome: string;
+    sobrenome: string;
+    email?: string | null;
+    role: 'ADMIN' | 'FLEET_MANAGER' | 'OPERATOR';
+    deveTrocarSenha: boolean;
+    ativo: boolean;
+    senha?: string;
+  },
+) {
+  return authedJson<{ id: string }>(`/api/v1/users/${encodeURIComponent(userId)}`, authToken, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteUserApi(authToken: string, userId: string) {
+  return authedJson<{ deleted: boolean }>(
+    `/api/v1/users/${encodeURIComponent(userId)}`,
+    authToken,
+    { method: 'DELETE' },
+  );
+}
+
+export function changePasswordApi(authToken: string, newPassword: string) {
+  return authedJson<{ updated: boolean }>('/api/v1/auth/change-password', authToken, {
+    method: 'POST',
+    body: JSON.stringify({ newPassword }),
+  });
 }
