@@ -8,6 +8,7 @@ import {
   MessageSquareText,
   Moon,
   Palette,
+  QrCode,
   RefreshCw,
   Smartphone,
   Sun,
@@ -21,6 +22,7 @@ import { ControlTower, type DashboardNavigateTarget } from './components/Control
 import { DesignSystemShowcase } from './components/DesignSystemShowcase';
 import { DriverZeroApp } from './components/DriverZeroApp';
 import { IrisAssistantDrawer } from './components/IrisAssistantDrawer';
+import { WhatsappChannelView } from './components/WhatsappChannelView';
 import { DriversCrud } from './components/crud/modules/DriversCrud';
 import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
@@ -58,6 +60,7 @@ type ActiveView =
   | 'crud-drivers'
   | 'crud-fines'
   | 'crud-users'
+  | 'whatsapp-channel'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -294,6 +297,12 @@ export default function App() {
 
   const systemNavItems: SidebarNavItem[] = [
     {
+      id: 'whatsapp-channel',
+      label: 'Canal WhatsApp',
+      caption: 'Evolution API · QR Code',
+      icon: <QrCode className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    },
+    {
       id: 'design-system',
       label: 'Design System Oficial',
       caption: 'Tokens, Tipografia & UI',
@@ -308,6 +317,7 @@ export default function App() {
     'crud-drivers': 'Cadastros · Motoristas',
     'crud-fines': 'Cadastros · Multas / AITs',
     'crud-users': 'Cadastros · Usuários da Empresa',
+    'whatsapp-channel': 'Integrações · Canal WhatsApp',
     'design-system': 'Design System Oficial',
   };
 
@@ -664,6 +674,13 @@ export default function App() {
                   onConfirmIndication={handleConfirmIndication}
                   onContestInfraction={handleContestInfraction}
                   onBackToTower={() => setActiveView('control-tower')}
+                />
+              )}
+
+              {activeView === 'whatsapp-channel' && (
+                <WhatsappChannelView
+                  authToken={session.accessToken}
+                  companyCnpj={companyCnpjDisplay}
                 />
               )}
 

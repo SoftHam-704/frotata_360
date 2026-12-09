@@ -51,6 +51,15 @@ import {
   updateVehiclePg,
 } from './infra/control-tower-pg.ts';
 import { TenantAccessError, withTenantContext, type PgPoolLike } from './infra/tenant-schema.ts';
+import {
+  connectWhatsappQrPg,
+  disconnectWhatsappPg,
+  getWhatsappStatusPg,
+  handleEvolutionWebhookPg,
+  resolveAuthorizedInstanceName,
+  sendWhatsappTextPg,
+  validateEvolutionWebhookSecret,
+} from './infra/whatsapp-evolution.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -393,6 +402,27 @@ export function createFrotasServer(
         return;
       }
 
+      // Webhook Evolution API (padrao RepOne: responde 200 imediatamente, valida secret e filtra db_nome='renave')
+      if (method === 'POST' && pathname === '/api/v1/webhooks/evolution') {
+        const body = await readJsonBody<{
+          event?: string;
+          instance?: string;
+          data?: Record<string, unknown>;
+        }>(req);
+        sendJson(res, 200, { received: true });
+
+        if (!validateEvolutionWebhookSecret(req.headers, parsedUrl.searchParams.get('token'))) {
+          return;
+        }
+        if (options?.authPools) {
+          const { masterPool, appPool } = options.authPools;
+          setImmediate(() => {
+            handleEvolutionWebhookPg(masterPool, appPool, body).catch(() => {});
+          });
+        }
+        return;
+      }
+
       // Rotas protegidas por JWT (tenantId sempre extraido do token)
       if (pathname.startsWith('/api/v1/')) {
         const auth = extractAuth(req);
@@ -557,6 +587,7 @@ export function createFrotasServer(
               pgEmpresaId,
               auth.sub,
               dispatchMatch[1],
+              { cnpjDigits: auth.cnpj },
             );
             sendJson(res, 200, result);
             return;
@@ -669,7 +700,11 @@ export function createFrotasServer(
             const ids = Array.isArray(body.fineIds) ? body.fineIds : [];
             const results = [];
             for (const fid of ids) {
-              results.push(await dispatchZeroAppLinkPg(appPool, pgEmpresaId, auth.sub, fid));
+              results.push(
+                await dispatchZeroAppLinkPg(appPool, pgEmpresaId, auth.sub, fid, {
+                  cnpjDigits: auth.cnpj,
+                }),
+              );
             }
             sendJson(res, 200, { dispatchedCount: results.length, items: results });
             return;
@@ -790,6 +825,43 @@ export function createFrotasServer(
             }
             const result = await changePasswordPg(appPool, pgEmpresaId, auth.sub, body.newPassword);
             sendJson(res, 200, result);
+            return;
+          }
+
+          if (method === 'GET' && pathname === '/api/v1/whatsapp/status') {
+            const tenantCnpj = auth.cnpj ?? '';
+            const status = await getWhatsappStatusPg(appPool, pgEmpresaId, tenantCnpj);
+            sendJson(res, 200, status);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/whatsapp/connect') {
+            const body = await readJsonBody<{ instance?: string }>(req);
+            const tenantCnpj = resolveAuthorizedInstanceName(auth.cnpj ?? '', body.instance);
+            const qr = await connectWhatsappQrPg(appPool, pgEmpresaId, auth.sub, tenantCnpj);
+            sendJson(res, 200, qr);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/whatsapp/disconnect') {
+            const body = await readJsonBody<{ instance?: string }>(req);
+            const tenantCnpj = resolveAuthorizedInstanceName(auth.cnpj ?? '', body.instance);
+            const out = await disconnectWhatsappPg(appPool, pgEmpresaId, auth.sub, tenantCnpj);
+            sendJson(res, 200, out);
+            return;
+          }
+
+          if (method === 'POST' && pathname === '/api/v1/whatsapp/send-test') {
+            const body = await readJsonBody<{ number?: string; text?: string }>(req);
+            if (!body.number || !body.text) {
+              sendJson(res, 400, { error: 'Informe number e text.' });
+              return;
+            }
+            const out = await sendWhatsappTextPg(appPool, pgEmpresaId, auth.sub, auth.cnpj ?? '', {
+              number: body.number,
+              text: body.text,
+            });
+            sendJson(res, 200, out);
             return;
           }
 
@@ -1235,13 +1307,15 @@ export function createFrotasServer(
       const pgCode = (err as { code?: string } | null)?.code;
       const message = err instanceof Error ? err.message : 'Erro interno inesperado.';
       const status =
-        pgCode === '23505' || pgCode === '23503'
-          ? 409
-          : /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori|nao conferem|cadastre ao menos|nao e permitido|pelo menos 6/i.test(
-                message,
-              )
-            ? 422
-            : 500;
+        /acesso nao autorizado/i.test(message)
+          ? 403
+          : pgCode === '23505' || pgCode === '23503'
+            ? 409
+            : /invalida|invalido|bloqueada|nao encontrad|ja foi liquidada|obrigatori|nao conferem|cadastre ao menos|nao e permitido|pelo menos 6/i.test(
+                  message,
+                )
+              ? 422
+              : 500;
       sendJson(res, status, {
         error:
           pgCode === '23505'

@@ -15,6 +15,7 @@ import {
   type PgClientLike,
   type PgPoolLike,
 } from './tenant-schema.ts';
+import { isEvolutionConfigured, sendWhatsappTextPg } from './whatsapp-evolution.ts';
 
 function formatCnpjDisplay(raw: string): string {
   const digits = raw.replace(/\D/g, '').slice(0, 14);
@@ -893,8 +894,9 @@ export async function dispatchZeroAppLinkPg(
   empresaId: number,
   actorUserId: string,
   fineId: string,
+  options?: { cnpjDigits?: string },
 ) {
-  return withTenantContext(pool, empresaId, async (client) => {
+  const baseResult = await withTenantContext(pool, empresaId, async (client) => {
     const fineRes = await client.query<{
       id: string;
       vehicle_id: string | null;
@@ -930,6 +932,13 @@ export async function dispatchZeroAppLinkPg(
       throw new Error('Cadastre ao menos um motorista antes de enviar o link Zero-App.');
     }
 
+    const drvPhoneRes = await client.query<{ name: string; phone_whatsapp: string | null }>(
+      'SELECT name, phone_whatsapp FROM frotas.drivers WHERE id = $1 LIMIT 1',
+      [driverId],
+    );
+    const driverPhone = drvPhoneRes.rows[0]?.phone_whatsapp ?? null;
+    const driverName = drvPhoneRes.rows[0]?.name ?? 'Condutor';
+
     if (!fine.nominated_driver_id) {
       await client.query(
         'UPDATE frotas.traffic_fines SET nominated_driver_id = $2, updated_at = NOW() WHERE id = $1',
@@ -951,6 +960,11 @@ export async function dispatchZeroAppLinkPg(
       [termId, empresaId, fineId, driverId, tokenHash, expiresIso],
     );
 
+    const canalRes = await client.query<{ status: string }>(
+      `SELECT status FROM frotas.wpp_canal WHERE status = 'conectado' LIMIT 1`,
+    );
+    const canalConectado = canalRes.rows.length > 0;
+
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'ZERO_APP_LINK_DISPATCHED',
@@ -963,9 +977,74 @@ export async function dispatchZeroAppLinkPg(
       termId,
       fineId,
       driverId,
+      driverName,
+      driverPhone,
+      plate: fine.plate,
+      aitNumber: fine.ait_number,
+      canalConectado,
       linkSentAt: formatTimeHm(new Date().toISOString()),
     };
   });
+
+  // Disparo real via Evolution API (padrao RepOne) com fallback seguro se canal desconectado
+  if (
+    options?.cnpjDigits &&
+    baseResult.driverPhone &&
+    baseResult.canalConectado &&
+    isEvolutionConfigured()
+  ) {
+    const publicBase = (process.env.APP_PUBLIC_URL ?? 'https://frotas360.softham.com.br').replace(
+      /\/+$/,
+      '',
+    );
+    const deepLink = `${publicBase}/i/${encodeURIComponent(baseResult.aitNumber)}`;
+    const text = [
+      `Olá ${baseResult.driverName},`,
+      '',
+      `SoftHam Frotas 360 — Indicação de Condutor (NIC)`,
+      `Placa: ${baseResult.plate} | AIT: ${baseResult.aitNumber}`,
+      `Confirme sua indicação em 2 toques (sem instalar app) para evitar multa multiplicada:`,
+      deepLink,
+    ].join('\n');
+
+    try {
+      await sendWhatsappTextPg(pool, empresaId, actorUserId, options.cnpjDigits, {
+        number: baseResult.driverPhone,
+        text,
+        fineId,
+      });
+      return {
+        termId: baseResult.termId,
+        fineId: baseResult.fineId,
+        driverId: baseResult.driverId,
+        linkSentAt: baseResult.linkSentAt,
+        whatsappDelivered: true,
+        deliveryChannel: 'WHATSAPP_EVOLUTION',
+      };
+    } catch (err) {
+      return {
+        termId: baseResult.termId,
+        fineId: baseResult.fineId,
+        driverId: baseResult.driverId,
+        linkSentAt: baseResult.linkSentAt,
+        whatsappDelivered: false,
+        deliveryChannel: 'FALLBACK_QUEUE',
+        deliveryReason: err instanceof Error ? err.message : 'Falha no envio Evolution.',
+      };
+    }
+  }
+
+  return {
+    termId: baseResult.termId,
+    fineId: baseResult.fineId,
+    driverId: baseResult.driverId,
+    linkSentAt: baseResult.linkSentAt,
+    whatsappDelivered: false,
+    deliveryChannel: 'FALLBACK_QUEUE',
+    deliveryReason: !baseResult.canalConectado
+      ? 'Canal WhatsApp desconectado — pareie o QR Code em Canal WhatsApp.'
+      : 'Telefone do condutor nao informado.',
+  };
 }
 
 export async function confirmDriverNominationPg(

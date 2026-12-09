@@ -272,11 +272,17 @@ export function createFineApi(
 }
 
 export function dispatchFineLinkApi(authToken: string, fineId: string) {
-  return authedJson<{ termId: string; fineId: string; linkSentAt: string }>(
-    `/api/v1/fines/${encodeURIComponent(fineId)}/dispatch-link`,
-    authToken,
-    { method: 'POST', body: JSON.stringify({}) },
-  );
+  return authedJson<{
+    termId: string;
+    fineId: string;
+    linkSentAt: string;
+    whatsappDelivered?: boolean;
+    deliveryChannel?: string;
+    deliveryReason?: string;
+  }>(`/api/v1/fines/${encodeURIComponent(fineId)}/dispatch-link`, authToken, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
 }
 
 export function confirmFineIndicationApi(
@@ -447,4 +453,50 @@ export function changePasswordApi(authToken: string, newPassword: string) {
     method: 'POST',
     body: JSON.stringify({ newPassword }),
   });
+}
+
+export interface WhatsappStatusResponse {
+  instance: string;
+  provider: string;
+  configured: boolean;
+  state: string | null;
+  status: 'desconectado' | 'pareando' | 'conectado' | 'erro';
+  numeroVinculado: string | null;
+  ultimaConexaoAt: string | null;
+}
+
+export function fetchWhatsappStatusApi(authToken: string) {
+  return authedJson<WhatsappStatusResponse>('/api/v1/whatsapp/status', authToken);
+}
+
+export function connectWhatsappQrApi(authToken: string) {
+  return authedJson<{
+    success: boolean;
+    status: 'CONNECTED' | 'QR_CODE' | 'BUSY';
+    qrcode?: string | null;
+    message?: string;
+    instance: string;
+  }>('/api/v1/whatsapp/connect', authToken, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export function disconnectWhatsappApi(authToken: string) {
+  return authedJson<{ success: boolean; status: string; instance: string }>(
+    '/api/v1/whatsapp/disconnect',
+    authToken,
+    { method: 'POST', body: JSON.stringify({}) },
+  );
+}
+
+export function sendWhatsappTestApi(
+  authToken: string,
+  payload: { number: string; text: string },
+) {
+  return authedJson<{ success: boolean; instance: string; phoneLast4: string }>(
+    '/api/v1/whatsapp/send-test',
+    authToken,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
 }

@@ -275,6 +275,9 @@ function createFullRlsMockPools() {
           if (q.includes('FROM frotas.certificates_a1')) {
             return { rows: certs, rowCount: certs.length };
           }
+          if (q.includes('FROM frotas.wpp_canal')) {
+            return { rows: [], rowCount: 0 };
+          }
           if (q.includes('SELECT count(*)::int AS total FROM frotas.audit_events')) {
             const n = auditEvents.filter((e) => e.empresa_id === currentEmpresaId).length;
             return { rows: [{ total: n }], rowCount: 1 };
