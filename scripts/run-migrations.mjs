@@ -39,15 +39,36 @@ export function listOrderedMigrations(migrationsDir = DEFAULT_MIGRATIONS_DIR) {
   });
 }
 
+function extractVersionNumber(raw) {
+  const s = String(raw ?? '').trim();
+  const m = /(?:^|:)(\d{3})(?:_|$)/.exec(s);
+  return m ? m[1] : s;
+}
+
 export async function ensureMigrationsTable(client) {
   await client.query(`
     CREATE TABLE IF NOT EXISTS public.schema_migrations (
       version TEXT PRIMARY KEY,
-      filename TEXT NOT NULL,
-      checksum_sha256 TEXT NOT NULL,
+      filename TEXT,
+      checksum_sha256 TEXT,
       applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       applied_by TEXT NOT NULL DEFAULT current_user
     )
+  `);
+  await client.query(`
+    DO $$
+    BEGIN
+      ALTER TABLE public.schema_migrations
+        ADD COLUMN IF NOT EXISTS filename TEXT,
+        ADD COLUMN IF NOT EXISTS checksum_sha256 TEXT,
+        ADD COLUMN IF NOT EXISTS applied_by TEXT DEFAULT current_user;
+      IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'schema_migrations' AND column_name = 'scope'
+      ) THEN
+        ALTER TABLE public.schema_migrations ALTER COLUMN scope SET DEFAULT 'frotas';
+      END IF;
+    END $$;
   `);
 }
 
@@ -74,7 +95,9 @@ export async function runMigrationsPlan({
     const appliedRes = await client.query(
       'SELECT version, filename, checksum_sha256, applied_at FROM public.schema_migrations ORDER BY version ASC',
     );
-    const appliedSet = new Set((appliedRes.rows ?? []).map((r) => String(r.version)));
+    const appliedSet = new Set(
+      (appliedRes.rows ?? []).map((r) => extractVersionNumber(r.version)),
+    );
     const pending = migrations.filter((m) => !appliedSet.has(m.version));
 
     if (mode === 'status' || mode === 'dry-run') {
@@ -168,15 +191,25 @@ async function runCli() {
     process.env.DATABASE_ADMIN_URL ||
     process.env.POSTGRES_ADMIN_URL;
 
-  if (!connStr) {
+  const { Pool } = await import('pg');
+  let pool;
+  if (connStr) {
+    pool = new Pool({ connectionString: connStr, ssl: false });
+  } else if (process.env.DB_HOST && process.env.DB_USER && process.env.DB_PASSWORD) {
+    pool = new Pool({
+      host: process.env.DB_HOST,
+      port: Number(process.env.DB_PORT || 5432),
+      database: process.env.DB_NAME || 'renave',
+      user: process.env.DB_USER,
+      password: process.env.DB_PASSWORD,
+      ssl: false,
+    });
+  } else {
     console.error(
-      'Variavel administrativa ausente (defina FROTAS_ADMIN_DATABASE_URL ou DATABASE_ADMIN_URL).',
+      'Credenciais administrativas ausentes (defina FROTAS_ADMIN_DATABASE_URL ou DB_HOST/DB_USER/DB_PASSWORD).',
     );
     process.exit(1);
   }
-
-  const { Pool } = await import('pg');
-  const pool = new Pool({ connectionString: connStr, ssl: false });
   try {
     const out = await runMigrationsPlan({ pool, mode, targetVersion, confirmApply });
     console.log(JSON.stringify(out, null, 2));

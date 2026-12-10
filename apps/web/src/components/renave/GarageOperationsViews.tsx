@@ -429,7 +429,7 @@ export function GarageSaleView({
       <DsModuleHeader
         breadcrumb="Garagem · Vendas & Fechamento"
         title="Vendas & Fechamento Comercial"
-        subtitle="Calcule a margem líquida real na hora, fature a NF-e de saída e dispare a baixa RENAVE automaticamente."
+        subtitle="Calcule a margem líquida real na hora, vincule a chave da NF-e de saída e registre a baixa RENAVE (modo homologação)."
         actions={
           <button
             type="button"
@@ -551,7 +551,7 @@ export function GarageSaleView({
         </CrudFormSection>
 
         <CrudFormSection
-          title="Faturamento NF-e & Saída Automática"
+          title="Vinculação da NF-e & Saída RENAVE"
           icon={<FileCheck2 className="w-3.5 h-3.5" />}
         >
           <CrudField label="Número da NF-e de Saída" required>

@@ -58,39 +58,39 @@ Para cada um dos três nichos, com uma empresa de demonstração:
 
 - [ ] **Módulos:** o menu mostra só os módulos do nicho, no desktop e na gaveta do celular (390 px).
 - [ ] **Tela inicial:** o login cai na tela do nicho principal.
-- [ ] **Rotas:** o servidor responde 403 a rota de módulo não habilitado.
-- [ ] **CNAE:** o cadastro recusa CNAE fora da lista do nicho, recusa `7490-1/04` e recusa CNAE apenas secundário (salvo ITE).
-- [ ] **Pré-requisitos:** a barra de prontidão lista os itens do nicho.
+- [x] **Rotas:** o servidor responde 403 a rota de módulo não habilitado.
+- [x] **CNAE:** o cadastro recusa CNAE fora da lista do nicho, recusa `7490-1/04` e recusa CNAE apenas secundário (salvo ITE).
+- [x] **Pré-requisitos:** a barra de prontidão lista os itens do nicho.
 - [ ] **Vocabulário:** nenhuma tela de garagem mostra "motorista", "NIC" ou "frota"; nenhuma tela de frota mostra "estoque" ou "pátio".
 - [x] Um teste automatizado falha se dois nichos do catálogo tiverem os seis pontos iguais.
 - [ ] Empresa com dois nichos vê os módulos dos dois e abre na tela do principal.
 
 ### 3.4 Troca de nicho é segura
 
-- [ ] Antes de salvar, a tela mostra o que aparece, o que some e quantos registros ficam ocultos.
-- [ ] Nenhum registro é apagado; reativar o nicho devolve tudo.
-- [ ] Com operação RENAVE pendente, a desativação do nicho de comércio é bloqueada com explicação.
-- [ ] A troca gera evento na trilha WORM, sem dado pessoal.
+- [x] Antes de salvar, a tela mostra o que aparece, o que some e quantos registros ficam ocultos.
+- [x] Nenhum registro é apagado; reativar o nicho devolve tudo.
+- [x] Com operação RENAVE pendente, a desativação do nicho de comércio é bloqueada com explicação.
+- [x] A troca gera evento na trilha WORM, sem dado pessoal.
 
 ### 3.5 Nada do que existia quebrou
 
 - [x] Todos os testes anteriores verdes, incluindo `fase15` e `fase16`, agora dentro do `pnpm test`.
 - [x] `tsc --noEmit` limpo e build do portal limpo.
 - [x] O corpo antigo de `PUT /api/v1/settings/company` (só `businessProfile`) continua aceito.
-- [ ] A empresa 135 navega como antes.
-- [ ] Nenhuma tabela ou coluna existente removida ou renomeada.
+- [x] A empresa 135 navega como antes.
+- [x] Nenhuma tabela ou coluna existente removida ou renomeada.
 
 ### 3.6 Segurança e isolamento
 
 - [x] `fase17`: toda rota sensível responde 403 a operador.
 - [ ] Teste em PostgreSQL real: todas as tabelas de `frotas` com RLS + FORCE; duas empresas não se enxergam nos campos novos.
-- [ ] `business_profile` nunca diverge dos nichos (restrição no banco e teste).
-- [ ] Migration 010 com reversão testada.
-- [ ] Auditoria adversarial final sem achado crítico aberto.
+- [x] `business_profile` nunca diverge dos nichos (restrição no banco e teste).
+- [x] Migration 010 com reversão testada.
+- [x] Auditoria adversarial final sem achado crítico aberto.
 
 ### 3.7 Honestidade de produto
 
-- [ ] Nenhum texto promete zero-quilômetro, consignação, emissão de NF-e ou integração real com integradora.
+- [x] Nenhum texto promete zero-quilômetro, consignação, emissão de NF-e ou integração real com integradora.
 - [x] As telas de garagem mostram que os protocolos RENAVE são de homologação enquanto forem simulados.
 
 ---

@@ -1,5 +1,8 @@
 # Modelo de Dados e Estratégia Multi-Tenant — SoftHam Frotas 360
 
+> [!WARNING]
+> **Documento histórico (parcialmente desatualizado em 2026-12-10):** a implementação vigente usa `empresa_id INTEGER` + `set_config('app.empresa_id', ...)` no banco `renave` (SaveInCloud, schema único `frotas`, `26/26` tabelas com `RLS + FORCE`, papel `frotas_app`), com Migrations `001` a `010` em `database/migrations/` e runner versionado `scripts/run-migrations.mjs`. Consulte [ADR-006 rev. 3](../03-adrs/ADR-006-modelo-dados-postgresql-rls-e-emissao-fiscal-propria.md) e [ADR-007](../03-adrs/ADR-007-cadastro-empresa-e-catalogo-nichos.md) como fonte de verdade.
+
 O banco de dados principal do **SoftHam Frotas 360** roda em **PostgreSQL 16** dentro da região brasileira (`sa-east-1`), utilizando schema único compartilhado protegido por **Row-Level Security (RLS)** em todas as tabelas de negócio. A DDL inicial pronta para revisão e evolução por migrações encontra-se em [database/schema/001_initial_schema.sql](../../database/schema/001_initial_schema.sql).
 
 ## Hierarquia Multi-Tenant (Grupo Econômico -> CNPJs)

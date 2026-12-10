@@ -283,7 +283,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
       isEditing={Boolean(editingId)}
       editingBadge={editingId ? draft.personType : 'NOVO'}
       editingTitle={editingId ? `Editar ${draft.fullName}` : 'Novo Cliente / Parceiro'}
-      editingSubtitle="Cadastro único reutilizado em compras, vendas, trocas e emissão de NF-e"
+      editingSubtitle="Cadastro único reutilizado em compras, vendas, trocas e vinculação de NF-e"
       onCreateNew={handleCreateNew}
       onEditRow={handleEditRow}
       saving={saving}

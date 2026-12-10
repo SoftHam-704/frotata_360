@@ -1,5 +1,8 @@
 # Arquitetura de Sistema — SoftHam Frotas 360
 
+> [!WARNING]
+> **Documento histórico (parcialmente desatualizado em 2026-12-10):** este texto descreve a visão inicial de projeto (Next.js 15 / AWS `sa-east-1` / Redis). Para a arquitetura efetivamente implementada e vigente — **Node.js 22 + Vite/React 19, PostgreSQL 16 na SaveInCloud (`renave`, schema único `frotas` com `RLS + FORCE`), porteiro somente leitura `salesmasters_master.public.empresas`, cadastro de empresa em `frotas.legal_entities` e catálogo de 3 nichos concretos** — consulte [ADR-006 rev. 3](../03-adrs/ADR-006-modelo-dados-postgresql-rls-e-emissao-fiscal-propria.md) e [ADR-007](../03-adrs/ADR-007-cadastro-empresa-e-catalogo-nichos.md).
+
 O **SoftHam Frotas 360** adota uma arquitetura de **Monólito Modular Hexagonal** em TypeScript (Node.js 22 LTS), acompanhado por workers assíncronos em Redis/BullMQ, portal web em Next.js 15, aplicativo móvel em React Native/Expo e banco de dados PostgreSQL 16 com isolamento Multi-Tenant via Row-Level Security (RLS).
 
 Essa escolha evita a sobrecarga operacional de microsserviços prematuros, aproveita integralmente a pilha já instalada na estação de engenharia (Node.js 22, pnpm 10 e Git) e garante isolamento rigoroso para atender à Resolução CONTRAN nº 1.026/2026 sem dependência de outros aplicativos da SoftHam.

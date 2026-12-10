@@ -169,6 +169,17 @@ test('Fase 20 (War Game v3 N4) — API de Cadastro, Nichos, Prontidao, D-21 e Is
         headers: { Authorization: `Bearer ${tokenB}` },
       });
       assert.equal(blockedB.status, 403);
+
+      // AUD-N7-01: Empresa A (somente REVENDA_USADOS) recebe 403 em rotas exclusivas de Frota
+      const blockedAFleetOverview = await fetch(`${baseUrl}/api/v1/control-tower/overview`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      assert.equal(blockedAFleetOverview.status, 403);
+
+      const blockedAFleetVehicles = await fetch(`${baseUrl}/api/v1/vehicles`, {
+        headers: { Authorization: `Bearer ${tokenA}` },
+      });
+      assert.equal(blockedAFleetVehicles.status, 403);
     });
   } finally {
     await new Promise((resolve) => server.close(resolve));

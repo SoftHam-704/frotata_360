@@ -1,17 +1,17 @@
 ---
 id: PRD-Frotas360
 title: SoftHam Frotas 360 — Contexto do Produto (Rascunho para Revisão)
-version: 0.1
+version: 0.2
 status: Draft
 owner: SoftHam
 classification: Product
 validation:
-  implementation_status: Prototype        # MVP local executavel (Node 22 + JSON .data); Fase 1 em producao ainda nao iniciada
-  evidence_floor: E2                      # piso: E2 no codigo local e normas CONTRAN 2026; capacidades de producao marcadas E0
+  implementation_status: HomologationReady # War Game v3 (N0-N7) concluido localmente; Migration 010 na nuvem aguarda gate humano
+  evidence_floor: E2                      # piso: E2 no codigo, 114+ testes automatizados e inspecao real SaveInCloud
   production_verified: false
   verified_by: Gerencia de Projeto (Antigravity) + Hamilton
-  verification_date: 2026-12-08
-  iris_status: NAO ligada — backend ainda nao consome iris-corpus (sem /iris/ask, sem provider, sem tools vivas). Secoes 4 e 5 sao CANDIDATAS (E0).
+  verification_date: 2026-12-10
+  iris_status: IRIS Fase A local ativa no portal; integracao com iris-corpus oficial permanece pendente (E0).
 relationships:
   related: [products/tyrescontrol, products/meudfe, products/repone, products/quickcash]
 ---
@@ -50,7 +50,7 @@ relationships:
 
 ## 3. Modelo de dados (resumido)
 
-> **Alvo de produção (Fase 1):** banco PostgreSQL **`basefrotas`**, multi-tenant **schema-per-tenant** (um schema por tenant resolvido pelo porteiro `salesmasters_master.empresas` via `SET LOCAL search_path`), alinhado ao padrão da casa (RepOne/TyresControl/MeuDFe). Tabelas de referência nacional (`uf_capabilities`) ficam no schema `public`. Dinheiro em inteiros de centavos (`bigint`) ou `numeric(12,2)` (nunca float). *(Estado atual em 2026-12-08: protótipo local roda em JSON `.data/frotas360-db.json`; schema PostgreSQL será implantado na Fase 0 do War Game.)*
+> **Modelo vigente (2026-12-10 — ADR-006 rev. 3 + ADR-007):** banco PostgreSQL 16 **`renave`** (SaveInCloud), **schema único `frotas` com `RLS + FORCE`** em todas as 26 tabelas (`frotas_app` sem `BYPASSRLS`, isolamento transacional por `app.empresa_id`), porteiro **`salesmasters_master.public.empresas` somente leitura (`D-24`)**. Cadastro da empresa estendido em `frotas.legal_entities` e seletor de 3 nichos concretos (`REVENDA_USADOS`, `CONCESSIONARIA` seminovos sem promessa de 0 km, `FROTA`) em `frotas.company_settings` (Migration `010`, pronta para aplicação controlada via `scripts/run-migrations.mjs`). Dinheiro sempre em inteiros de centavos (`bigint`).
 
 | Entidade | Guarda | Campos-chave |
 |---|---|---|

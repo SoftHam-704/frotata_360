@@ -957,6 +957,31 @@ export function createFrotasServer(
           }
         }
 
+        // Guarda bilateral de modulo para rotas exclusivas de Frota (AUD-N7-01 / D-14)
+        const FLEET_ONLY_PREFIXES = [
+          '/api/v1/control-tower',
+          '/api/v1/vehicles',
+          '/api/v1/drivers',
+          '/api/v1/fines',
+          '/api/v1/assignments',
+          '/api/v1/tco',
+        ];
+        if (
+          FLEET_ONLY_PREFIXES.some(
+            (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+          )
+        ) {
+          const activeSettings =
+            pgEmpresaId !== null && options?.authPools
+              ? await getFullCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
+              : fallbackCompanyProfiles.getFull(tenantId);
+          const modCheck = checkModuleAccess(activeSettings.activeNiches, pathname);
+          if (!modCheck.ok) {
+            sendJson(res, modCheck.statusCode, { error: modCheck.error });
+            return;
+          }
+        }
+
         // Rotas reais PostgreSQL (RLS+FORCE via frotas_app)
         if (pgEmpresaId !== null && options?.authPools) {
           const { appPool } = options.authPools;
