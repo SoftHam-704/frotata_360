@@ -106,6 +106,12 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
   const [toast, setToast] = useState<CrudToast | null>(null);
   const [search, setSearch] = useState('');
   const [stateFilter, setStateFilter] = useState('all');
+  const [aptDialog, setAptDialog] = useState<{ id: string; plate: string } | null>(null);
+  const [aptSource, setAptSource] = useState('');
+  const [aptDebts, setAptDebts] = useState<'' | 'sim' | 'nao'>('');
+  const [aptGravame, setAptGravame] = useState<'' | 'sim' | 'nao'>('');
+  const [aptError, setAptError] = useState('');
+  const [aptBusy, setAptBusy] = useState(false);
   const [linkedReason, setLinkedReason] = useState('Pendência documental / multa pós-entrada');
 
   const showToast = (tone: CrudToast['tone'], message: string) => {
@@ -205,23 +211,37 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
     }
   };
 
-  /** D-29 / A-18: a aptidao nunca e declarada por clique unico; a origem da informacao e obrigatoria. */
-  const askAptitudeSource = (): string => {
-    const options = [
-      'Declaração do operador',
-      'Documento apresentado',
-      'Vistoria da loja',
-      'Outra',
-    ];
-    const answer = window.prompt(
-      ['Declarar aptidão: origem da informação (digite o número):', ...options.map((o, i) => `${i + 1} - ${o}`)].join(
-        String.fromCharCode(10),
-      ),
-      '',
-    );
-    const picked = options[Number(answer) - 1];
-    if (!picked) throw new Error('Informe a origem da informação de aptidão para declarar a aptidão.');
-    return picked;
+  /** D-29 / A-18: a aptidao nunca e declarada por clique unico; origem, debitos e gravame sao escolhas explicitas. */
+  const openAptitudeDialog = (target: { id: string; plate: string }) => {
+    setAptDialog(target);
+    setAptSource('');
+    setAptDebts('');
+    setAptGravame('');
+    setAptError('');
+  };
+
+  const confirmAptitude = async () => {
+    if (!aptDialog) return;
+    if (!aptSource) return setAptError('Escolha a origem da informação de aptidão.');
+    if (!aptDebts) return setAptError('Informe se há débitos em aberto.');
+    if (!aptGravame) return setAptError('Informe se há gravame ativo.');
+    setAptBusy(true);
+    setAptError('');
+    try {
+      await runRenaveAptitudeApi(authToken, aptDialog.id, {
+        hasOpenDebts: aptDebts === 'sim',
+        hasActiveGravame: aptGravame === 'sim',
+        aptitudeSource: aptSource,
+      });
+      const plate = aptDialog.plate;
+      setAptDialog(null);
+      await load();
+      showToast('regular', `Aptidão declarada para ${plate}.`);
+    } catch (err) {
+      setAptError(err instanceof Error ? err.message : 'Não foi possível declarar a aptidão.');
+    } finally {
+      setAptBusy(false);
+    }
   };
 
   const runQuickAction = async (fn: () => Promise<string>) => {
@@ -353,6 +373,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
   const subtitleSummary = `${vehicles.length} veículos · ${data?.kpis.emEstoque ?? 0} disponíveis · ${data?.kpis.estoqueVinculado ?? 0} pendência(s) · UF ${data?.pilotUf ?? 'PE'}`;
 
   return (
+    <>
     <CrudTwoTabShell<RenaveStockVehicleApi>
       breadcrumb="Garagem · Pátio & Estoque"
       title="Pátio & Estoque de Veículos"
@@ -451,20 +472,11 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
             <button
               type="button"
               disabled={busyAction}
-              onClick={() =>
-                void runQuickAction(async () => {
-                  await runRenaveAptitudeApi(authToken, row.id, {
-                    hasOpenDebts: false,
-                    hasActiveGravame: false,
-                    aptitudeSource: askAptitudeSource(),
-                  });
-                  return `Aptidão limpa (APTO) registrada para ${row.plate}.`;
-                })
-              }
+              onClick={() => openAptitudeDialog({ id: row.id, plate: row.plate })}
               title="Declarar aptidão prévia (Art. 11)"
               className="h-8 px-2 rounded-lg bg-[#033744] hover:bg-[#047C94] text-[#68ACBF] hover:text-white border border-[#68ACBF]/30 font-data text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
-              Aptidão
+              Declarar aptidão
             </button>
           );
         }
@@ -547,20 +559,11 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                     <button
                       type="button"
                       disabled={busyAction}
-                      onClick={() =>
-                        void runQuickAction(async () => {
-                          await runRenaveAptitudeApi(authToken, editingVehicle.id, {
-                            hasOpenDebts: false,
-                            hasActiveGravame: false,
-                            aptitudeSource: askAptitudeSource(),
-                          });
-                          return `Aptidão limpa (APTO) registrada para ${editingVehicle.plate}.`;
-                        })
-                      }
+                      onClick={() => openAptitudeDialog({ id: editingVehicle.id, plate: editingVehicle.plate })}
                       className="h-9 px-3.5 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Declarar Aptidão (Art. 11)
+                      Declarar aptidão
                     </button>
                     {onNavigate && (
                       <button
@@ -762,5 +765,82 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
         )
       }
     />
+    {aptDialog && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Declarar aptidão"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      >
+        <div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+          <h3 className="text-base font-bold text-[var(--text-primary)]">Declarar aptidão · {aptDialog.plate}</h3>
+          <p className="text-xs text-[var(--text-muted)]">
+            Declaração da loja, gravada com a origem da informação, o autor e a data. Não é consulta ao DETRAN.
+          </p>
+          <label className="block text-xs text-[var(--text-secondary)]">
+            Origem da informação
+            <select
+              value={aptSource}
+              onChange={(e) => setAptSource(e.target.value)}
+              className="mt-1 w-full h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
+            >
+              <option value="">Escolha…</option>
+              <option value="Declaração do operador">Declaração do operador</option>
+              <option value="Documento apresentado">Documento apresentado</option>
+              <option value="Vistoria da loja">Vistoria da loja</option>
+              <option value="Outra">Outra</option>
+            </select>
+          </label>
+          <label className="block text-xs text-[var(--text-secondary)]">
+            Há débitos em aberto?
+            <select
+              value={aptDebts}
+              onChange={(e) => setAptDebts(e.target.value as '' | 'sim' | 'nao')}
+              className="mt-1 w-full h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
+            >
+              <option value="">Escolha…</option>
+              <option value="nao">Não</option>
+              <option value="sim">Sim</option>
+            </select>
+          </label>
+          <label className="block text-xs text-[var(--text-secondary)]">
+            Há gravame ativo?
+            <select
+              value={aptGravame}
+              onChange={(e) => setAptGravame(e.target.value as '' | 'sim' | 'nao')}
+              className="mt-1 w-full h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
+            >
+              <option value="">Escolha…</option>
+              <option value="nao">Não</option>
+              <option value="sim">Sim</option>
+            </select>
+          </label>
+          {aptError && (
+            <p role="alert" className="text-xs" style={{ color: 'var(--status-critical)' }}>
+              {aptError}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={aptBusy}
+              onClick={() => setAptDialog(null)}
+              className="h-9 px-3.5 rounded-lg border border-[var(--border-subtle)] text-xs font-bold text-[var(--text-secondary)] cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={aptBusy}
+              onClick={() => void confirmAptitude()}
+              className="h-9 px-3.5 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              {aptBusy ? 'Gravando…' : 'Confirmar declaração'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

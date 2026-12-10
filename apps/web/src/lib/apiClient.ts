@@ -1395,6 +1395,161 @@ export function fetchRenaveDealerOverviewApi(authToken: string) {
   return renaveDealerRequest<RenaveDealerOverviewApi>(authToken, '/api/v1/renave-dealer/overview');
 }
 
+// ---------------------------------------------------------------------------
+// Painel da garagem (G4/G5): o servidor calcula; o front so formata. Dinheiro em CENTAVOS.
+
+export interface PanelBlockBase {
+  fonte: string;
+  formula: string;
+  periodo: { tipo: 'POSICAO_ATUAL' | 'PERIODO'; em?: string; from?: string; to?: string; dias?: number; fimExclusivo?: boolean };
+  semDado: number;
+}
+export type PanelNeedsConfig = { precisaConfigurar: true; configurar: string[]; valor: null };
+export type PanelMilestone = 'ENTRADA_ESTOQUE' | 'PRONTO_PARA_VENDA';
+
+export interface PanelPendingOpApi {
+  id?: string;
+  stockVehicleId: string;
+  placa: string | null;
+  [k: string]: unknown;
+}
+
+export interface RenaveDealerPanelApi {
+  geradoEm: string;
+  periodo: PanelBlockBase['periodo'];
+  parametros: { configurado: boolean; marcoEntrada: PanelMilestone | null; limitesAgingDias: number[] | null };
+  capitalPatio: PanelBlockBase & {
+    totalCents: number | null;
+    livreCents: number | null;
+    retidoCents: number | null;
+    veiculos: number;
+    semDadoRetencao: number;
+  };
+  idadeEstoque: PanelBlockBase &
+    (
+      | PanelNeedsConfig
+      | {
+          precisaConfigurar: false;
+          faixas: Array<{ label: string; minDays: number; maxDays: number | null; count: number; capitalCents: number | null }> | null;
+          foraDasFaixas: number;
+        }
+    );
+  capitalParado: PanelBlockBase & PanelNeedsConfig;
+  vendasMargem: PanelBlockBase & {
+    unidades: number | null;
+    margemTotalCents: number | null;
+    margemMediaCents: number | null;
+    margemMedianaCents: number | null;
+    unidadesNegativas: number;
+    piores: Array<{ id: string; placa: string | null; margemCents: number }>;
+  };
+  giro: PanelBlockBase &
+    (
+      | PanelNeedsConfig
+      | {
+          precisaConfigurar: false;
+          giro: number | null;
+          estoqueMedio: number | null;
+          vendidosNoPeriodo: number | null;
+          diasMedios: number | null;
+        }
+    );
+  descontoAnuncio: PanelBlockBase & {
+    unidades: number | null;
+    descontoTotalCents: number | null;
+    descontoMedianoCents: number | null;
+  };
+  vendidosSemTransferencia: PanelBlockBase & {
+    veiculos: number | null;
+    maiorDias: number | null;
+    itens: Array<{ id: string; placa: string | null; dias: number }>;
+  };
+  composicaoPatio: PanelBlockBase & {
+    porMarca: Array<{ marca: string; quantidade: number; custoCents: number }> | null;
+    totalCustoCents: number | null;
+  };
+  filaAcao: PanelBlockBase & {
+    operacoes: { total: number; itens: PanelPendingOpApi[] };
+    divergencias: {
+      total: number;
+      itens: Array<{ stockVehicleId: string; placa: string; severidade: string; codigo: string; mensagem: string }>;
+    };
+    aptidaoPendente: { total: number };
+    transferenciasEmAberto: { total: number };
+  };
+  prontidao: PanelBlockBase & { resumo: { readyCount?: number; totalCount?: number; items?: ReadinessItemApi[] } | null };
+}
+
+export interface RenaveDealerPanelSettingsApi {
+  stockEntryMilestone: PanelMilestone | null;
+  agingBandLimitsDays: number[] | null;
+  updatedByUserId: string | null;
+  updatedAt: string | null;
+}
+
+export interface RenaveDealerPanelVehicleApi {
+  id: string;
+  plate: string;
+  brand: string;
+  model: string;
+  version: string | null;
+  yearFab: number;
+  yearModel: number;
+  stockState: string;
+  aptitudeStatus: string;
+  purchaseValueCents: number;
+  prepCostCents: number;
+  saleValueCents: number | null;
+  listedPriceCents: number | null;
+  stockEntryAt: string | null;
+  stockEntryAtSource: string | null;
+  readyForSaleAt: string | null;
+  readyForSaleAtSource: string | null;
+  soldAt: string | null;
+  soldAtSource: string | null;
+  updatedAt: string | null;
+}
+
+export interface RenaveDealerPanelVehiclesPageApi {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  items: RenaveDealerPanelVehicleApi[];
+}
+
+export function fetchRenaveDealerPanelApi(authToken: string, period: { from: string; to: string }) {
+  const qs = new URLSearchParams({ from: period.from, to: period.to });
+  return renaveDealerRequest<RenaveDealerPanelApi>(authToken, `/api/v1/renave-dealer/panel?${qs.toString()}`);
+}
+
+export function fetchRenaveDealerPanelVehiclesApi(
+  authToken: string,
+  params: { page: number; pageSize: number; state?: string; q?: string },
+) {
+  const qs = new URLSearchParams({ page: String(params.page), pageSize: String(params.pageSize) });
+  if (params.state) qs.set('state', params.state);
+  if (params.q) qs.set('q', params.q);
+  return renaveDealerRequest<RenaveDealerPanelVehiclesPageApi>(
+    authToken,
+    `/api/v1/renave-dealer/panel/vehicles?${qs.toString()}`,
+  );
+}
+
+export function fetchRenaveDealerPanelSettingsApi(authToken: string) {
+  return renaveDealerRequest<RenaveDealerPanelSettingsApi>(authToken, '/api/v1/renave-dealer/panel-settings');
+}
+
+export function saveRenaveDealerPanelSettingsApi(
+  authToken: string,
+  payload: { stockEntryMilestone?: PanelMilestone; agingBandLimitsDays?: number[] },
+) {
+  return renaveDealerRequest<RenaveDealerPanelSettingsApi>(authToken, '/api/v1/renave-dealer/panel-settings', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function upsertRenaveDealerPersonApi(
   authToken: string,
   payload: {

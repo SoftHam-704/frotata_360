@@ -83,15 +83,15 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v4.md](RELATORIO-GERENTE
 | ID | Achado | Tratado na fase |
 |---|---|---|
 | A-15 | Gráfico de histórico fabricado | G1 (D-26) — **resolvido na G1 (2026-12-10)** |
-| A-16 | Seletor de período decorativo | G1; volta funcional na G5 — **resolvido na G1 (2026-12-10)** |
+| A-16 | Seletor de período decorativo | G1; volta funcional na G5 — **resolvido na G1 (2026-12-10)** ; **G5 (2026-12-10): seletor real** (30 dias, 90 dias, ano corrente; America/Sao_Paulo), refaz `GET /panel?from&to`; nao verificado no navegador |
 | A-17 | Nota de saúde premia loja vazia; checklist com itens sempre verdes | G1 (D-27) — **resolvido na G1 (2026-12-10)** |
-| A-18 | Aptidão em um clique, sem consulta | G1 (D-29) — **parcial na G4 (2026-12-10)**: API exige origem, autor do token e data do servidor, grava nas colunas de aptidão da 011 (sem padrão APTO); clique da UI pede a origem por caixa de seleção provisória; ficha de aptidão completa na G5/G7 |
+| A-18 | Aptidão em um clique, sem consulta | G1 (D-29) — **parcial na G4 (2026-12-10)**: API exige origem, autor do token e data do servidor, grava nas colunas de aptidão da 011 (sem padrão APTO); clique da UI pede a origem por caixa de seleção provisória; ficha de aptidão completa na G5/G7 ; **G5 (2026-12-10): ficha** troca o `window.prompt` por SELECT real de origem + debitos e gravame explicitos + confirmacao e erro tratado; rotulo "Declarar aptidao"; painel sem atalho; nao verificado no navegador |
 | A-19 | "RENAVE Integrado · Regular" com protocolos simulados | G1 — **resolvido na G1 (2026-12-10)** |
-| A-20 | Margem bruta sem período rotulada como líquida; "giro" sem cálculo | G1; cálculo real na G4 e G5 — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
-| A-21 | Rosca mistura custo e preço de venda | G1 — **resolvido na G1 (2026-12-10)** |
+| A-20 | Margem bruta sem período rotulada como líquida; "giro" sem cálculo | G1; cálculo real na G4 e G5 — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada ; **G5 (2026-12-10): painel sobre a API da G4** (margem do periodo, giro, rotulos sem "Margem Liquida"/"Giro Extra"); grafico mensal NAO implementado (payload sem serie) |
+| A-21 | Rosca mistura custo e preço de venda | G1 — **resolvido na G1 (2026-12-10)** ; **G5 (2026-12-10): Composicao do patio** so patio, so custo, por marca (payload), rotulos por props do `OrganDonutChart` |
 | A-22 | Lista de pessoas enviada ao painel | G4 — **painel novo (/panel) sem pessoas; PENDENTE**: /overview ainda traz people porque GaragePeopleCrud.tsx e GarageOperationsViews.tsx dependem dele; retirar na G5 junto com a migração dessas telas |
 | A-23 | Livro do art. 330 cortado em 100 operações | G4 — API nova completa; rota antiga (`/electronic-book`) corrigida na G4-fix (2026-12-10): /book, /book/export e /electronic-book devolvem todas as operações, consulta sem LIMIT |
-| A-24 | Duas fontes de prontidão | G4 |
+| A-24 | Duas fontes de prontidão | G4 ; **G5 (2026-12-10): card Regularidade de hoje** usa so `prontidao.resumo` da API (sem nota/escore); `/overview` deixou de alimentar o painel; A-22 segue pendente (telas de pessoas) |
 | A-25 | Regras fiscais pré-aprovadas; aprovação sem gravação | G1 (retira); G6 e G7 (constrói) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
 | A-26 | "XSD 4.00 OK" e "Pronto MeuDFe" por clique | G1 — **resolvido na G1 (2026-12-10)** |
 | A-27 | "Conciliado ✓" sem comparação | G1 (rótulo); G6 (conciliação real) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |

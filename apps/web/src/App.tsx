@@ -1330,6 +1330,8 @@ export default function App() {
                 <RenaveDealerDashboardView
                   authToken={session.accessToken}
                   companyName={companyDisplayName}
+                  userRole={session.user.role}
+                  activeNiches={activeNiches}
                   onNavigate={(target) => openViewTab(target)}
                 />
               )}
