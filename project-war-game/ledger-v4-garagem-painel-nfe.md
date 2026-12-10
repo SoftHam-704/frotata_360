@@ -86,10 +86,10 @@ Instrução da direção em 2026-12-10: *"nossa missão é entregar o pacote com
 
 | ID | Decisão | Recomendação | Status |
 |---|---|---|---|
-| D-38 | Onde mora o certificado quando a emissão passa por ACBr | Cofre A1 atual guarda o `.pfx` cifrado; envio à ACBr na hora do cadastro, senha só em memória, nunca gravada | pendente |
-| D-39 | Trava de produção | Ambiente por empresa em tabela, padrão homologação, produção só com `NFE_ALLOW_PRODUCTION` ligada, só ADMIN, confirmação em duas etapas, evento WORM; ignora `ACBR_AMBIENTE` do `.env` | pendente |
-| D-40 | Série da NF-e | Série própria por empresa, configurável (evita a 539 de sistema legado); valor da loja e do contador | pendente |
-| D-41 | Quando a nota é emitida no fluxo da garagem | Operação gera a prévia; transmissão é ato explícito; RENAVE só depois da autorização | pendente |
+| D-38 | Onde mora o certificado quando a emissão passa por ACBr | Cofre A1 atual guarda o `.pfx` cifrado; envio à ACBr na hora do cadastro, senha só em memória, nunca gravada | aprovada (a) — Direção (2026-12-10) |
+| D-39 | Trava de produção | Ambiente por empresa em tabela, padrão homologação, produção só com `NFE_ALLOW_PRODUCTION` ligada, só ADMIN, confirmação em duas etapas, evento WORM; ignora `ACBR_AMBIENTE` do `.env` | aprovada (a) — Direção (2026-12-10) |
+| D-40 | Série da NF-e | Série própria por empresa, configurável (evita a 539 de sistema legado); valor da loja e do contador | aprovada (a) — Direção (2026-12-10) |
+| D-41 | Quando a nota é emitida no fluxo da garagem | Operação gera a prévia; transmissão é ato explícito; RENAVE só depois da autorização | aprovada (a) — Direção (2026-12-10) |
 
 | ID | O que falta | Fase | Observação |
 |---|---|---|---|
