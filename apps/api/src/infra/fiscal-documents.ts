@@ -49,6 +49,9 @@ export interface FiscalDocument {
   authorizationProtocol: string | null;
   linkedAssetId: string | null;
   linkedOperationId: string | null;
+  /** Vinculo generico ao ativo de qualquer nicho (012): ambos ou nenhum. A existencia e validada pela porta do nicho. */
+  assetKind: string | null;
+  assetId: string | null;
   hasXml: boolean;
   createdBy: string;
   createdAt: string;
@@ -101,6 +104,8 @@ export interface ReconciliationSeed {
 export interface FiscalNichePort {
   /** Confere que o bem/operacao existem e combinam; devolve avisos (nao bloqueantes) ou lanca FiscalError. */
   validateLink(input: { assetId: string | null; operationId: string | null; direction: FiscalDirection }): Promise<{ avisos: string[] }>;
+  /** Vinculo generico (assetKind/assetId): o ativo existe NESTA empresa? Ausente ou false = 422. */
+  assetExists?(kind: string, id: string): Promise<boolean>;
   loadReconciliationSeeds(): Promise<ReconciliationSeed[]>;
 }
 
@@ -138,12 +143,13 @@ function docFromRow(r: Record<string, unknown>): FiscalDocument {
     series: num(r.doc_series), number: num(r.doc_number), issuedAt: iso(r.issued_at), totalValueCents: num(r.total_value_cents),
     authorizationProtocol: r.authorization_protocol ? String(r.authorization_protocol) : null,
     linkedAssetId: r.stock_vehicle_id ? String(r.stock_vehicle_id) : null, linkedOperationId: r.operation_id ? String(r.operation_id) : null,
+    assetKind: r.asset_kind ? String(r.asset_kind) : null, assetId: r.asset_id ? String(r.asset_id) : null,
     hasXml: Boolean(r.has_xml), createdBy: String(r.created_by), createdAt: iso(r.created_at)!, updatedAt: iso(r.updated_at)!,
   };
 }
 const DOC_COLS = `d.id, d.access_key, d.key_model, d.direction, d.fiscal_operation_type, d.status, d.origin, d.issuer_document, d.issuer_name,
   d.recipient_document, d.recipient_name, d.doc_series, d.doc_number, d.issued_at, d.total_value_cents, d.authorization_protocol,
-  d.stock_vehicle_id, d.operation_id, d.created_by, d.created_at, d.updated_at,
+  d.stock_vehicle_id, d.operation_id, d.asset_kind, d.asset_id, d.created_by, d.created_at, d.updated_at,
   EXISTS (SELECT 1 FROM frotas.fiscal_document_xml x WHERE x.empresa_id = d.empresa_id AND x.fiscal_document_id = d.id) AS has_xml`;
 
 function ruleFromRow(r: Record<string, unknown>): FiscalRule {
@@ -212,12 +218,12 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
       const ins = await c.query(
         `INSERT INTO frotas.fiscal_documents (id, empresa_id, access_key, direction, fiscal_operation_type, status, origin, key_uf_code, key_year_month,
            key_issuer_document, key_model, key_series, key_number, issuer_document, issuer_name, recipient_document, recipient_name, doc_series, doc_number,
-           issued_at, total_value_cents, authorization_protocol, stock_vehicle_id, operation_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
+           issued_at, total_value_cents, authorization_protocol, stock_vehicle_id, operation_id, asset_kind, asset_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)
          ON CONFLICT (empresa_id, access_key) DO NOTHING RETURNING id`,
         [id, empresaId, d.accessKey, d.direction, d.operationType, d.status, d.origin, k?.uf ?? null, k?.ym ?? null, k?.issuer ?? null, k?.model ?? null,
           k?.series ?? null, k?.number ?? null, d.issuerDocument, d.issuerName, d.recipientDocument, d.recipientName, d.series, d.number, d.issuedAt,
-          d.totalValueCents, d.authorizationProtocol, d.linkedAssetId, d.linkedOperationId, d.createdBy],
+          d.totalValueCents, d.authorizationProtocol, d.linkedAssetId, d.linkedOperationId, d.assetKind, d.assetId, d.createdBy],
       );
       if (ins.rows.length === 0) {
         const ex = await c.query(`SELECT d.id, d.origin, d.stock_vehicle_id, d.operation_id,
@@ -522,11 +528,11 @@ function keyPartsOf(key: string): NewDocument['keyParts'] {
   const p = readFiscalAccessKey(key).parts;
   return p ? { uf: p.ufCode, ym: p.yearMonth, issuer: p.issuerDocument, model: p.model, series: p.series, number: p.number } : null;
 }
-function buildDigitada(i: { accessKey: string; direction: FiscalDirection; operationType: string | null; actor: string; assetId: string | null; operationId: string | null; number?: number | null; series?: number | null }): NewDocument {
+function buildDigitada(i: { accessKey: string; direction: FiscalDirection; operationType: string | null; actor: string; assetId: string | null; operationId: string | null; number?: number | null; series?: number | null; assetKind?: string | null; assetId2?: string | null }): NewDocument {
   const keyParts = keyPartsOf(i.accessKey);
   return { accessKey: i.accessKey, model: keyParts?.model ?? null, direction: i.direction, operationType: i.operationType, status: null, origin: 'DIGITADA', issuerDocument: null, issuerName: null,
     recipientDocument: null, recipientName: null, series: i.series ?? null, number: i.number ?? null, issuedAt: null, totalValueCents: null, authorizationProtocol: null,
-    linkedAssetId: i.assetId, linkedOperationId: i.operationId, createdBy: i.actor, keyParts };
+    linkedAssetId: i.assetId, linkedOperationId: i.operationId, assetKind: i.assetKind ?? null, assetId: i.assetId2 ?? null, createdBy: i.actor, keyParts };
 }
 
 // ---------------------------------------------------------------------------
@@ -614,6 +620,17 @@ function parseNewDocFields(body: Record<string, unknown>) {
   if (body.operationType !== undefined && body.operationType !== null && (!operationType || operationType.length > 60)) throw new FiscalError(422, 'Tipo de operacao fiscal deve ser um texto de ate 60 caracteres.');
   return { operationType, assetId: str(body.assetId), operationId: str(body.operationId) };
 }
+/** assetKind + assetId (012): ambos ou nenhum. assetId sozinho segue como o vinculo legado do nicho (stock_vehicle_id). */
+function parseGenericAsset(body: Record<string, unknown>): { kind: string; id: string } | null {
+  const hasKind = body.assetKind !== undefined && body.assetKind !== null;
+  if (!hasKind) return null;
+  const kind = typeof body.assetKind === 'string' ? body.assetKind : '';
+  if (!/^[A-Z][A-Z0-9_]{1,23}$/.test(kind)) throw new FiscalError(422, 'assetKind invalido: use letras maiusculas, numeros e _ (2 a 24 caracteres, comecando por letra).');
+  const id = str(body.assetId);
+  if (!id) throw new FiscalError(422, 'Informe assetKind e assetId juntos: um nao existe sem o outro.');
+  if (id.length > 80) throw new FiscalError(422, 'assetId longo demais (maximo de 80 caracteres).');
+  return { kind, id };
+}
 function directionFor(body: Record<string, unknown>, operationType: string | null): FiscalDirection {
   const d = str(body.direction)?.toUpperCase();
   if (d === 'ENTRADA' || d === 'SAIDA') return d;
@@ -685,7 +702,7 @@ async function importOneUnsafe(ctx: FiscalRouteContext, file: unknown) {
   if (errors.length) return fail(422, 'ACHADO_ESTRUTURAL', errors.map((f) => f.mensagem).join(' '), { alertas: findings });
   const doc: NewDocument = { ...base, model, direction, status: reading.situacao, origin: 'XML_IMPORTADO', issuerName: reading.emitente.nome,
     recipientName: reading.destinatario?.nome ?? null, issuedAt: reading.emitidaEm, totalValueCents: reading.valorTotalCents, authorizationProtocol: reading.protocolo,
-    linkedAssetId: null, linkedOperationId: null, createdBy: ctx.actor.id, keyParts: keyPartsOf(reading.chave) };
+    linkedAssetId: null, linkedOperationId: null, assetKind: null, assetId: null, createdBy: ctx.actor.id, keyParts: keyPartsOf(reading.chave) };
   const saved = await ctx.repo.insertDocument(doc, { content: xml as string, sha: sha256Hex(xml as string) });
   if (!saved.created && !saved.enriched) return fail(409, 'CHAVE_REPETIDA', 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId });
   const extraAvisos: string[] = [];
@@ -753,11 +770,17 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     const errs = findings.filter((x) => x.severidade === 'ERRO');
     if (errs.length) throw new FiscalError(422, errs.map((x) => x.mensagem).join(' '), { alertas: findings });
     let avisos: string[] = [];
-    if (f.assetId || f.operationId) {
+    const generic = parseGenericAsset(body);
+    // com assetKind, assetId e o id GENERICO (asset_id); sem assetKind, assetId segue sendo o vinculo legado do nicho (stock_vehicle_id)
+    const legacyAssetId = generic ? null : f.assetId;
+    if (legacyAssetId || f.operationId) {
       if (!ctx.port) throw new FiscalError(422, 'Este nicho nao tem bens ou operacoes para vincular (vinculo generico depende da migration 012, B-V4-20).');
-      avisos = (await ctx.port.validateLink({ assetId: f.assetId, operationId: f.operationId, direction })).avisos;
+      avisos = (await ctx.port.validateLink({ assetId: legacyAssetId, operationId: f.operationId, direction })).avisos;
     }
-    const saved = await repo.insertDocument(buildDigitada({ accessKey: key, direction, operationType: f.operationType, actor: ctx.actor.id, assetId: f.assetId, operationId: f.operationId, number, series }), null);
+    if (generic && !(ctx.port?.assetExists && (await ctx.port.assetExists(generic.kind, generic.id)))) {
+      throw new FiscalError(422, 'Ativo nao encontrado para esta empresa.');
+    }
+    const saved = await repo.insertDocument(buildDigitada({ accessKey: key, direction, operationType: f.operationType, actor: ctx.actor.id, assetId: legacyAssetId, operationId: f.operationId, number, series, assetKind: generic?.kind ?? null, assetId2: generic?.id ?? null }), null);
     if (!saved.created) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId });
     send(201, { documento: saved.doc, modelo: reading.model, alertas: findings, avisos, dv: reading.dv });
     return true;

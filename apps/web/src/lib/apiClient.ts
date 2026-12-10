@@ -1417,7 +1417,7 @@ export interface PanelPendingOpApi {
 export interface RenaveDealerPanelApi {
   geradoEm: string;
   periodo: PanelBlockBase['periodo'];
-  parametros: { configurado: boolean; marcoEntrada: PanelMilestone | null; limitesAgingDias: number[] | null };
+  parametros: { configurado: boolean; marcoEntrada: PanelMilestone | null; limitesAgingDias: number[] | null; capitalParadoLimitDays: number | null };
   capitalPatio: PanelBlockBase & {
     totalCents: number | null;
     livreCents: number | null;
@@ -1434,7 +1434,11 @@ export interface RenaveDealerPanelApi {
           foraDasFaixas: number;
         }
     );
-  capitalParado: PanelBlockBase & PanelNeedsConfig;
+  capitalParado: PanelBlockBase &
+    (
+      | PanelNeedsConfig
+      | { precisaConfigurar: false; limiteDias: number; capitalCents: number | null; veiculos: number }
+    );
   vendasMargem: PanelBlockBase & {
     unidades: number | null;
     margemTotalCents: number | null;
@@ -1483,6 +1487,7 @@ export interface RenaveDealerPanelApi {
 export interface RenaveDealerPanelSettingsApi {
   stockEntryMilestone: PanelMilestone | null;
   agingBandLimitsDays: number[] | null;
+  capitalParadoLimitDays: number | null;
   updatedByUserId: string | null;
   updatedAt: string | null;
 }
@@ -1542,7 +1547,7 @@ export function fetchRenaveDealerPanelSettingsApi(authToken: string) {
 
 export function saveRenaveDealerPanelSettingsApi(
   authToken: string,
-  payload: { stockEntryMilestone?: PanelMilestone; agingBandLimitsDays?: number[] },
+  payload: { stockEntryMilestone?: PanelMilestone; agingBandLimitsDays?: number[]; capitalParadoLimitDays?: number | null },
 ) {
   return renaveDealerRequest<RenaveDealerPanelSettingsApi>(authToken, '/api/v1/renave-dealer/panel-settings', {
     method: 'PUT',

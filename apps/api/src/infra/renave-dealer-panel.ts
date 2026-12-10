@@ -1,6 +1,7 @@
 import {
   computeAging,
   computeGarageCapital,
+  computeIdleCapital,
   computeListingDiscount,
   computeTurnover,
   computeUnitMargins,
@@ -37,12 +38,15 @@ export type PanelMilestoneSetting = 'ENTRADA_ESTOQUE' | 'PRONTO_PARA_VENDA';
 export interface PanelSettings {
   stockEntryMilestone: PanelMilestoneSetting | null;
   agingBandLimitsDays: number[] | null;
+  /** Limite de dias no patio do card "capital parado" (012). Sem padrao: null = a loja ainda nao definiu. */
+  capitalParadoLimitDays: number | null;
   updatedByUserId: string | null;
   updatedAt: string | null;
 }
 const EMPTY_SETTINGS: PanelSettings = {
   stockEntryMilestone: null,
   agingBandLimitsDays: null,
+  capitalParadoLimitDays: null,
   updatedByUserId: null,
   updatedAt: null,
 };
@@ -225,13 +229,19 @@ export function buildPanelPayload(input: PanelInput) {
       faixas: aging.buckets,
       foraDasFaixas: aging.outsideBands,
     });
-    // Capital parado NAO usa a ultima faixa como marco: exige parametro proprio (pendente de decisao da direcao)
-    capitalParado = needConfig(
-      idadeFonte,
-      'soma de (compra + preparacao) dos veiculos no patio acima de um limite de dias proprio da loja',
-      posicao,
-      ['capitalParadoLimiteDias'],
-    );
+    // Capital parado NAO usa a ultima faixa como marco: exige parametro proprio da loja (capitalParadoLimitDays)
+    const idleFormula = 'soma de (compra + preparacao) dos veiculos no patio acima de um limite de dias proprio da loja';
+    if (settings.capitalParadoLimitDays === null || settings.capitalParadoLimitDays === undefined) {
+      capitalParado = needConfig(idadeFonte, idleFormula, posicao, ['capitalParadoLimitDays']);
+    } else {
+      const idle = computeIdleCapital(facts, { now, milestone: milestone!, thresholdDays: settings.capitalParadoLimitDays });
+      capitalParado = bloco(idadeFonte, idleFormula, posicao, idle.semDado, {
+        precisaConfigurar: false,
+        limiteDias: settings.capitalParadoLimitDays,
+        capitalCents: idle.idleCents,
+        veiculos: idle.idleCount,
+      });
+    }
   } else {
     idadeEstoque = needConfig(idadeFonte, idadeFormula, posicao, missing);
     capitalParado = needConfig(idadeFonte, 'depende das faixas configuradas pela loja', posicao, missing);
@@ -374,6 +384,7 @@ export function buildPanelPayload(input: PanelInput) {
       configurado: configuredAging,
       marcoEntrada: settings.stockEntryMilestone,
       limitesAgingDias: settings.agingBandLimitsDays,
+      capitalParadoLimitDays: settings.capitalParadoLimitDays,
     },
     capitalPatio,
     idadeEstoque,
@@ -432,12 +443,13 @@ function mapSettingsRow(r: Record<string, unknown> | undefined): PanelSettings {
   return {
     stockEntryMilestone: r.stock_entry_milestone ? (String(r.stock_entry_milestone) as PanelMilestoneSetting) : null,
     agingBandLimitsDays: Array.isArray(r.aging_band_limits_days) ? (r.aging_band_limits_days as unknown[]).map(Number) : null,
+    capitalParadoLimitDays: numOrNull(r.capital_parado_limit_days),
     updatedByUserId: r.updated_by_user_id ? String(r.updated_by_user_id) : null,
     updatedAt: iso(r.updated_at),
   };
 }
 
-const SETTINGS_SQL = `SELECT stock_entry_milestone, aging_band_limits_days, updated_by_user_id, updated_at
+const SETTINGS_SQL = `SELECT stock_entry_milestone, aging_band_limits_days, capital_parado_limit_days, updated_by_user_id, updated_at
                         FROM frotas.garage_dashboard_settings WHERE empresa_id = $1`;
 
 export async function getPanelSettingsPg(appPool: PgPoolLike, empresaId: number): Promise<PanelSettings> {
@@ -450,14 +462,24 @@ export async function getPanelSettingsPg(appPool: PgPoolLike, empresaId: number)
 export function validatePanelSettingsInput(
   body: Record<string, unknown> | null | undefined,
   current: PanelSettings,
-): { stockEntryMilestone: PanelMilestoneSetting | null; agingBandLimitsDays: number[] | null } {
+): { stockEntryMilestone: PanelMilestoneSetting | null; agingBandLimitsDays: number[] | null; capitalParadoLimitDays: number | null } {
   const hasMilestone = body?.stockEntryMilestone !== undefined;
   const hasLimits = body?.agingBandLimitsDays !== undefined;
-  if (!hasMilestone && !hasLimits) {
-    throw new RenaveDealerError(422, 'Informe o marco de entrada (stockEntryMilestone) e/ou as faixas de aging (agingBandLimitsDays). Nao ha valor padrao.');
+  const hasIdle = body?.capitalParadoLimitDays !== undefined;
+  if (!hasMilestone && !hasLimits && !hasIdle) {
+    throw new RenaveDealerError(422, 'Informe o marco de entrada (stockEntryMilestone), as faixas de aging (agingBandLimitsDays) e/ou o limite de capital parado (capitalParadoLimitDays). Nao ha valor padrao.');
   }
   let milestone = current.stockEntryMilestone;
   let limits = current.agingBandLimitsDays;
+  let idleDays = current.capitalParadoLimitDays;
+  if (hasIdle) {
+    const d = body!.capitalParadoLimitDays;
+    // null enviado de forma explicita limpa o parametro; qualquer outro valor fora de 1..3650 inteiro e recusado
+    if (d !== null && (typeof d !== 'number' || !Number.isSafeInteger(d) || d < 1 || d > 3650)) {
+      throw new RenaveDealerError(422, 'Limite de capital parado: informe um numero inteiro de dias entre 1 e 3650.');
+    }
+    idleDays = d as number | null;
+  }
   if (hasMilestone) {
     const m = body!.stockEntryMilestone;
     if (m !== 'ENTRADA_ESTOQUE' && m !== 'PRONTO_PARA_VENDA') {
@@ -480,7 +502,7 @@ export function validatePanelSettingsInput(
     }
     limits = l as number[];
   }
-  return { stockEntryMilestone: milestone, agingBandLimitsDays: limits };
+  return { stockEntryMilestone: milestone, agingBandLimitsDays: limits, capitalParadoLimitDays: idleDays };
 }
 
 export async function upsertPanelSettingsPg(
@@ -495,22 +517,27 @@ export async function upsertPanelSettingsPg(
     const current = mapSettingsRow(curRes.rows[0] as Record<string, unknown> | undefined);
     const next = validatePanelSettingsInput(body, current);
     const res = await client.query(
-      `INSERT INTO frotas.garage_dashboard_settings (empresa_id, stock_entry_milestone, aging_band_limits_days, updated_by_user_id, updated_at)
-       VALUES ($1, $2, $3::integer[], $4, NOW())
+      `INSERT INTO frotas.garage_dashboard_settings (empresa_id, stock_entry_milestone, aging_band_limits_days, capital_parado_limit_days, updated_by_user_id, updated_at)
+       VALUES ($1, $2, $3::integer[], $4, $5, NOW())
        ON CONFLICT (empresa_id) DO UPDATE SET
          stock_entry_milestone = EXCLUDED.stock_entry_milestone,
          aging_band_limits_days = EXCLUDED.aging_band_limits_days,
+         capital_parado_limit_days = EXCLUDED.capital_parado_limit_days,
          updated_by_user_id = EXCLUDED.updated_by_user_id,
          updated_at = NOW()
-       RETURNING stock_entry_milestone, aging_band_limits_days, updated_by_user_id, updated_at`,
-      [empresaId, next.stockEntryMilestone, next.agingBandLimitsDays, actorUserId],
+       RETURNING stock_entry_milestone, aging_band_limits_days, capital_parado_limit_days, updated_by_user_id, updated_at`,
+      [empresaId, next.stockEntryMilestone, next.agingBandLimitsDays, next.capitalParadoLimitDays, actorUserId],
     );
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'GARAGE_PANEL_SETTINGS_UPDATED',
       entityType: 'garage_dashboard_settings',
       entityId: String(empresaId),
-      payload: { stockEntryMilestone: next.stockEntryMilestone, agingBandLimitsDays: next.agingBandLimitsDays },
+      payload: {
+        stockEntryMilestone: next.stockEntryMilestone,
+        agingBandLimitsDays: next.agingBandLimitsDays,
+        capitalParadoLimitDays: next.capitalParadoLimitDays,
+      },
     });
     return mapSettingsRow(res.rows[0] as Record<string, unknown>);
   });

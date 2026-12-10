@@ -97,6 +97,12 @@ export function createGarageFiscalPort(src: GarageDataSource, ctx: { companyId: 
       return { avisos };
     },
 
+    async assetExists(kind, id) {
+      // vinculo generico: so VEICULO_ESTOQUE existe na garagem; a busca e por empresa (RLS + empresa_id) no GarageDataSource
+      if (kind !== 'VEICULO_ESTOQUE') return false;
+      return Boolean(await src.vehicleById(id));
+    },
+
     async loadReconciliationSeeds() {
       const [vehicles, ops] = await Promise.all([src.vehicles(), src.operations()]);
       const personIds = [...new Set(vehicles.flatMap((v) => [v.sellerPersonId, v.buyerPersonId]).filter((x): x is string => Boolean(x)))];

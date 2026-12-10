@@ -318,6 +318,7 @@ interface SettingsFormProps {
 function SettingsForm({ authToken, panel, isAdmin, onSaved, onClose }: SettingsFormProps) {
   const [milestone, setMilestone] = useState<PanelMilestone | ''>(panel?.parametros.marcoEntrada ?? '');
   const [limits, setLimits] = useState((panel?.parametros.limitesAgingDias ?? []).join(', '));
+  const [idleDays, setIdleDays] = useState(panel?.parametros.capitalParadoLimitDays != null ? String(panel.parametros.capitalParadoLimitDays) : '');
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
 
@@ -328,6 +329,7 @@ function SettingsForm({ authToken, panel, isAdmin, onSaved, onClose }: SettingsF
         if (!alive) return;
         if (s.stockEntryMilestone) setMilestone(s.stockEntryMilestone);
         if (s.agingBandLimitsDays) setLimits(s.agingBandLimitsDays.join(', '));
+        if (s.capitalParadoLimitDays != null) setIdleDays(String(s.capitalParadoLimitDays));
       })
       .catch(() => {
         /* a leitura so preenche o formulario; o painel ja traz os valores atuais */
@@ -345,6 +347,7 @@ function SettingsForm({ authToken, panel, isAdmin, onSaved, onClose }: SettingsF
           Marco de entrada: {milestone === 'ENTRADA_ESTOQUE' ? 'entrada no estoque' : milestone === 'PRONTO_PARA_VENDA' ? 'pronto para venda' : 'não definido'}.
         </p>
         <p>Faixas de idade (dias): {limits || 'não definidas'}.</p>
+        <p>Limite de capital parado (dias): {idleDays || 'não definido'}.</p>
         <p className="mt-2 text-[var(--text-muted)]">Somente um administrador altera os parâmetros. Peça a um administrador.</p>
         <Button className="mt-3" variant="secondary" size="sm" onClick={onClose}>
           Fechar
@@ -364,9 +367,11 @@ function SettingsForm({ authToken, panel, isAdmin, onSaved, onClose }: SettingsF
     if (nums.length < 1 || nums.length > 12) return setErr('Informe de 1 a 12 limites de dias.');
     if (nums.some((n) => !Number.isInteger(n) || n <= 0)) return setErr('Os limites devem ser números inteiros positivos.');
     if (nums.some((n, i) => i > 0 && n <= nums[i - 1])) return setErr('Os limites devem ser crescentes (cada um maior que o anterior).');
+    const idle = idleDays.trim() === '' ? null : Number(idleDays);
+    if (idle !== null && (!Number.isInteger(idle) || idle < 1 || idle > 3650)) return setErr('O limite de capital parado deve ser um número inteiro de dias entre 1 e 3650.');
     setSaving(true);
     try {
-      await saveRenaveDealerPanelSettingsApi(authToken, { stockEntryMilestone: milestone, agingBandLimitsDays: nums });
+      await saveRenaveDealerPanelSettingsApi(authToken, { stockEntryMilestone: milestone, agingBandLimitsDays: nums, capitalParadoLimitDays: idle });
       onSaved();
       onClose();
     } catch (e) {
@@ -405,6 +410,18 @@ function SettingsForm({ authToken, panel, isAdmin, onSaved, onClose }: SettingsF
             placeholder="limites crescentes"
             className="mt-1 w-full h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
           />
+        </label>
+        <label className="block text-xs text-[var(--text-secondary)]">
+          Limite de capital parado (dias no pátio)
+          <input
+            type="text"
+            inputMode="numeric"
+            value={idleDays}
+            onChange={(e) => setIdleDays(e.target.value)}
+            placeholder="Sem valor padrão: você define"
+            className="mt-1 w-full h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 text-xs text-[var(--text-primary)]"
+          />
+          <span className="mt-1 block text-[11px] text-[var(--text-muted)]">Sem valor padrão: você define</span>
         </label>
       </div>
       {err && (
@@ -740,11 +757,25 @@ export function RenaveDealerDashboardView({
           {p && (
             <div className="mt-3 border-t border-[var(--border-subtle)] pt-2">
               <p className="text-[11px] font-bold text-[var(--text-primary)]">Capital parado</p>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                {p.capitalParado.configurar.every((m) => m === 'capitalParadoLimiteDias')
-                  ? 'Falta definir o limite de dias parado; esse parâmetro ainda não existe no sistema e aguarda decisão da direção.'
-                  : 'Depende da configuração acima.'}
-              </p>
+              {p.capitalParado.precisaConfigurar === true ? (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  {p.capitalParado.configurar.every((m) => m === 'capitalParadoLimitDays')
+                    ? 'Configurar: defina o limite de capital parado (dias no pátio) nos parâmetros do painel.'
+                    : 'Depende da configuração acima.'}
+                </p>
+              ) : p.capitalParado.capitalCents === null ? (
+                <>
+                  <EmptyNote>Nenhum veículo acima de {fmtNum(p.capitalParado.limiteDias)} dias no pátio.</EmptyNote>
+                  <SemDadoLine n={p.capitalParado.semDado} what="veículo sem data de entrada ou custo" />
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-data tabular-nums text-[var(--text-primary)]">
+                    {fmtBrl(p.capitalParado.capitalCents)} · {fmtNum(p.capitalParado.veiculos)} veíc. acima de {fmtNum(p.capitalParado.limiteDias)} dias
+                  </p>
+                  <SemDadoLine n={p.capitalParado.semDado} what="veículo sem data de entrada ou custo" />
+                </>
+              )}
             </div>
           )}
         </CardShell>
