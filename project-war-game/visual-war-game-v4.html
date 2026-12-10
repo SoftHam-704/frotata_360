@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>War Game v4 — Painel e NF-e</title>
+<style>
+  :root {
+    --bg: #F4F7F8; --surface: #FFFFFF; --ink: #0C1114; --muted: #4F666D;
+    --line: #D5E0E3; --teal: #047C94; --tint: #E6F2F5;
+    --ok: #0F8A5F; --warn: #B45309; --crit: #B91C1C;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #010101; --surface: #0C1114; --ink: #FDFEFF; --muted: #9CB9C1;
+      --line: #1E2F35; --teal: #68ACBF; --tint: #0F2229;
+      --ok: #10B981; --warn: #F59E0B; --crit: #EF4444;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.55 Satoshi, Inter, system-ui, sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; line-height: 1.2; margin: 0 0 6px; text-wrap: balance; }
+  h2 { font-size: 18px; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 2px solid var(--teal); }
+  p { margin: 0 0 12px; max-width: 72ch; }
+  .sub { color: var(--muted); margin-bottom: 24px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .card h3 { margin: 6px 0; font-size: 15px; }
+  .card p, .card li { font-size: 14px; color: var(--muted); margin-bottom: 0; }
+  .card ul { margin: 0; padding-left: 18px; }
+  .num { font: 700 26px/1 "JetBrains Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--teal); margin-bottom: 6px; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; }
+  .crit { color: var(--crit); } .warn { color: var(--warn); } .ok { color: var(--ok); }
+  .wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+  th { background: var(--tint); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { font-weight: 700; }
+  .flow { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+  .step { background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--teal);
+    border-radius: 8px; padding: 8px 12px; font-size: 13px; flex: 1 1 120px; }
+  .step b { display: block; font-family: "JetBrains Mono", ui-monospace, monospace; }
+  .gate { border-left-color: var(--warn); background: var(--tint); }
+  .cond { border-left-color: var(--crit); border-style: dashed; }
+  .next { background: var(--tint); border: 1px solid var(--teal); border-radius: 10px; padding: 16px 18px; margin-top: 12px; }
+  code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .92em; }
+  footer { margin-top: 40px; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>War Game v4 — Módulo Garagem: painel inicial e NF-e</h1>
+  <p class="sub">SoftHam Frotas 360 · 10/12/2026 · Metade 1 (planejamento). Nada foi executado: nenhum código, banco, migration ou deploy foi alterado.</p>
+
+  <div class="grid">
+    <div class="card"><div class="num">R$ 12.000</div><p>é o piso fixo no código do gráfico de histórico do painel, exibido mesmo se a loja não vendeu nada.</p></div>
+    <div class="card"><div class="num">85 / 100</div><p>é a nota de saúde de uma loja vazia e sem certificado. O painel a rotula como "ÓTIMO".</p></div>
+    <div class="card"><div class="num">2 regras</div><p>fiscais aparecem como "Aprovada ✓" pelo contador sem que ninguém as tenha aprovado.</p></div>
+    <div class="card"><div class="num">100</div><p>operações é o corte do Livro do art. 330. As anteriores somem da tela e da exportação.</p></div>
+  </div>
+
+  <h2>O que tratar antes de mostrar a um cliente</h2>
+  <div class="grid">
+    <div class="card"><span class="tag crit">Crítico</span><h3>Aptidão em um clique</h3><p>Um botão do painel grava o veículo como "sem débitos e sem gravame" sem consulta alguma.</p></div>
+    <div class="card"><span class="tag crit">Crítico</span><h3>Aprovação fiscal sem lastro</h3><p>O botão de aprovar regra muda a tela, não grava nada e não confere quem clicou.</p></div>
+    <div class="card"><span class="tag crit">Crítico</span><h3>Livro incompleto</h3><p>O livro eletrônico é o documento que a loja exibe à fiscalização, e hoje ele corta.</p></div>
+  </div>
+
+  <h2>O painel, card a card</h2>
+  <div class="wrap"><table>
+    <tr><th>Card</th><th>Origem do número</th><th>Veredito</th></tr>
+    <tr><td>Capital no pátio</td><td>Servidor</td><td class="ok">Real</td></tr>
+    <tr><td>Margem realizada</td><td>Servidor</td><td class="warn">Real, mas bruta e sem período</td></tr>
+    <tr><td>Gráfico de 6 meses</td><td>Coeficientes fixos no código</td><td class="crit">Inventado</td></tr>
+    <tr><td>Saúde &amp; Giro (0–100)</td><td>Fórmula no portal, com pesos sem fonte</td><td class="crit">Enganosa</td></tr>
+    <tr><td>Seletor de período</td><td>Estado da tela</td><td class="warn">Não filtra nada</td></tr>
+    <tr><td>Pendência documental</td><td>Servidor</td><td class="ok">Real</td></tr>
+    <tr><td>Vendas &amp; pós-venda</td><td>Servidor</td><td class="warn">Real, sem período; contador do livro trava em 100</td></tr>
+    <tr><td>Pátio &amp; vitrine</td><td>Servidor</td><td class="warn">Real; sem dias em estoque; botão de aptidão perigoso</td></tr>
+    <tr><td>Composição do pátio</td><td>Portal</td><td class="warn">Mistura custo com preço de venda</td></tr>
+    <tr><td>RENAVE automático</td><td>Servidor</td><td class="warn">Dois dos quatro itens sempre verdes</td></tr>
+  </table></div>
+
+  <h2>A NF-e hoje, em três camadas</h2>
+  <div class="grid">
+    <div class="card"><h3>No servidor</h3><ul><li>Chave digitada</li><li>Confere tamanho, modelo 55 e dígito</li><li>Não confere emitente, número, data nem repetição</li><li>Sem tabela de documento fiscal</li></ul></div>
+    <div class="card"><h3>Na tela fiscal</h3><ul><li>Feita para demonstração</li><li>CFOP e CST fixos no código</li><li>"XSD OK" por clique</li><li>"Conciliado ✓" sem comparar dado</li></ul></div>
+    <div class="card"><h3>Nos docs</h3><ul><li>Operação tipificada</li><li>Matriz aprovada pelo contador</li><li>NF-e antes do RENAVE</li><li>Conciliação de quatro vias</li></ul></div>
+  </div>
+
+  <h2>Quem decide cada regra de NF-e</h2>
+  <div class="wrap"><table>
+    <tr><th>Tipo</th><th>Quem decide</th><th>Exemplos</th><th>O sistema</th></tr>
+    <tr><td>Estrutural</td><td>O sistema</td><td>Chave válida e única; número igual ao da chave; troca em duas operações</td><td>Bloqueia</td></tr>
+    <tr><td>Parametrizada</td><td>O contador</td><td>CFOP, CST, redução de base, IBS e CBS</td><td>Aplica só regra aprovada e vigente</td></tr>
+    <tr><td>Alerta</td><td>O contador, caso a caso</td><td>Ativo com menos de 12 meses; venda interestadual; valor divergente</td><td>Avisa e registra</td></tr>
+    <tr><td>Do documento</td><td>SEFAZ e provedor</td><td>Schema, assinatura, prazos, rejeições</td><td>Repassa em linguagem de loja</td></tr>
+  </table></div>
+
+  <h2>Caminho crítico</h2>
+  <div class="flow">
+    <div class="step gate"><b>Gate</b>D-25 a D-36</div>
+    <div class="step"><b>G0</b>Baseline</div>
+    <div class="step"><b>G1</b>Verdade na tela</div>
+    <div class="step"><b>G2</b>Migration 011</div>
+    <div class="step"><b>G3</b>Domínio puro</div>
+    <div class="step"><b>G4 · G5</b>Painel: API e tela</div>
+    <div class="step"><b>G6 · G7</b>Fiscal: API e tela</div>
+    <div class="step"><b>G9</b>Auditoria</div>
+    <div class="step gate"><b>Gate</b>"pode" para deploy</div>
+    <div class="step cond"><b>G8</b>Emissão (condicional)</div>
+  </div>
+  <p>A G1 entrega valor sozinha e pode ser liberada antes das demais. A G8 só abre com provedor decidido, matriz aprovada por um contador e credenciais de homologação.</p>
+
+  <h2>Riscos que mais pesam</h2>
+  <div class="wrap"><table>
+    <tr><th>Código</th><th>Risco</th><th>Impacto</th><th>Como se detecta</th></tr>
+    <tr><td>R-57</td><td>Número fabricado sobrevive ou é trocado por outro sem fonte</td><td class="warn">Alto</td><td>Teste de loja vazia; busca por coeficientes</td></tr>
+    <tr><td>R-60</td><td>Aptidão declarada sem consulta</td><td class="crit">Crítico</td><td>Aptidão gravada sem origem</td></tr>
+    <tr><td>R-61</td><td>Livro do art. 330 incompleto</td><td class="crit">Crítico</td><td>Teste com mais de 100 operações</td></tr>
+    <tr><td>R-63</td><td>Regra fiscal em código vira nota emitida</td><td class="crit">Crítico</td><td>Busca por CFOP e CST em arquivos-fonte</td></tr>
+    <tr><td>R-64</td><td>Aprovação de regra sem contador real</td><td class="crit">Crítico</td><td>Aprovação sem nome e registro profissional</td></tr>
+    <tr><td>R-67</td><td>XML hostil entrando no servidor</td><td class="crit">Crítico</td><td>Testes com XML malicioso</td></tr>
+    <tr><td>R-71</td><td>Conciliação declara igualdade sem comparar</td><td class="warn">Alto</td><td>Resposta sem a lista de vias comparadas</td></tr>
+    <tr><td>R-76</td><td>Emissão iniciada sem as condições da G8</td><td class="crit">Crítico</td><td>Chamada a provedor antes da decisão</td></tr>
+  </table></div>
+
+  <h2>Decisões da direção</h2>
+  <div class="wrap"><table>
+    <tr><th>ID</th><th>Decisão</th><th>Recomendação</th></tr>
+    <tr><td>D-25</td><td>Tag de baseline e commit do doc de NF-e</td><td>Sim. Exige "pode"</td></tr>
+    <tr><td>D-26</td><td>Gráfico fabricado</td><td>Retirar já; volta com série real</td></tr>
+    <tr><td>D-27</td><td>Nota de saúde</td><td>Trocar por quadro de regularidade</td></tr>
+    <tr><td>D-28</td><td>Regra de entrada de card</td><td>Fonte, fórmula e período; faixas da loja</td></tr>
+    <tr><td>D-29</td><td>Aptidão em um clique</td><td>Retirar; declaração com origem, autor e data</td></tr>
+    <tr><td>D-30</td><td>Dados novos do veículo</td><td>Aprovar datas e preço anunciado</td></tr>
+    <tr><td>D-31</td><td>Painel por tipo de loja</td><td>Mesmos cards-base, tipo declarado</td></tr>
+    <tr><td>D-32</td><td>Caminho da NF-e (fecha a D-10)</td><td>Vincular, importar XML e conciliar; emitir depois</td></tr>
+    <tr><td>D-33</td><td>Provedor de emissão (antes da G8)</td><td>MeuDFe como serviço interno, se puder; senão ACBr</td></tr>
+    <tr><td>D-34</td><td>Tela fiscal de demonstração</td><td>No ar, corrigida e com selo, até a G7</td></tr>
+    <tr><td>D-35</td><td>Aprovação da matriz fiscal</td><td>Nenhuma regra nasce aprovada; contador identificado</td></tr>
+    <tr><td>D-36</td><td>Guarda do XML</td><td>No PostgreSQL, cinco anos</td></tr>
+  </table></div>
+
+  <div class="next">
+    <strong>Próxima ação humana.</strong> Aprovar ou ajustar D-25 a D-36 em <code>ledger-v4-garagem-painel-nfe.md</code>. Para liberar só a fase G1: <code>Aprovo D-25, D-26, D-27, D-29 e D-34 conforme (a).</code>
+  </div>
+
+  <footer>Documentos: <code>RELATORIO-GERENTE-v4.md</code> · <code>war-games/war-game-v4-garagem-painel-e-nfe.md</code> · <code>ledger-v4-garagem-painel-nfe.md</code> · <code>success-v4-garagem-painel-nfe.md</code>. As versões v1, v2 e v3 permanecem intactas.</footer>
+</main>
+</body>
+</html>

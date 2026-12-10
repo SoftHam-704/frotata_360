@@ -1,0 +1,103 @@
+# Ledger de Decisões e Bloqueios — War Game v4 (Módulo Garagem: painel e NF-e)
+
+- **Versão:** `v4` (2026-12-10). Preserva os ledgers v1, v2 e v3 intactos.
+- **Regra de ouro:** nenhuma decisão `D-*` é tomada pela IA. A Metade 2 (fase G0 em diante) só começa com aprovação escrita da direção registrada abaixo.
+- **Credenciais:** nenhuma credencial externa nova de G0 a G7 e na G9. A G0 precisa de consultas somente leitura no banco `renave`. A G8 (emissão) precisa de credenciais de homologação do provedor, entregues pelo cano opaco (PLY-006 §5), e só abre com decisão própria.
+
+---
+
+## 1. Decisões estratégicas abertas (`D-25` a `D-36`) — GATE HUMANO
+
+A opção (a) é sempre a recomendada.
+
+| ID | Decisão | (a) Recomendada | (b) | (c) | Status | Aprovação |
+|---|---|---|---|---|---|---|
+| D-25 | Proteção da versão antes da G0 | Commit de `docs/nfe-veiculos-novos-usados-app-renave.md` e tag `v1.2-baseline-pre-painel-nfe`, com testes, `tsc` e build verdes. **Exige "pode"** | Só a tag, deixando o doc fora do repositório | Seguir sem tag | aprovada (a) | Direção (2026-12-10) |
+| D-26 | Gráfico de histórico do painel, hoje fabricado | Retirar já. Volta na G5 com série real, montada pelas datas de venda | Manter com o selo "ilustrativo" | Manter como está | aprovada (a) | Direção (2026-12-10) |
+| D-27 | Nota de saúde (0–100) | Trocar por quadro de regularidade: contagem de pendências críticas, de avisos e do que falta para operar. Sem pesos, sem "ÓTIMO", sem meta fixa | Manter a nota, com a fórmula visível e "sem dados" quando a loja estiver vazia | Manter como está | aprovada (a) | Direção (2026-12-10) |
+| D-28 | Regra de entrada de card no painel | Todo número com fonte, fórmula e período. Faixas de aging e metas são configuradas pela loja; sem configuração, o card pede a configuração. Nenhum benchmark no código | Aceitar faixas iniciais sugeridas pelo sistema, editáveis | | pendente | |
+| D-29 | Botão "Avaliar / Aptidão" do painel, que hoje grava "sem débitos, sem gravame" sem consulta | Retirar o atalho. A aptidão passa a ser declaração explícita na ficha, com origem da informação, autor e data, até existir integradora | Manter o atalho, com confirmação e aviso | | aprovada (a) | Direção (2026-12-10) |
+| D-30 | Dados novos do veículo (migration 011) | Aprovar colunas opcionais de data de entrada, data de pronto para venda, data de venda e preço anunciado, mais o histórico de remarcação | Painel só com o que já existe, sem aging, giro nem período | | pendente | |
+| D-31 | Painel por tipo de loja | Mesmos cards-base para revenda e seminovos de concessionária; tipo declarado no cabeçalho; estoque próprio e consignado em linhas separadas; nenhum card de zero-quilômetro | Um painel distinto por nicho | Painel único, sem declarar o tipo | pendente | |
+| D-32 | Caminho da NF-e. **Fecha a D-10 do v2** | Agora: vincular a nota à operação, importar o XML autorizado e conciliar, **sem emitir**. A emissão fica para a fase G8, condicionada | Emitir já, pelo MeuDFe | Emitir já, direto na ACBr, pelo Frotas 360 | pendente | |
+| D-33 | Provedor de emissão. **Só precisa ser decidida antes da G8** | MeuDFe como serviço fiscal interno da casa, se ele puder expor emissão a partir de outro produto no prazo necessário (B-V4-03). Mantém um único núcleo fiscal, como pedem ADR-001 e ADR-006 | ACBr API direto pelo Frotas 360, reaproveitando o emissor de referência da casa e revisando ADR-001 e ADR-006 | Provedor de mercado | pendente (não bloqueia G0 a G7) | |
+| D-34 | Tela fiscal de demonstração (`GarageNfeFiscalView`) | Fica no ar com as correções da G1 e o selo "Demonstração — não emite nem valida nota fiscal", até a G7 substituí-la | Sai do menu até a tela real existir | Manter como está | aprovada (a) | Direção (2026-12-10) |
+| D-35 | Aprovação da matriz fiscal | Nenhuma regra nasce aprovada. Aprovação por `ADMIN`, informando nome e registro profissional do contador e a data, com versão, vigência e evento WORM. Operação fiscal sem regra aprovada não segue | Novo papel `CONTADOR`, com login próprio, que aprova | | pendente | |
+| D-36 | Guarda do XML importado | No PostgreSQL, em tabela própria com RLS + FORCE, por cinco anos | Armazenamento de objetos da casa, com o banco guardando só a referência | | pendente | |
+
+> **Formato de aprovação:** `Aprovo D-25 a D-36 conforme recomendação (a). Registre no ledger. Não implemente ainda.`
+> Para liberar só a fase G1: `Aprovo D-25, D-26, D-27, D-29 e D-34 conforme (a).`
+
+### Decisões de versões anteriores que continuam abertas
+
+| ID | Tema | Efeito no v4 |
+|---|---|---|
+| D-08 (v2) | Marca e domínio do perfil garagem | Nenhum |
+| D-09 (v2) | Integradora RENAVE parceira | O RENAVE segue simulado. A conciliação declara essa via como simulada |
+| D-10 (v2) | Origem da NF-e e emissor | **Substituída pela D-32** |
+| D-11 (v2) | Custos de preparação em consignados | Nenhum; consignação está fora deste plano |
+
+---
+
+## 2. Bloqueios e indefinições
+
+| ID | O que falta | Por que importa | Fase | Suposição temporária | Risco de assumir errado | Pergunta à direção |
+|---|---|---|---|---|---|---|
+| B-V4-01 | Contador da loja piloto | Só ele aprova a matriz fiscal. Sem contador, nenhuma regra vale | G6, G8 | A matriz fica em rascunho; nenhuma regra aprovada | Alto na G8; baixo até a G7 | Quem é o contador que vai validar a matriz, e a casa tem contador parceiro? |
+| B-V4-02 | UF e regime tributário das primeiras lojas | Definem quais linhas da matriz vêm primeiro e quando IBS e CBS passam a valer | G6, G8 | Pernambuco e Simples Nacional, que são os padrões dos dados de demonstração | Alto na G8 | Em que UF e regime estão as lojas do piloto? |
+| B-V4-03 | O MeuDFe pode expor emissão para outro produto? | Define a D-33. Pelo contexto do Corpus, hoje ele não emite a partir de vendas de outro sistema | G8 | Não pode, por enquanto | Alto na G8 | Quem decide pelo MeuDFe, e em que prazo ele teria uma interface de emissão? |
+| B-V4-04 | A conta da casa na ACBr pode ser usada por este produto? | Alternativa da D-33: créditos, CNPJs cadastrados, contrato | G8 | Não verificado | Médio | A conta ACBr cobre outro produto e outros CNPJs? |
+| B-V4-05 | CNPJ alfanumérico: já vale para emitentes? Qual nota técnica rege a chave? | A validação atual descarta letras e recusaria uma chave válida | G3 | A leitura da chave aceita letras nas posições do emitente; o cálculo do dígito segue a nota técnica quando confirmada | Médio | Alguém confere a nota técnica vigente antes da G3? |
+| B-V4-06 | Marco de "entrada no estoque" | Compra, chegada física ou fim da preparação mudam o aging. O especialista manda declarar | G2, G3 | Dois campos: data de entrada e data de pronto para venda. A loja escolhe qual o painel usa | Baixo | Qual marco as lojas usam hoje? |
+| B-V4-07 | Faixas de aging | O especialista proíbe faixa "de mercado" | G5 | Nenhuma faixa padrão; o card pede a configuração (D-28) | Baixo | Confirmada pela D-28 |
+| B-V4-08 | Contagem física do pátio | É a quarta via da conciliação. Sem ela, são três | G6 | Via "não informada"; a tela declara três vias | Baixo | As lojas fazem contagem física? Entra em fase futura? |
+| B-V4-09 | A migration 010 foi aplicada na nuvem? | A 011 depende dela. O relatório da N7 dizia que ainda não | G0, G2 | Não aplicada | Alto | A 010 já foi aplicada? Se não, aplica-se junto com a 011? **G0 (2026-12-10): NÃO VERIFICADO — precisa de consulta pela direção.** Sem acesso ao banco sem ler `.env`. SQL pronta em `outputs/fases/G0.md` (`SELECT version FROM public.schema_migrations`). Segue como bloqueio para a G2 |
+| B-V4-10 | Há loja real usando o módulo garagem? | Se houver loja com mais de 100 operações, o Livro já está cortado para ela | G0 | Só a empresa 135 e as demonstrações 9001 a 9003 | Alto | Alguma loja real já opera o módulo? **G0 (2026-12-10): NÃO VERIFICADO — precisa de consulta pela direção.** Sem acesso ao banco sem ler `.env`. SQL pronta em `outputs/fases/G0.md` (contagem por empresa em `renave_stock_vehicles` e `renave_operations_queue`) |
+| B-V4-11 | Série histórica começa vazia | Sem datas de venda antigas, o gráfico só mostra o que for registrado daqui em diante, mais o que for derivável das operações gravadas | G5 | Aceito: meses sem dado não aparecem | Baixo | Tudo bem o histórico começar curto? |
+| B-V4-12 | CFOPs divergentes entre as fontes internas | Devolução (5.202 nos docs, 1.202 na tela e na base da casa); zero-quilômetro (5.101 nos docs); transferência (5.151 nos docs) | G6, G8 | Nenhum CFOP vale antes da matriz aprovada | Alto na G8 | O contador confirma os três casos para a UF do piloto? |
+| B-V4-13 | Validação do especialista de revenda | O pacote se declara conteúdo E1 e encanamento E0 | Todas | Usado como método; nenhum parâmetro dele vira código | Médio | Quem faz o gate do pacote (Guardião, direção ou parceiro do ramo)? |
+| B-V4-14 | Expectativa criada pela tela de demonstração | Se já foi mostrada a clientes, retirar itens na G1 exige comunicação | G1 | Não foi mostrada fora da casa | Médio | A tela fiscal ou o painel já foram apresentados a algum cliente? **RESPONDIDA pela direção (2026-12-10): o sistema nunca foi apresentado a ninguém.** A G1 não exige comunicação a clientes |
+| B-V4-15 | Origem da aptidão | Hoje é declaração. Rede de vistoria, DETRAN ou integradora podem fornecer o dado | G1 | Declaração manual com origem, autor e data (D-29) | Baixo | Há previsão de fonte automática? |
+| B-V4-16 | Leitor de XML | O Node não traz um. A regra do v3 veda dependência nova sem decisão | G6 | Uma biblioteca de leitura de XML, com entidades externas desligadas, aprovada junto com a D-32 | Médio | Aprova uma dependência para ler XML? A alternativa é extração própria, mais frágil |
+| B-V4-17 | Tamanho e retenção do XML no banco | Cinco anos de XML por loja | G2 | Limite por arquivo e estimativa de volume na especificação da G2 | Baixo | Volume esperado de notas por loja por mês? |
+
+---
+
+## 3. Achados registrados (não corrigidos neste war game)
+
+Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v4.md](RELATORIO-GERENTE-v4.md). Numeração continua a do v3.
+
+| ID | Achado | Tratado na fase |
+|---|---|---|
+| A-15 | Gráfico de histórico fabricado | G1 (D-26) — **resolvido na G1 (2026-12-10)** |
+| A-16 | Seletor de período decorativo | G1; volta funcional na G5 — **resolvido na G1 (2026-12-10)** |
+| A-17 | Nota de saúde premia loja vazia; checklist com itens sempre verdes | G1 (D-27) — **resolvido na G1 (2026-12-10)** |
+| A-18 | Aptidão em um clique, sem consulta | G1 (D-29) — **resolvido na G1 (2026-12-10)** |
+| A-19 | "RENAVE Integrado · Regular" com protocolos simulados | G1 — **resolvido na G1 (2026-12-10)** |
+| A-20 | Margem bruta sem período rotulada como líquida; "giro" sem cálculo | G1; cálculo real na G4 e G5 — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
+| A-21 | Rosca mistura custo e preço de venda | G1 — **resolvido na G1 (2026-12-10)** |
+| A-22 | Lista de pessoas enviada ao painel | G4 |
+| A-23 | Livro do art. 330 cortado em 100 operações | G4 |
+| A-24 | Duas fontes de prontidão | G4 |
+| A-25 | Regras fiscais pré-aprovadas; aprovação sem gravação | G1 (retira); G6 e G7 (constrói) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
+| A-26 | "XSD 4.00 OK" e "Pronto MeuDFe" por clique | G1 — **resolvido na G1 (2026-12-10)** |
+| A-27 | "Conciliado ✓" sem comparação | G1 (rótulo); G6 (conciliação real) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
+| A-28 | CFOP e CST fixos no código da tela | G1 (rótulo de referência); G6 (matriz) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
+| A-29 | IBS e CBS a taxa fixa para qualquer regime | G1 — **resolvido na G1 (2026-12-10)** |
+| A-30 | "Exportação Contábil & SPED" é CSV do estoque | G1 — **resolvido na G1 (2026-12-10)** |
+| A-31 | Chave sem unicidade e sem conferência de emitente, número e data | G2, G3, G6 |
+| A-32 | NF-e em veículo próprio descartada em silêncio | G6 |
+| A-33 | Modo local diverge do PostgreSQL na venda | G4 e G6 |
+| A-34 | CFOPs divergentes entre fontes internas | G6 (matriz); G9 (devolutiva) |
+| A-35 | Ações rápidas do painel sem tratamento de erro | G1 — **resolvido na G1 (2026-12-10)** |
+
+---
+
+## 4. Log de mudanças de versão
+
+| Versão | Data | O que mudou | Motivo |
+|---|---|---|---|
+| v1 | 2026-12-08 | Plano da Fase 1 (multas e compliance da frota) | Plano inicial |
+| v2 | 2026-12-09 | Perfil duplo `FROTA` + `GARAGEM_RENAVE` | Entrada do público de garagens |
+| v3 | 2026-12-09 | Cadastro da empresa e catálogo de nichos; executado de N0 a N7 | Seletor do v2 avaliado como vago |
+| v4 | 2026-12-10 | Painel da garagem e módulo de NF-e; D-25 a D-36 abertas | Pedido da direção de análise do painel, dos cards e das regras de NF-e; a análise encontrou conteúdo fabricado nas duas telas |

@@ -20,7 +20,11 @@ project-war-game/
 | v2 (2026-12-09) | Perfil duplo `FROTA` + `GARAGEM_RENAVE` | `war-games/war-game-v2-dual-profile-renave.md`, `ledger-v2-renave.md`, `success-v2-renave.md`, `visual-war-game-v2.html` |
 | v3 (2026-12-09) | Cadastro da empresa e seletor de nicho de mercado | `RELATORIO-GERENTE-v3.md` (ler primeiro), `war-games/war-game-v3-cadastro-empresa-e-nichos.md`, `ledger-v3-nichos.md`, `success-v3-nichos.md`, `visual-war-game-v3.html` |
 
-O v3 parte do código como está e não refaz o v2. Aguarda aprovação das decisões `D-13` a `D-24` antes de qualquer execução.
+| v4 (2026-12-10) | Módulo Garagem: painel inicial e NF-e | `RELATORIO-GERENTE-v4.md` (ler primeiro), `war-games/war-game-v4-garagem-painel-e-nfe.md`, `ledger-v4-garagem-painel-nfe.md`, `success-v4-garagem-painel-nfe.md`, `visual-war-game-v4.html` |
+
+O v3 foi executado de N0 a N7 (relatórios em `outputs/fases/`), com as decisões `D-13` a `D-24` aprovadas em 2026-12-09.
+
+O v4 parte do código depois do v3 e aguarda aprovação das decisões `D-25` a `D-36` antes de qualquer execução. A fase G8 (emissão de NF-e) é condicional e exige decisão própria.
 
 ## Regras de Versionamento
 
