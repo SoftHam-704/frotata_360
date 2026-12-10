@@ -323,6 +323,12 @@ export function RenaveDealerDashboardView({
                 ? `RENAVE Ativo · UF ${pilotUf} · ${data?.kpis.estoqueVinculado ?? 0} pendência(s)`
                 : `RENAVE Integrado · UF ${pilotUf} · Regular`}
             </button>
+            <span
+              title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 font-data text-[10px] font-bold text-amber-300"
+            >
+              RENAVE · Homologação (Simulado)
+            </span>
           </div>
           <p className="mt-1 font-data text-xs text-[var(--text-muted)] truncate">
             {companyName} · {data?.vehicles.length ?? 0} veículos no pátio · Giro, margem real e

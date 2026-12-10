@@ -57,9 +57,17 @@ function DsModuleHeader({ breadcrumb, title, subtitle, actions, subTabs }: DsHea
 
       <div className="relative z-10 px-5 pt-5 pb-4 sm:px-6 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="min-w-0">
-          <p className="font-data text-[10px] font-bold uppercase tracking-[0.12em] text-[#68ACBF]">
-            {breadcrumb}
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-data text-[10px] font-bold uppercase tracking-[0.12em] text-[#68ACBF]">
+              {breadcrumb}
+            </p>
+            <span
+              title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
+              className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-data text-[10px] font-bold text-amber-300"
+            >
+              RENAVE · Homologação (Simulado)
+            </span>
+          </div>
           <h1 className="mt-1 text-[24px] sm:text-[26px] font-bold tracking-[-0.02em] text-[#FDFEFF] leading-tight">
             {title}
           </h1>

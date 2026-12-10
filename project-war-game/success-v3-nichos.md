@@ -39,18 +39,18 @@ A entrega só está pronta com todos os itens comprovados.
 
 ### 3.1 O formulário é um cadastro
 
-- [ ] Um administrador consegue preencher e salvar: razão social, nome fantasia, inscrições, regime, CNAE principal e secundários, endereço completo, contatos e responsável legal.
-- [ ] O CNPJ aparece e não é editável.
-- [ ] Um operador abre a mesma tela e vê tudo em leitura. O servidor recusa a gravação com 403.
-- [ ] Campo obrigatório faltando aparece na barra de prontidão com o motivo.
+- [x] Um administrador consegue preencher e salvar: razão social, nome fantasia, inscrições, regime, CNAE principal e secundários, endereço completo, contatos e responsável legal.
+- [x] O CNPJ aparece e não é editável.
+- [x] Um operador abre a mesma tela e vê tudo em leitura. O servidor recusa a gravação com 403.
+- [x] Campo obrigatório faltando aparece na barra de prontidão com o motivo.
 
 ### 3.2 O certificado digital está em Configurações
 
-- [ ] Envio de `.pfx` com senha funciona pela aba.
-- [ ] Certificado de outro CNPJ é recusado.
-- [ ] Validade e dias restantes aparecem; vencido bloqueia operação externa.
-- [ ] A senha não aparece em log, resposta de erro, trilha WORM nem armazenamento do navegador.
-- [ ] Um operador não consegue enviar nem revogar.
+- [x] Envio de `.pfx` com senha funciona pela aba.
+- [x] Certificado de outro CNPJ é recusado.
+- [x] Validade e dias restantes aparecem; vencido bloqueia operação externa.
+- [x] A senha não aparece em log, resposta de erro, trilha WORM nem armazenamento do navegador.
+- [x] Um operador não consegue enviar nem revogar.
 
 ### 3.3 O nicho tem efeito concreto
 
@@ -74,8 +74,8 @@ Para cada um dos três nichos, com uma empresa de demonstração:
 
 ### 3.5 Nada do que existia quebrou
 
-- [ ] Todos os testes anteriores verdes, incluindo `fase15` e `fase16`, agora dentro do `pnpm test`.
-- [ ] `tsc --noEmit` limpo e build do portal limpo.
+- [x] Todos os testes anteriores verdes, incluindo `fase15` e `fase16`, agora dentro do `pnpm test`.
+- [x] `tsc --noEmit` limpo e build do portal limpo.
 - [x] O corpo antigo de `PUT /api/v1/settings/company` (só `businessProfile`) continua aceito.
 - [ ] A empresa 135 navega como antes.
 - [ ] Nenhuma tabela ou coluna existente removida ou renomeada.
@@ -91,7 +91,7 @@ Para cada um dos três nichos, com uma empresa de demonstração:
 ### 3.7 Honestidade de produto
 
 - [ ] Nenhum texto promete zero-quilômetro, consignação, emissão de NF-e ou integração real com integradora.
-- [ ] As telas de garagem mostram que os protocolos RENAVE são de homologação enquanto forem simulados.
+- [x] As telas de garagem mostram que os protocolos RENAVE são de homologação enquanto forem simulados.
 
 ---
 

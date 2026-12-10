@@ -390,15 +390,23 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
       toast={toast}
       onDismissToast={() => setToast(null)}
       extraHeaderActions={
-        <button
-          type="button"
-          onClick={() => void load()}
-          disabled={loading}
-          className="h-9 px-3 rounded-lg text-xs font-medium bg-[#033744]/90 hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 text-[#68ACBF] ${loading ? 'animate-spin' : ''}`} />
-          Atualizar
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
+            className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-data text-[10px] font-bold text-amber-300"
+          >
+            RENAVE · Homologação (Simulado)
+          </span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            disabled={loading}
+            className="h-9 px-3 rounded-lg text-xs font-medium bg-[#033744]/90 hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#68ACBF] ${loading ? 'animate-spin' : ''}`} />
+            Atualizar
+          </button>
+        </div>
       }
       renderRowActions={(row) => {
         if (row.stockState === 'VENDIDO_AGUARDANDO_CRV') {

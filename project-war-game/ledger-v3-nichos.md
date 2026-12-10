@@ -74,10 +74,10 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v3.md](RELATORIO-GERENTE
 | A-08 | Erro de leitura vira `FROTA` | **Resolvido na N1** (`getCompanySettingsPg` propaga erro + `fase17`) |
 | A-09 | CNAE e UF com duas fontes | **Resolvido na N4** (`company-profile-service.ts` sincroniza `dealer_cnae_principal` e `dealer_uf` com `legal_entities`) |
 | A-10 | Um único inquilino de demonstração | N6 |
-| A-11 | Protocolos RENAVE simulados sem aviso | N5 |
+| A-11 | Protocolos RENAVE simulados sem aviso | **Resolvido na N5** (selo `RENAVE · Homologação (Simulado)` em `RenaveDealerDashboardView.tsx`, `GarageStockCrud.tsx` e `GarageOperationsViews.tsx`) |
 | A-12 | Testes de frontend por texto | Convivência; ver armadilha 7 do war game |
 | A-13 | `subjectCnpjOverride` | **Resolvido na N4** (bloqueado fora de `NODE_ENV=test` + validação `CNPJ_MISMATCH` em `certificate-vault.ts`) |
-| A-14 | Gaveta do celular ignora o perfil | N5 |
+| A-14 | Gaveta do celular ignora o perfil | **Resolvido na N5** (`renderSidebarContent()` em `App.tsx` derivado de `repOneCategories` / `enabledModules`, verificado em 390×844) |
 
 ---
 

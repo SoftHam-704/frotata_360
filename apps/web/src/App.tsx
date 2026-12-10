@@ -37,7 +37,7 @@ import { PublicDriverZeroAppView } from './components/PublicDriverZeroAppView';
 import { FleetScaleAndDocsView } from './components/FleetScaleAndDocsView';
 import { TcoOperationsView } from './components/TcoOperationsView';
 import { AlertAutomationView } from './components/AlertAutomationView';
-import { CompanySettingsView } from './components/CompanySettingsView';
+import { CompanySettingsView, type SettingsTab } from './components/CompanySettingsView';
 import { RenaveDealerDashboardView } from './components/renave/RenaveDealerDashboardView';
 import { RenaveDealerOperationsView } from './components/renave/RenaveDealerOperationsView';
 import {
@@ -136,6 +136,41 @@ interface SidebarNavItem {
   counter?: string;
 }
 
+function resolveEnabledModulesFromState(
+  settings: CompanySettingsApiRecord | null,
+  fallbackProfile?: BusinessProfile,
+): Set<string> {
+  if (settings?.enabledModules && settings.enabledModules.length > 0) {
+    return new Set(settings.enabledModules);
+  }
+  const prof = settings?.businessProfile ?? fallbackProfile ?? 'FROTA';
+  if (prof === 'GARAGEM_RENAVE') {
+    return new Set(['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE']);
+  }
+  if (prof === 'HIBRIDO') {
+    return new Set([
+      'GARAGE_SALES',
+      'GARAGE_RENAVE_DOCS',
+      'FLEET_EXECUTIVE',
+      'FLEET_CRUDS',
+      'FLEET_DEMOBILIZATION',
+      'SYSTEM_COMPLIANCE',
+    ]);
+  }
+  return new Set(['FLEET_EXECUTIVE', 'FLEET_CRUDS', 'FLEET_DEMOBILIZATION', 'SYSTEM_COMPLIANCE']);
+}
+
+function resolveHomeViewFromState(
+  settings: CompanySettingsApiRecord | null,
+  fallbackProfile?: BusinessProfile,
+): ActiveView {
+  if (settings?.homeView === 'renave-dealer-dashboard' || settings?.homeView === 'control-tower') {
+    return settings.homeView;
+  }
+  const prof = settings?.businessProfile ?? fallbackProfile ?? 'FROTA';
+  return prof === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower';
+}
+
 export default function App() {
   const publicDriverToken =
     typeof window !== 'undefined'
@@ -145,14 +180,14 @@ export default function App() {
   const [session, setSession] = useState<LoginByNameResponse | null>(loadStoredSession);
   const [companySettings, setCompanySettings] = useState<CompanySettingsApiRecord | null>(null);
   const [lastPublicLink, setLastPublicLink] = useState<string>('');
-  const [activeView, setActiveView] = useState<ActiveView>(() => {
-    const initialProfile = loadStoredSession()?.user?.businessProfile;
-    return initialProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower';
-  });
-  const [openTabs, setOpenTabs] = useState<ActiveView[]>(() => {
-    const initialProfile = loadStoredSession()?.user?.businessProfile;
-    return [initialProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower'];
-  });
+  const [activeView, setActiveView] = useState<ActiveView>(() =>
+    resolveHomeViewFromState(null, loadStoredSession()?.user?.businessProfile),
+  );
+  const [openTabs, setOpenTabs] = useState<ActiveView[]>(() => [
+    resolveHomeViewFromState(null, loadStoredSession()?.user?.businessProfile),
+  ]);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('empresa');
+  const [settingsTabNonce, setSettingsTabNonce] = useState<number>(0);
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_THEME);
@@ -175,20 +210,43 @@ export default function App() {
     setLoadingOverview(true);
     setOverviewError('');
     try {
-      const [ov, usrRes, cfgRes] = await Promise.all([
-        fetchControlTowerOverviewApi(token),
+      const [usrRes, cfgRes] = await Promise.all([
         fetchUsersApi(token).catch(() => ({ items: [] as CompanyUserApiItem[] })),
         fetchCompanySettingsApi(token).catch(() => null),
       ]);
-      setOverview(ov);
       setUsers(usrRes.items);
       if (cfgRes) {
         setCompanySettings(cfgRes);
       }
+      const fallbackProfile = loadStoredSession()?.user?.businessProfile;
+      const mods = resolveEnabledModulesFromState(cfgRes, fallbackProfile);
+      const shouldLoadFleet = mods.has('FLEET_EXECUTIVE') || mods.has('FLEET_CRUDS');
+
+      if (cfgRes) {
+        const syncedHome = resolveHomeViewFromState(cfgRes, fallbackProfile);
+        setOpenTabs((prev) => {
+          if (
+            prev.length === 1 &&
+            (prev[0] === 'control-tower' || prev[0] === 'renave-dealer-dashboard') &&
+            prev[0] !== syncedHome
+          ) {
+            setActiveView(syncedHome);
+            return [syncedHome];
+          }
+          return prev;
+        });
+      }
+
+      if (shouldLoadFleet) {
+        const ov = await fetchControlTowerOverviewApi(token);
+        setOverview(ov);
+        setSelectedInfractionId((prev) =>
+          ov.infractions.some((i) => i.id === prev) ? prev : ov.infractions[0]?.id ?? '',
+        );
+      } else {
+        setOverview(null);
+      }
       setElapsedSeconds(0);
-      setSelectedInfractionId((prev) =>
-        ov.infractions.some((i) => i.id === prev) ? prev : ov.infractions[0]?.id ?? '',
-      );
     } catch (err) {
       setOverviewError(
         err instanceof Error ? err.message : 'Falha ao carregar dados do SaveInCloud.',
@@ -263,10 +321,7 @@ export default function App() {
       // ignore
     }
     setSession(nextSession);
-    const nextHome: ActiveView =
-      nextSession.user.businessProfile === 'GARAGEM_RENAVE'
-        ? 'renave-dealer-dashboard'
-        : 'control-tower';
+    const nextHome = resolveHomeViewFromState(null, nextSession.user.businessProfile);
     setOpenTabs([nextHome]);
     setActiveView(nextHome);
   };
@@ -301,6 +356,15 @@ export default function App() {
   };
 
   const openViewTab = useCallback((view: ActiveView) => {
+    if (view === 'certificates-serpro') {
+      setSettingsInitialTab('certificado');
+      setSettingsTabNonce((n) => n + 1);
+      setOpenTabs((prev) =>
+        prev.includes('company-settings') ? prev : [...prev, 'company-settings'],
+      );
+      setActiveView('company-settings');
+      return;
+    }
     setOpenTabs((prev) => (prev.includes(view) ? prev : [...prev, view]));
     setActiveView(view);
   }, []);
@@ -403,7 +467,7 @@ export default function App() {
     {
       id: 'certificates-serpro',
       label: 'Cofre e-CNPJ A1',
-      caption: 'SERPRO e-Frotas · Art. 30',
+      caption: 'Aba Certificado em Configurações · Art. 30',
       icon: <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />,
     },
     {
@@ -478,15 +542,29 @@ export default function App() {
   }
 
   const companyCnpjDisplay =
-    overview?.company.cnpj || formatCnpjDisplay(session.user.cnpj) || '55.360.360/0001-96';
+    formatCnpjDisplay(companySettings?.profile?.cnpj) ||
+    overview?.company.cnpj ||
+    formatCnpjDisplay(session.user.cnpj) ||
+    '55.360.360/0001-96';
   const companyDisplayName =
-    overview?.company.name || session.user.tenantName || 'SoftHam Frotas 360';
+    companySettings?.profile?.tradeName ||
+    companySettings?.profile?.legalName ||
+    overview?.company.name ||
+    session.user.tenantName ||
+    'SoftHam Frotas 360';
 
   const activeProfile: BusinessProfile =
     companySettings?.businessProfile ?? session.user.businessProfile ?? 'FROTA';
 
-  const homeView: ActiveView =
-    activeProfile === 'GARAGEM_RENAVE' ? 'renave-dealer-dashboard' : 'control-tower';
+  const enabledModules = resolveEnabledModulesFromState(
+    companySettings,
+    session.user.businessProfile,
+  );
+
+  const homeView: ActiveView = resolveHomeViewFromState(
+    companySettings,
+    session.user.businessProfile,
+  );
 
   const tabLabels: Record<ActiveView, string> = {
     'control-tower': 'Torre 360°',
@@ -544,12 +622,24 @@ export default function App() {
     setActiveView(homeView);
   };
 
+  const activeNiches = companySettings?.activeNiches ?? [];
   const profileBadgeLabel =
-    activeProfile === 'GARAGEM_RENAVE'
-      ? 'GARAGEM & REVENDA'
-      : activeProfile === 'HIBRIDO'
+    activeNiches.length > 0
+      ? activeNiches.includes('FROTA') &&
+        (activeNiches.includes('REVENDA_USADOS') || activeNiches.includes('CONCESSIONARIA'))
         ? 'HÍBRIDO'
-        : 'FROTA';
+        : activeNiches.includes('CONCESSIONARIA') && activeNiches.includes('REVENDA_USADOS')
+          ? 'GARAGEM & CONCESS.'
+          : activeNiches.includes('CONCESSIONARIA')
+            ? 'CONCESSIONÁRIA'
+            : activeNiches.includes('REVENDA_USADOS')
+              ? 'GARAGEM & REVENDA'
+              : 'FROTA'
+      : activeProfile === 'GARAGEM_RENAVE'
+        ? 'GARAGEM & REVENDA'
+        : activeProfile === 'HIBRIDO'
+          ? 'HÍBRIDO'
+          : 'FROTA';
 
   const garageCommercialCategory: SidebarCategoryDef = {
     label: 'Garagem & Vendas',
@@ -608,16 +698,23 @@ export default function App() {
     ],
   };
 
-  const repOneCategories: SidebarCategoryDef[] =
-    activeProfile === 'GARAGEM_RENAVE'
+  const filteredSystemNavItems = systemNavItems.filter(
+    (item) =>
+      item.id !== 'demobilization' ||
+      enabledModules.has('FLEET_DEMOBILIZATION') ||
+      enabledModules.has('GARAGE_RENAVE_DOCS'),
+  );
+
+  const repOneCategories: SidebarCategoryDef[] = [
+    ...(enabledModules.has('GARAGE_SALES') ? [garageCommercialCategory] : []),
+    ...(enabledModules.has('GARAGE_RENAVE_DOCS') ? [garageDocsRenaveCategory] : []),
+    ...(enabledModules.has('FLEET_EXECUTIVE')
       ? [
-          garageCommercialCategory,
-          garageDocsRenaveCategory,
           {
-            label: 'Sistema & Compliance',
-            tone: 'emerald',
-            icon: SIDEBAR_CATEGORY_ICONS.sistema,
-            items: systemNavItems.map((i) => ({
+            label: 'Operação Executiva',
+            tone: 'cyan' as const,
+            icon: SIDEBAR_CATEGORY_ICONS.executive,
+            items: executiveNavItems.map((i) => ({
               id: i.id,
               label: i.label,
               caption: i.caption,
@@ -625,79 +722,46 @@ export default function App() {
             })),
           },
         ]
-      : activeProfile === 'HIBRIDO'
-        ? [
-            garageCommercialCategory,
-            garageDocsRenaveCategory,
-            {
-              label: 'Operação Executiva',
-              tone: 'cyan',
-              icon: SIDEBAR_CATEGORY_ICONS.executive,
-              items: executiveNavItems.map((i) => ({
-                id: i.id,
-                label: i.label,
-                caption: i.caption,
-                counter: i.counter,
-              })),
-            },
-            {
-              label: 'Cadastros (2 Abas)',
-              tone: 'amber',
-              icon: SIDEBAR_CATEGORY_ICONS.cadastros,
-              items: crudNavItems.map((i) => ({
-                id: i.id,
-                label: i.label,
-                caption: i.caption,
-                counter: i.counter,
-              })),
-            },
-            {
-              label: 'Sistema & Compliance',
-              tone: 'emerald',
-              icon: SIDEBAR_CATEGORY_ICONS.sistema,
-              items: systemNavItems.map((i) => ({
-                id: i.id,
-                label: i.label,
-                caption: i.caption,
-                counter: i.counter,
-              })),
-            },
-          ]
-        : [
-            {
-              label: 'Operação Executiva',
-              tone: 'cyan',
-              icon: SIDEBAR_CATEGORY_ICONS.executive,
-              items: executiveNavItems.map((i) => ({
-                id: i.id,
-                label: i.label,
-                caption: i.caption,
-                counter: i.counter,
-              })),
-            },
-            {
-              label: 'Cadastros (2 Abas)',
-              tone: 'amber',
-              icon: SIDEBAR_CATEGORY_ICONS.cadastros,
-              items: crudNavItems.map((i) => ({
-                id: i.id,
-                label: i.label,
-                caption: i.caption,
-                counter: i.counter,
-              })),
-            },
-            {
-              label: 'Sistema & Compliance',
-              tone: 'emerald',
-              icon: SIDEBAR_CATEGORY_ICONS.sistema,
-              items: systemNavItems.map((i) => ({
-                id: i.id,
-                label: i.label,
-                caption: i.caption,
-                counter: i.counter,
-              })),
-            },
-          ];
+      : []),
+    ...(enabledModules.has('FLEET_CRUDS')
+      ? [
+          {
+            label: 'Cadastros (2 Abas)',
+            tone: 'amber' as const,
+            icon: SIDEBAR_CATEGORY_ICONS.cadastros,
+            items: crudNavItems.map((i) => ({
+              id: i.id,
+              label: i.label,
+              caption: i.caption,
+              counter: i.counter,
+            })),
+          },
+        ]
+      : []),
+    {
+      label: 'Sistema & Compliance',
+      tone: 'emerald',
+      icon: SIDEBAR_CATEGORY_ICONS.sistema,
+      items: filteredSystemNavItems.map((i) => ({
+        id: i.id,
+        label: i.label,
+        caption: i.caption,
+        counter: i.counter,
+      })),
+    },
+  ];
+
+  const navIconByView: Partial<Record<ActiveView, React.ReactNode>> = {
+    ...Object.fromEntries(
+      [...executiveNavItems, ...crudNavItems, ...systemNavItems].map((i) => [i.id, i.icon]),
+    ),
+    'renave-dealer-dashboard': <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'dealer-stock': <Truck className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'dealer-entry': <ArrowRightLeft className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'dealer-sale': <Gauge className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'dealer-people': <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'dealer-renave-book': <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />,
+  };
 
   const renderNavGroup = (heading: string, items: SidebarNavItem[]) => (
     <div className="flex flex-col gap-1">
@@ -775,9 +839,23 @@ export default function App() {
         </div>
 
         <nav aria-label="Navegação principal" className="p-3.5 flex flex-col gap-3">
-          {renderNavGroup('Operação Executiva', executiveNavItems)}
-          {renderNavGroup('Cadastros (2 Abas)', crudNavItems)}
-          {renderNavGroup('Sistema', systemNavItems)}
+          {repOneCategories.map((cat) => (
+            <React.Fragment key={cat.label}>
+              {renderNavGroup(
+                cat.label,
+                cat.items.map((item) => ({
+                  id: item.id as ActiveView,
+                  label: item.label,
+                  caption: item.caption ?? '',
+                  icon:
+                    navIconByView[item.id as ActiveView] ?? (
+                      <Sliders className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ),
+                  counter: item.counter,
+                })),
+              )}
+            </React.Fragment>
+          ))}
         </nav>
       </div>
 
@@ -1145,7 +1223,23 @@ export default function App() {
                   userRole={session.user.role}
                   companyName={companyDisplayName}
                   currentSettings={companySettings}
+                  initialTab={settingsInitialTab}
+                  initialTabNonce={settingsTabNonce}
+                  onOpenView={(v) => openViewTab(v as ActiveView)}
                   onSettingsSaved={(saved) => {
+                    const prevHome = resolveHomeViewFromState(
+                      companySettings,
+                      session.user.businessProfile,
+                    );
+                    const nextHome = resolveHomeViewFromState(saved, saved.businessProfile);
+                    const prevNichesKey = (companySettings?.activeNiches ?? []).join(',');
+                    const nextNichesKey = (saved.activeNiches ?? []).join(',');
+                    const profileChanged =
+                      saved.businessProfile !==
+                        (companySettings?.businessProfile ?? session.user.businessProfile) ||
+                      nextNichesKey !== prevNichesKey ||
+                      nextHome !== prevHome;
+
                     setCompanySettings(saved);
                     const updatedSession: LoginByNameResponse = {
                       ...session,
@@ -1160,12 +1254,11 @@ export default function App() {
                     } catch {
                       // ignore
                     }
-                    const nextHome: ActiveView =
-                      saved.businessProfile === 'GARAGEM_RENAVE'
-                        ? 'renave-dealer-dashboard'
-                        : 'control-tower';
-                    setOpenTabs([nextHome]);
-                    setActiveView(nextHome);
+                    if (profileChanged) {
+                      setOpenTabs([nextHome]);
+                      setActiveView(nextHome);
+                    }
+                    void reloadAll(session.accessToken);
                   }}
                 />
               )}

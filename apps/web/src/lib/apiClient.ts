@@ -74,6 +74,83 @@ export async function fetchRankingsApi(authToken: string): Promise<Record<string
 export type BusinessProfile = 'FROTA' | 'GARAGEM_RENAVE' | 'HIBRIDO';
 export type RenaveIntegratorProvider = 'SERPRO_HOMOLOG' | 'DATASTOCK_TRILLIA' | 'B3' | 'OUTRA';
 
+export type MarketNicheId = 'REVENDA_USADOS' | 'CONCESSIONARIA' | 'FROTA';
+
+export interface CompanyEstablishmentProfileApi {
+  id: string;
+  cnpj: string;
+  legalName: string;
+  tradeName: string | null;
+  stateRegistration: string | null;
+  stateRegistrationExempt: boolean;
+  municipalRegistration: string | null;
+  taxRegime: string | null;
+  primaryCnae: string | null;
+  secondaryCnaes: string[];
+  isIteBodybuilder: boolean;
+  representedBrands: string[];
+  cep: string | null;
+  addressStreet: string | null;
+  addressNumber: string | null;
+  addressComplement: string | null;
+  addressDistrict: string | null;
+  addressCity: string | null;
+  addressIbgeCode: string | null;
+  uf: string | null;
+  ufPending: boolean;
+  phone: string | null;
+  whatsapp: string | null;
+  emailGeneral: string | null;
+  emailFiscal: string | null;
+  legalRepName: string | null;
+  legalRepCpf: string | null;
+  legalRepRole: string | null;
+  legalRepEmail: string | null;
+  legalRepPhone: string | null;
+  credenciaStatus: string;
+  nfeIssuerProvider: string;
+  isPrimary: boolean;
+}
+
+export interface ReadinessItemApi {
+  id: string;
+  label: string;
+  status: 'ok' | 'warning' | 'missing';
+  reason: string;
+}
+
+export interface ReadinessSummaryApi {
+  scorePct: number;
+  readyCount: number;
+  totalCount: number;
+  isReady: boolean;
+  items: ReadinessItemApi[];
+}
+
+export interface NicheCatalogEntryApi {
+  id: MarketNicheId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  modules: string[];
+  homeView: string;
+  requiresRepresentedBrands: boolean;
+  zeroKmDisclaimer: string | null;
+}
+
+export interface NicheSwitchPreviewApi {
+  currentNiches: MarketNicheId[];
+  targetNiches: MarketNicheId[];
+  targetPrimaryNiche: MarketNicheId;
+  targetBusinessProfile: BusinessProfile;
+  targetHomeView: string;
+  addedModules: string[];
+  removedModules: string[];
+  hiddenRecords: { garageVehicles: number; fleetVehicles: number; fleetFines: number };
+  blocked: boolean;
+  blockReason: string | null;
+}
+
 export interface CompanySettingsApiRecord {
   empresaId: string;
   businessProfile: BusinessProfile;
@@ -85,15 +162,41 @@ export interface CompanySettingsApiRecord {
   updatedByUserId: string | null;
   updatedAt: string;
   isDefault: boolean;
+  activeNiches?: MarketNicheId[];
+  primaryNiche?: MarketNicheId;
+  enabledModules?: string[];
+  homeView?: string;
+  profile?: CompanyEstablishmentProfileApi;
+  readiness?: ReadinessSummaryApi;
+  nichesCatalog?: Record<MarketNicheId, NicheCatalogEntryApi>;
 }
 
 export interface UpdateCompanySettingsPayload {
-  businessProfile: BusinessProfile;
+  businessProfile?: BusinessProfile;
+  activeNiches?: MarketNicheId[];
+  primaryNiche?: MarketNicheId;
   brandSubtitle?: string;
   dealerCnaePrincipal?: string | null;
   dealerUf?: string | null;
   renaveIntegratorProvider?: RenaveIntegratorProvider;
   showDealerPrepCosts?: boolean;
+  profile?: Partial<Omit<CompanyEstablishmentProfileApi, 'id' | 'cnpj' | 'isPrimary'>>;
+}
+
+export async function previewNicheChangeApi(
+  authToken: string,
+  payload: { activeNiches: MarketNicheId[]; primaryNiche?: MarketNicheId },
+): Promise<NicheSwitchPreviewApi> {
+  const res = await fetch(`${API_BASE_URL}/api/v1/settings/company/preview-niche-change`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as NicheSwitchPreviewApi & { error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || `Falha ao simular troca de nicho (${res.status})`);
+  }
+  return data;
 }
 
 export interface LoginByNameResponse {
