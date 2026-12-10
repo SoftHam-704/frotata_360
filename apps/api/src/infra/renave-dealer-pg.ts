@@ -299,6 +299,8 @@ function buildReconciliationDivergences(
 
 function computeOverviewFromCollections(params: {
   pilotUf: string;
+  /** true so quando a empresa configurou a UF (nao o fallback 'PE'). */
+  ufConfigured?: boolean;
   dealerCnaePrincipal: string | null;
   integratorProvider: string;
   hasActiveCertA1: boolean;
@@ -375,14 +377,19 @@ function computeOverviewFromCollections(params: {
       {
         id: 'uf-renave',
         label: `UF Piloto (${params.pilotUf}) — Regras & Taxas`,
-        ok: true,
-        detail: `UF ${params.pilotUf} configurada (${ufFeeConfig.verifiedAt ? `conferida em ${ufFeeConfig.verifiedAt}` : 'confirmar taxas na Loja SERPRO / DETRAN'})`,
+        ok: Boolean(params.ufConfigured),
+        detail: params.ufConfigured
+          ? `UF ${params.pilotUf} configurada (${ufFeeConfig.verifiedAt ? `conferida em ${ufFeeConfig.verifiedAt}` : 'confirmar taxas na Loja SERPRO / DETRAN'})`
+          : 'UF da loja nao configurada em Configuracoes; UF padrao exibida apenas como referencia.',
       },
       {
         id: 'integrator',
         label: 'Integradora RENAVE Autorizada (Caminho A)',
-        ok: Boolean(params.integratorProvider),
-        detail: `Provedor ativo: ${params.integratorProvider} (porta agnostica RenavePartnerPort)`,
+        ok: Boolean(params.integratorProvider) && params.integratorProvider !== 'SERPRO_HOMOLOG',
+        detail:
+          params.integratorProvider === 'SERPRO_HOMOLOG'
+            ? 'Homologacao simulada (SERPRO_HOMOLOG): nenhuma integradora autorizada em producao.'
+            : `Provedor ativo: ${params.integratorProvider} (porta agnostica RenavePartnerPort)`,
       },
     ],
     vehicles,
@@ -514,6 +521,7 @@ export async function getRenaveDealerOverviewPg(
 
     return computeOverviewFromCollections({
       pilotUf,
+      ufConfigured: Boolean(settings.dealerUf),
       dealerCnaePrincipal: settings.dealerCnaePrincipal,
       integratorProvider: settings.renaveIntegratorProvider,
       hasActiveCertA1: Number((certRes.rows[0] as { active_cnt?: number })?.active_cnt ?? 0) > 0,

@@ -16,15 +16,9 @@ import {
 import {
   confirmRenaveNewCrvApi,
   fetchRenaveDealerOverviewApi,
-  runRenaveAptitudeApi,
   type RenaveDealerOverviewApi,
 } from '../../lib/apiClient';
-import {
-  CockpitArcGauge,
-  ExecutiveSplineChart,
-  OrganDonutChart,
-  type OrganSlice,
-} from '../dashboard/DashboardVisuals';
+import { OrganDonutChart, type OrganSlice } from '../dashboard/DashboardVisuals';
 import { Button, MercosulPlate } from '../ui/Primitives';
 import { PetrolAtmosphere, ReticleMark } from '../ui/PetrolAtmosphere';
 
@@ -53,8 +47,6 @@ type StockFilter =
   | 'VENDIDO_AGUARDANDO_CRV'
   | 'BAIXADO_CRV_EMITIDO'
   | 'EM_AVALIACAO';
-
-type PeriodRange = '30d' | '90d' | 'year';
 
 function fmtBrl(cents: number | null | undefined): string {
   if (cents === null || cents === undefined) return 'R$ 0,00';
@@ -97,7 +89,6 @@ export function RenaveDealerDashboardView({
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [period, setPeriod] = useState<PeriodRange>('90d');
   const [stateFilter, setStateFilter] = useState<StockFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -125,8 +116,6 @@ export function RenaveDealerDashboardView({
     const vehicles = data?.vehicles ?? [];
     const checklist = data?.onboardingChecklist ?? [];
     const passedChecks = checklist.filter((c) => c.ok).length;
-    const checklistPct =
-      checklist.length > 0 ? Math.round((passedChecks / checklist.length) * 100) : 75;
 
     const linkedValCents = vehicles
       .filter((v) => v.stockState === 'ESTOQUE_VINCULADO')
@@ -138,72 +127,23 @@ export function RenaveDealerDashboardView({
         ? Math.max(0, Math.round(((totalStockCents - linkedValCents) / totalStockCents) * 100))
         : 100;
 
-    const spedPct =
-      vehicles.length > 0
-        ? Math.max(
-            0,
-            Math.round(
-              ((vehicles.length - (data?.kpis.divergenciasConciliacao ?? 0)) / vehicles.length) *
-                100,
-            ),
-          )
-        : 100;
 
-    const healthScore = Math.round(cleanStockPct * 0.4 + spedPct * 0.3 + checklistPct * 0.3);
-
-    const marginReais = Math.round((data?.kpis.margemRealizadaCents ?? 0) / 100);
     const linkedReais = Math.round(linkedValCents / 100);
+    const availableCostCents = vehicles
+      .filter((v) => v.stockState === 'EM_ESTOQUE')
+      .reduce((acc, v) => acc + v.purchaseValueCents + v.prepCostCents, 0);
 
-    const splineHistory = [
-      {
-        month: 'Jul',
-        totalSaved: Math.round(marginReais * 0.42),
-        sneSaved: Math.round(marginReais * 0.25),
-        nicAvoided: Math.round(marginReais * 0.17),
-        nicExposure: Math.round(linkedReais * 0.35),
-      },
-      {
-        month: 'Ago',
-        totalSaved: Math.round(marginReais * 0.56),
-        sneSaved: Math.round(marginReais * 0.34),
-        nicAvoided: Math.round(marginReais * 0.22),
-        nicExposure: Math.round(linkedReais * 0.28),
-      },
-      {
-        month: 'Set',
-        totalSaved: Math.round(marginReais * 0.68),
-        sneSaved: Math.round(marginReais * 0.41),
-        nicAvoided: Math.round(marginReais * 0.27),
-        nicExposure: Math.round(linkedReais * 0.5),
-      },
-      {
-        month: 'Out',
-        totalSaved: Math.round(marginReais * 0.79),
-        sneSaved: Math.round(marginReais * 0.48),
-        nicAvoided: Math.round(marginReais * 0.31),
-        nicExposure: Math.round(linkedReais * 0.65),
-      },
-      {
-        month: 'Nov',
-        totalSaved: Math.round(marginReais * 0.91),
-        sneSaved: Math.round(marginReais * 0.55),
-        nicAvoided: Math.round(marginReais * 0.36),
-        nicExposure: Math.round(linkedReais * 0.85),
-      },
-      {
-        month: 'Dez',
-        totalSaved: Math.max(marginReais, 12000),
-        sneSaved: Math.round(Math.max(marginReais, 12000) * 0.6),
-        nicAvoided: Math.round(Math.max(marginReais, 12000) * 0.4),
-        nicExposure: linkedReais,
-      },
-    ];
+    // Contagens reais de regularidade (D-27): sem peso, sem nota, sem meta.
+    const divergences = data?.divergences ?? [];
+    const criticalDivergences = divergences.filter((d) => d.severity === 'CRITICAL').length;
+    const warningDivergences = divergences.filter((d) => d.severity === 'WARNING').length;
+    const missingReadiness = checklist.filter((c) => !c.ok);
 
     const donutSlices: OrganSlice[] = [
       {
         organ: 'Disponível',
         count: data?.kpis.emEstoque ?? 0,
-        exposure: Math.round((totalStockCents - linkedValCents) / 100),
+        exposure: Math.round(availableCostCents / 100),
         color: '#10B981',
       },
       {
@@ -212,38 +152,17 @@ export function RenaveDealerDashboardView({
         exposure: linkedReais,
         color: '#EF4444',
       },
-      {
-        organ: 'Aguard. Transf.',
-        count: data?.kpis.vendidosAguardandoCrv ?? 0,
-        exposure: Math.round(
-          vehicles
-            .filter((v) => v.stockState === 'VENDIDO_AGUARDANDO_CRV')
-            .reduce((a, v) => a + (v.saleValueCents ?? 0), 0) / 100,
-        ),
-        color: '#F59E0B',
-      },
-      {
-        organ: 'Entregues',
-        count: data?.kpis.baixadosCrvEmitido ?? 0,
-        exposure: Math.round(
-          vehicles
-            .filter((v) => v.stockState === 'BAIXADO_CRV_EMITIDO')
-            .reduce((a, v) => a + (v.saleValueCents ?? 0), 0) / 100,
-        ),
-        color: '#047C94',
-      },
     ].filter((s) => s.count > 0);
 
     return {
-      healthScore,
       passedChecks,
       totalChecks: checklist.length,
-      checklistPct,
       cleanStockPct,
-      spedPct,
       linkedValCents,
-      splineHistory,
       donutSlices,
+      criticalDivergences,
+      warningDivergences,
+      missingReadiness,
     };
   }, [data]);
 
@@ -262,39 +181,21 @@ export function RenaveDealerDashboardView({
 
   const quickConfirmCrv = async (id: string) => {
     setBusyId(id);
+    setError('');
     try {
       await confirmRenaveNewCrvApi(authToken, id);
       await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao confirmar a transferência.');
     } finally {
       setBusyId(null);
     }
   };
-
-  const quickAptitude = async (id: string) => {
-    setBusyId(id);
-    try {
-      await runRenaveAptitudeApi(authToken, id, { hasOpenDebts: false, hasActiveGravame: false });
-      await load();
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const periodLabel =
-    period === '30d' ? 'Últimos 30 dias' : period === '90d' ? 'Últimos 90 dias' : 'Acumulado 2026';
 
   const pilotUf = data?.pilotUf ?? 'PE';
-  const renaveHasAlert =
-    (data?.kpis.estoqueVinculado ?? 0) > 0 || (data?.kpis.divergenciasConciliacao ?? 0) > 0;
+  const pendingCount = data?.kpis.estoqueVinculado ?? 0;
   const totalSalesCount =
     (data?.kpis.vendidosAguardandoCrv ?? 0) + (data?.kpis.baixadosCrvEmitido ?? 0);
-  const gaugeSubtitle =
-    metrics.healthScore >= 80
-      ? 'ÓTIMO · /100'
-      : metrics.healthScore >= 60
-        ? 'REGULAR · /100'
-        : 'ATENÇÃO · /100';
-
   return (
     <div className="space-y-5">
       {/* 1. Cabeçalho Executivo Comercial + Selo Discreto RENAVE */}
@@ -304,25 +205,16 @@ export function RenaveDealerDashboardView({
             <h1 className="text-2xl sm:text-[26px] font-bold tracking-tight text-[var(--text-primary)]">
               Painel da Garagem
             </h1>
-            <span className="font-data text-xs font-medium text-[var(--text-muted)]">
-              {periodLabel}
-            </span>
             <button
               type="button"
               onClick={() => onNavigate('dealer-renave-book')}
-              title="Escrituração RENAVE automática ativa nos bastidores"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-data text-[10px] font-bold transition cursor-pointer ${
-                renaveHasAlert
-                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
-                  : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-              }`}
+              title="Escrituração RENAVE em homologação simulada; sem integradora em produção"
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-0.5 font-data text-[10px] font-bold text-amber-300 transition cursor-pointer hover:bg-amber-500/20"
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${renaveHasAlert ? 'bg-amber-400' : 'bg-emerald-400'}`}
-              />
-              {renaveHasAlert
-                ? `RENAVE Ativo · UF ${pilotUf} · ${data?.kpis.estoqueVinculado ?? 0} pendência(s)`
-                : `RENAVE Integrado · UF ${pilotUf} · Regular`}
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
+              {loading && !data
+                ? 'RENAVE · carregando…'
+                : `RENAVE simulado · UF ${pilotUf} · ${pendingCount} pendência(s)`}
             </button>
             <span
               title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
@@ -332,29 +224,11 @@ export function RenaveDealerDashboardView({
             </span>
           </div>
           <p className="mt-1 font-data text-xs text-[var(--text-muted)] truncate">
-            {companyName} · {data?.vehicles.length ?? 0} veículos no pátio · Giro, margem real e
-            documentação automática
+            {companyName} · {data?.vehicles.length ?? 0} veículos no pátio
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-xs">
-            {(['30d', '90d', 'year'] as PeriodRange[]).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPeriod(p)}
-                className={`px-2.5 py-1 rounded-md font-data text-[11px] font-semibold transition cursor-pointer ${
-                  period === p
-                    ? 'bg-[#047C94]/25 text-[#68ACBF]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {p === 'year' ? '2026' : p}
-              </button>
-            ))}
-          </div>
-
           <Button variant="secondary" size="sm" onClick={() => void load()} disabled={loading}>
             <RefreshCw className={`w-3.5 h-3.5 text-[#68ACBF] ${loading ? 'animate-spin' : ''}`} />
             Atualizar
@@ -391,7 +265,7 @@ export function RenaveDealerDashboardView({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
-          className="relative xl:col-span-6 min-w-0 rounded-2xl glass-surface border border-[#68ACBF]/25 p-5 sm:p-6 overflow-hidden flex flex-col justify-between min-h-[340px]"
+          className="relative xl:col-span-6 min-w-0 rounded-2xl glass-surface border border-[#68ACBF]/25 p-5 sm:p-6 overflow-hidden flex flex-col justify-between min-h-[220px]"
         >
           <PetrolAtmosphere />
           <ReticleMark className="top-3 right-3 opacity-35" />
@@ -413,7 +287,7 @@ export function RenaveDealerDashboardView({
                 {fmtBrl(data?.kpis.valorEstoqueCents ?? 0)}
               </span>
               <span className="font-data text-xs font-semibold text-emerald-400">
-                Margem realizada: {fmtBrl(data?.kpis.margemRealizadaCents ?? 0)}
+                Margem bruta das vendas (desde o início): {fmtBrl(data?.kpis.margemRealizadaCents ?? 0)}
               </span>
             </div>
             <p className="mt-1.5 text-xs text-emerald-400/90">
@@ -423,6 +297,7 @@ export function RenaveDealerDashboardView({
             </p>
 
             {/* Barra proporcional Pátio Pronto vs Pendência Doc. */}
+            {(data?.kpis.valorEstoqueCents ?? 0) > 0 && (
             <div className="mt-4">
               <div className="h-1.5 w-full rounded-full bg-[var(--border-subtle)] overflow-hidden flex">
                 <div
@@ -443,72 +318,53 @@ export function RenaveDealerDashboardView({
                 </span>
               </div>
             </div>
+            )}
           </div>
 
-          <div className="relative z-10 mt-4 pt-2">
-            <ExecutiveSplineChart
-              data={metrics.splineHistory}
-              labels={{
-                totalLabel: 'Vendas/Margem',
-                primaryLabel: 'Margem Líquida',
-                secondaryLabel: 'Giro Extra',
-                toggleLabel: 'Capital Retido',
-                legendTotal: 'Resultado Acumulado',
-                legendPrimary: 'Margem Realizada',
-                legendOverlay: 'Capital Retido / Pend.',
-                hint: 'Passe o cursor nos meses para acompanhar',
-                ariaLabel: 'Evolução comercial do pátio nos últimos 6 meses',
-              }}
-            />
-          </div>
         </motion.article>
 
-        {/* RIGHT STACK (6 cols): Gauge Saúde & Giro da Loja + 2 Mini-Cards Comerciais */}
+        {/* RIGHT STACK (6 cols): Quadro de Regularidade + 2 Mini-Cards Comerciais */}
         <div className="xl:col-span-6 min-w-0 flex flex-col gap-4">
-          <div className="@container rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 min-w-0 overflow-hidden">
-            <div className="flex flex-col @[460px]:flex-row items-center gap-5 min-w-0">
-              <CockpitArcGauge score={metrics.healthScore} subtitle={gaugeSubtitle} />
-            <div className="flex-1 w-full min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                  Saúde & Giro da Loja (0–100)
-                </h2>
-                <span className="font-data text-[11px] text-emerald-400">Meta Loja ≥ 80</span>
+          <div className="rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 min-w-0 overflow-hidden">
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">Quadro de Regularidade</h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Contagens reais dos dados da loja. Não é nota nem meta.
+            </p>
+            {!data || (data.vehicles.length === 0 && (data.divergences?.length ?? 0) === 0) ? (
+              <p className="mt-3 text-xs text-[var(--text-muted)]">
+                {data
+                  ? 'Sem dados: nenhum veículo cadastrado, nada a verificar.'
+                  : 'Carregando…'}
+              </p>
+            ) : (
+              <div className="mt-3 grid grid-cols-3 gap-2.5 text-center">
+                <div className="rounded-lg border border-red-500/25 bg-red-500/10 px-2 py-2.5">
+                  <p className="font-data text-2xl font-bold tabular-nums text-red-300">
+                    {pendingCount + metrics.criticalDivergences}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)]">
+                    Pendências críticas ({pendingCount} veíc. + {metrics.criticalDivergences} diverg.)
+                  </p>
+                </div>
+                <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-2.5">
+                  <p className="font-data text-2xl font-bold tabular-nums text-amber-300">
+                    {metrics.warningDivergences}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)]">Avisos</p>
+                </div>
+                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 px-2 py-2.5">
+                  <p className="font-data text-2xl font-bold tabular-nums text-[var(--text-primary)]">
+                    {metrics.missingReadiness.length}
+                  </p>
+                  <p className="text-[10px] text-[var(--text-muted)]">Itens de prontidão faltantes</p>
+                </div>
               </div>
-              <div className="mt-3 space-y-2.5 text-xs">
-                {[
-                  {
-                    label: 'Pátio Pronto p/ Venda (Livre de Bloqueios)',
-                    pct: metrics.cleanStockPct,
-                    color: 'bg-[#10B981]',
-                  },
-                  {
-                    label: 'Conciliação Fiscal & NF-e',
-                    pct: metrics.spedPct,
-                    color: 'bg-[#38BDF8]',
-                  },
-                  {
-                    label: `RENAVE Automático & Credenciamento (${pilotUf})`,
-                    pct: metrics.checklistPct,
-                    color: 'bg-[#2DD4BF]',
-                  },
-                ].map((bar) => (
-                  <div key={bar.label}>
-                    <div className="flex justify-between text-[11px] text-[var(--text-secondary)]">
-                      <span>{bar.label}</span>
-                      <span className="font-data font-bold tabular-nums">{bar.pct}%</span>
-                    </div>
-                    <div className="mt-1 h-1.5 w-full rounded-full bg-[var(--border-subtle)] overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${bar.color}`}
-                        style={{ width: `${bar.pct}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-            </div>
+            )}
+            {data &&
+              data.vehicles.length > 0 &&
+              pendingCount + metrics.criticalDivergences + metrics.warningDivergences === 0 && (
+                <p className="mt-2.5 text-[11px] text-emerald-400">Nada pendente nos veículos.</p>
+              )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 min-w-0">
@@ -727,15 +583,6 @@ export function RenaveDealerDashboardView({
                         >
                           Confirmar Transf.
                         </Button>
-                      ) : v.stockState === 'EM_AVALIACAO' ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={busyId === v.id}
-                          onClick={() => void quickAptitude(v.id)}
-                        >
-                          Avaliar / Aptidão
-                        </Button>
                       ) : v.stockState === 'EM_ESTOQUE' ? (
                         <Button
                           variant="primary"
@@ -766,7 +613,7 @@ export function RenaveDealerDashboardView({
           <div className="min-w-0 overflow-hidden rounded-2xl glass-surface border border-[var(--border-subtle)] p-5">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">Composição do Pátio</h3>
             <p className="text-[11px] text-[var(--text-muted)]">
-              Distribuição financeira do estoque por situação comercial
+              Custo (compra + preparação) dos veículos no pátio, por situação
             </p>
             <div className="mt-3">
               {metrics.donutSlices.length > 0 ? (

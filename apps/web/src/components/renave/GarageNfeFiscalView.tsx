@@ -8,7 +8,6 @@ import {
   FileCode2,
   FileText,
   GitCompareArrows,
-  Play,
   RefreshCw,
   Scale,
   ShieldAlert,
@@ -148,6 +147,7 @@ interface FiscalRuleRow {
   approvedByAccountant: boolean;
 }
 
+// Exemplos de referencia, NAO aprovados: nenhuma regra nasce aprovada (D-35). A matriz real vem na G6/G7.
 const INITIAL_RULES: FiscalRuleRow[] = [
   {
     id: 'r1',
@@ -156,8 +156,8 @@ const INITIAL_RULES: FiscalRuleRow[] = [
     regime: 'Simples Nacional',
     cfop: '1.102',
     cstCsosn: 'CSOSN 400',
-    ibsCbs: 'Obrig. Simples 01/03/2027',
-    approvedByAccountant: true,
+    ibsCbs: 'Depende de regime e data',
+    approvedByAccountant: false,
   },
   {
     id: 'r2',
@@ -166,8 +166,8 @@ const INITIAL_RULES: FiscalRuleRow[] = [
     regime: 'Simples Nacional',
     cfop: '5.102',
     cstCsosn: 'CSOSN 102',
-    ibsCbs: 'Obrig. Simples 01/03/2027',
-    approvedByAccountant: true,
+    ibsCbs: 'Depende de regime e data',
+    approvedByAccountant: false,
   },
   {
     id: 'r3',
@@ -176,7 +176,7 @@ const INITIAL_RULES: FiscalRuleRow[] = [
     regime: 'Lucro Presumido',
     cfop: '5.102',
     cstCsosn: 'CST 020 (Red. BC UF)',
-    ibsCbs: 'IBS 0,1% + CBS 0,9% (2026)',
+    ibsCbs: 'Depende de regime e data',
     approvedByAccountant: false,
   },
   {
@@ -186,7 +186,7 @@ const INITIAL_RULES: FiscalRuleRow[] = [
     regime: 'Lucro Presumido',
     cfop: '6.102',
     cstCsosn: 'CST 020 + DIFAL check',
-    ibsCbs: 'IBS 0,1% + CBS 0,9% (2026)',
+    ibsCbs: 'Depende de regime e data',
     approvedByAccountant: false,
   },
   {
@@ -196,7 +196,7 @@ const INITIAL_RULES: FiscalRuleRow[] = [
     regime: 'Todos',
     cfop: '1.917',
     cstCsosn: 'CST 041 / CSOSN 400',
-    ibsCbs: 'Conforme contrato Art. 20',
+    ibsCbs: 'Depende de regime e data',
     approvedByAccountant: false,
   },
 ];
@@ -224,8 +224,7 @@ export function GarageNfeFiscalView({
   const [loading, setLoading] = useState(true);
   const [selectedVehicleId, setSelectedVehicleId] = useState('');
   const [selectedOp, setSelectedOp] = useState<FiscalOpId>('VENDA_USADO_PROPRIO');
-  const [simStep, setSimStep] = useState<number>(0);
-  const [rules, setRules] = useState<FiscalRuleRow[]>(INITIAL_RULES);
+  const rules = INITIAL_RULES;
   const [exportFeedback, setExportFeedback] = useState('');
 
   const load = useCallback(async () => {
@@ -264,10 +263,6 @@ export function GarageNfeFiscalView({
       ? selectedVehicle?.purchaseValueCents ?? 0
       : selectedVehicle?.saleValueCents ?? selectedVehicle?.purchaseValueCents ?? 0;
 
-  // Ano teste 2026 (LC 214/2025 arts. 343 e 346): 0,1% IBS + 0,9% CBS
-  const ibsTestCents = Math.round(operationValueCents * 0.001);
-  const cbsTestCents = Math.round(operationValueCents * 0.009);
-
   const checklist = [
     {
       label: 'Identificação única do veículo (Chassi + RENAVAM + Placa)',
@@ -293,7 +288,7 @@ export function GarageNfeFiscalView({
     {
       label: `Matriz fiscal UF ${pilotUf} (${taxRegime}) aprovada pelo contador`,
       ok: rules.some((r) => r.approvedByAccountant),
-      detail: 'CFOP e CST/CSOSN sempre resolvidos pelo motor de regras, nunca digitados pelo vendedor',
+      detail: 'Nenhuma regra aprovada: as linhas exibidas são exemplos de referência. Aprovação será gravada na versão com contador.',
     },
   ];
 
@@ -338,10 +333,10 @@ export function GarageNfeFiscalView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pacote-contabil-nfe-renave-${pilotUf.toLowerCase()}.csv`;
+    a.download = `estoque-${pilotUf.toLowerCase()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    setExportFeedback(`Pacote contábil CSV exportado (${vehicles.length} veículos do pátio).`);
+    setExportFeedback(`Estoque exportado em CSV (${vehicles.length} veículos do pátio).`);
   };
 
   return (
@@ -362,18 +357,18 @@ export function GarageNfeFiscalView({
                 Documentação · Fiscal NF-e Modelo 55
               </p>
               <span
-                title="Rotinas preparadas em modo prévia/homologação. Emissão real à SEFAZ depende de credenciamento e provedor fiscal (MeuDFe/API)."
-                className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 font-data text-[10px] font-bold text-amber-300"
+                title="Tela de demonstração: nenhuma nota é emitida, transmitida ou validada na SEFAZ."
+                className="inline-flex items-center rounded-full border border-amber-500/50 bg-amber-500/20 px-3 py-1 font-data text-[11px] font-bold text-amber-300"
               >
-                NF-e 55 · Prévia / Homologação (Pronto p/ MeuDFe)
+                Demonstração — não emite nem valida nota fiscal
               </span>
             </div>
             <h1 className="mt-1 text-[22px] sm:text-[26px] font-bold tracking-[-0.02em] text-[#FDFEFF] leading-tight">
               Módulo Fiscal NF-e & Conciliação (UF {pilotUf})
             </h1>
             <p className="mt-1.5 text-xs text-[#9CB9C1]">
-              Operação tipificada, motor de regras parametrizado pelo contador, grupos IBS/CBS (NT
-              2025.002-RTC 1.60) e conciliação em 4 vias (Art. 29).
+              Operações tipificadas, regras de referência (ainda não aprovadas por contador) e
+              listagem do pátio para a futura conciliação (Art. 29).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -402,10 +397,10 @@ export function GarageNfeFiscalView({
         <div className="relative z-10 px-5 sm:px-6 border-t border-[#9CB9C1]/15 bg-[#0C1114]/75 backdrop-blur-md flex items-center gap-5 overflow-x-auto">
           {(
             [
-              ['preview', 'Prévia NF-e 55 & Fluxo', FileCode2],
-              ['rules', 'Motor de Regras Fiscais', Scale],
-              ['reconcile', 'Conciliação 4 Vias (Art. 29)', GitCompareArrows],
-              ['events', 'Eventos & Pacote Contábil', FileText],
+              ['preview', 'Prévia NF-e 55 & Sequência', FileCode2],
+              ['rules', 'Regras de Referência', Scale],
+              ['reconcile', 'Conciliação (comparação de dados ainda não existe)', GitCompareArrows],
+              ['events', 'Eventos & Exportação do Estoque', FileText],
             ] as Array<[NfeSubTab, string, React.ComponentType<{ className?: string }>]>
           ).map(([id, label, Icon]) => {
             const active = subTab === id;
@@ -442,7 +437,6 @@ export function GarageNfeFiscalView({
                   value={selectedVehicle?.id ?? ''}
                   onChange={(e) => {
                     setSelectedVehicleId(e.target.value);
-                    setSimStep(0);
                   }}
                 >
                   {vehicles.length === 0 ? (
@@ -462,7 +456,6 @@ export function GarageNfeFiscalView({
                   value={selectedOp}
                   onChange={(e) => {
                     setSelectedOp(e.target.value as FiscalOpId);
-                    setSimStep(0);
                   }}
                 >
                   {FISCAL_OPERATIONS.map((op) => (
@@ -517,7 +510,7 @@ export function GarageNfeFiscalView({
 
           <div className="xl:col-span-6 flex flex-col gap-4 min-w-0">
             <CrudFormSection
-              title="3. Prévia Estruturada DANFE / XML 4.00 + IBS/CBS (2026)"
+              title="3. Prévia Estruturada DANFE / XML (demonstração)"
               icon={<FileCode2 className="w-3.5 h-3.5" />}
             >
               <div className="sm:col-span-2 space-y-3 text-xs">
@@ -541,27 +534,21 @@ export function GarageNfeFiscalView({
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3.5 space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-data text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                      Reforma Tributária · NT 2025.002-RTC v1.60 (Grupo IBSCBS)
+                      Reforma Tributária · Grupo IBSCBS
                     </span>
                     <span className="font-data text-[10px] text-[var(--text-muted)]">
                       identProd = 01 (RENAVAM)
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 pt-1 font-data tabular-nums">
-                    <div>
-                      <p className="text-[10px] text-[var(--text-muted)]">IBS Teste (0,1%)</p>
-                      <p className="font-bold text-[var(--text-primary)]">{fmtBrl(ibsTestCents)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-[var(--text-muted)]">CBS Teste (0,9%)</p>
-                      <p className="font-bold text-[var(--text-primary)]">{fmtBrl(cbsTestCents)}</p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] text-[var(--text-muted)]">RENAVAM (cIdentProd)</p>
-                      <p className="font-bold text-[#68ACBF] truncate">
-                        {selectedVehicle?.renavam || '—'}
-                      </p>
-                    </div>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    IBS e CBS: o cálculo depende do regime tributário e da data da operação, e não é
+                    feito nesta demonstração. Será definido pelo contador na matriz fiscal aprovada.
+                  </p>
+                  <div className="pt-1 font-data">
+                    <p className="text-[10px] text-[var(--text-muted)]">RENAVAM (cIdentProd)</p>
+                    <p className="font-bold text-[#68ACBF] truncate">
+                      {selectedVehicle?.renavam || '—'}
+                    </p>
                   </div>
                   <p className="text-[11px] text-[var(--text-muted)]">
                     {opMeta.icmsBaseNote}
@@ -581,46 +568,25 @@ export function GarageNfeFiscalView({
                   </p>
                 </div>
 
-                {/* Máquina de Estados Simulada */}
+                {/* Sequência estática NF-e → RENAVE (sem avanço por clique) */}
                 <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-bold text-[var(--text-primary)]">
-                      Máquina de Estados Fiscal (Prévia)
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setSimStep((s) => (s >= 4 ? 1 : s + 1))}
-                      className="h-8 px-3 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <Play className="w-3 h-3" />
-                      {simStep === 0
-                        ? 'Simular Pré-validação & Fluxo (Homologação)'
-                        : simStep < 4
-                          ? 'Avançar Próximo Estado'
-                          : 'Reiniciar Simulação'}
-                    </button>
-                  </div>
+                  <p className="font-bold text-[var(--text-primary)]">
+                    Sequência prevista (diagrama estático)
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                    Nenhuma etapa é executada nesta demonstração.
+                  </p>
                   <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 font-data text-[10px]">
-                    {[
-                      '1. Rascunho',
-                      '2. XSD 4.00 OK',
-                      '3. Pronto MeuDFe',
-                      '4. Fila RENAVE',
-                    ].map((label, idx) => {
-                      const done = simStep >= idx + 1;
-                      return (
+                    {['1. NF-e (rascunho)', '2. Validação do XML', '3. Autorização SEFAZ', '4. Fila RENAVE'].map(
+                      (label) => (
                         <div
                           key={label}
-                          className={`rounded-lg border px-2.5 py-2 text-center font-bold transition ${
-                            done
-                              ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300'
-                              : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
-                          }`}
+                          className="rounded-lg border border-[var(--border-subtle)] px-2.5 py-2 text-center font-bold text-[var(--text-muted)]"
                         >
                           {label}
                         </div>
-                      );
-                    })}
+                      ),
+                    )}
                   </div>
                 </div>
               </div>
@@ -636,14 +602,24 @@ export function GarageNfeFiscalView({
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
               <div>
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                  Matriz de Regras Fiscais Versionada (UF {pilotUf})
+                  Regras de Referência (UF {pilotUf})
                 </h2>
                 <p className="text-xs text-[var(--text-muted)]">
-                  CFOP e CST/CSOSN não ficam fixos no código: são parametrizados por UF, regime e
-                  aprovados pelo contador da loja.
+                  CFOP e CST/CSOSN abaixo são exemplos de referência, não aprovados por contador, e
+                  não valem como regra fiscal. A matriz real será parametrizada por UF e regime e
+                  aprovada pelo contador da loja.
                 </p>
               </div>
-              <StatusPill tone="warning" label="Prévia · Parametrização Contábil" />
+              <div className="flex flex-col items-end gap-1">
+                <StatusPill tone="warning" label="Exemplos · não aprovados" />
+                <button
+                  type="button"
+                  disabled
+                  className="h-8 px-3 rounded-lg border border-[var(--border-subtle)] text-[11px] font-bold text-[var(--text-muted)] opacity-70 cursor-not-allowed"
+                >
+                  aprovação será gravada na versão com contador
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -673,24 +649,10 @@ export function GarageNfeFiscalView({
                         {r.ibsCbs}
                       </td>
                       <td className="py-2.5 pl-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRules((prev) =>
-                              prev.map((item) =>
-                                item.id === r.id
-                                  ? { ...item, approvedByAccountant: !item.approvedByAccountant }
-                                  : item,
-                              ),
-                            )
-                          }
-                          className="cursor-pointer"
-                        >
-                          <StatusPill
-                            tone={r.approvedByAccountant ? 'regular' : 'warning'}
-                            label={r.approvedByAccountant ? 'Aprovada ✓' : 'Aguard. Contador'}
-                          />
-                        </button>
+                        <StatusPill
+                          tone={r.approvedByAccountant ? 'regular' : 'warning'}
+                          label={r.approvedByAccountant ? 'Aprovada' : 'Aguard. Contador'}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -733,7 +695,7 @@ export function GarageNfeFiscalView({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             {[
               { label: 'Total no Pátio', value: reconcileStats.total, cls: 'text-[var(--text-primary)]' },
-              { label: 'Conciliados 4 Vias', value: reconcileStats.ok4, cls: 'text-emerald-400' },
+              { label: 'Sem pendência registrada', value: reconcileStats.ok4, cls: 'text-emerald-400' },
               { label: 'Pendência Doc./Fiscal', value: reconcileStats.pending, cls: 'text-red-400' },
               { label: 'Aguard. Novo CRV', value: reconcileStats.waitingCrv, cls: 'text-amber-300' },
             ].map((k) => (
@@ -751,8 +713,12 @@ export function GarageNfeFiscalView({
 
           <div className="rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 overflow-hidden">
             <h2 className="text-sm font-bold text-[var(--text-primary)] mb-3">
-              Cruzamento Pátio × Sistema × NF-e × RENAVE (Art. 29)
+              Listagem do pátio com NF-e e protocolo registrados (Art. 29)
             </h2>
+            <p className="mb-3 text-[11px] text-[var(--text-muted)]">
+              A comparação de dados entre pátio, NF-e e RENAVE (simulado) ainda não existe. "Sem
+              pendência registrada" indica apenas que o sistema não tem pendência anotada.
+            </p>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -761,7 +727,7 @@ export function GarageNfeFiscalView({
                     <th className="py-2.5 px-3">NF-e Entrada</th>
                     <th className="py-2.5 px-3">NF-e Saída</th>
                     <th className="py-2.5 px-3">Protocolo RENAVE</th>
-                    <th className="py-2.5 px-3">Status 4 Vias</th>
+                    <th className="py-2.5 px-3">Pendência registrada</th>
                     <th className="py-2.5 pl-3 text-right">Ação</th>
                   </tr>
                 </thead>
@@ -796,7 +762,7 @@ export function GarageNfeFiscalView({
                         <td className="py-2.5 px-3">
                           <StatusPill
                             tone={hasIssue ? 'critical' : 'regular'}
-                            label={hasIssue ? 'Divergência / Pend.' : 'Conciliado ✓'}
+                            label={hasIssue ? 'Divergência / Pend.' : 'Sem pendência registrada'}
                           />
                         </td>
                         <td className="py-2.5 pl-3 text-right">
@@ -834,11 +800,11 @@ export function GarageNfeFiscalView({
           <div className="rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="min-w-0">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Exportação Contábil & SPED (Guarda Mínima 5 Anos)
+                Exportação do estoque (CSV)
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Relação consolidada veículo × chassi × chaves NF-e × protocolos RENAVE pronta para a
-                contabilidade.
+                Lista do estoque com chassi, chaves de NF-e e protocolos registrados. Não é SPED nem
+                escrituração fiscal.
               </p>
             </div>
             <button
@@ -847,7 +813,7 @@ export function GarageNfeFiscalView({
               className="h-9 px-4 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Exportar Pacote Contábil (CSV)
+              Exportar estoque (CSV)
             </button>
           </div>
 
@@ -883,7 +849,7 @@ export function GarageNfeFiscalView({
                   <p className="mt-1 text-[11px] text-[var(--text-muted)]">{ev.desc}</p>
                 </div>
                 <div>
-                  <StatusPill tone="neutral" label="Preparado p/ Provedor Fiscal" />
+                  <StatusPill tone="neutral" label="Não disponível nesta demonstração" />
                 </div>
               </div>
             ))}
