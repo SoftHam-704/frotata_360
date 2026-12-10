@@ -180,6 +180,8 @@ export interface InsertResult {
   promoted?: boolean;
   /** Chave ja existente com direcao diferente da pretendida: nada foi ligado. */
   directionMismatch?: boolean;
+  /** Direcao do documento ja existente (chave repetida), para a resposta dizer qual nota e. */
+  existingDirection?: FiscalDirection | null;
 }
 export interface InsertOptions {
   /** Completa o vinculo vazio de documento ja existente (nota declarada antes da operacao). Padrao true; o POST manual passa false. */
@@ -190,6 +192,8 @@ export interface FiscalRepo {
   getDocument(id: string): Promise<FiscalDocument | null>;
   listDocuments(f: { limit: number; offset: number; assetId: string | null; assetKind?: string | null; direction: string | null; model: string | null }): Promise<{ total: number; items: FiscalDocument[] }>;
   setLinks(id: string, links: { assetId: string | null; operationId: string | null }): Promise<FiscalDocument | null>;
+  /** Corrige a direcao de nota digitada sem XML e sem vinculo (documento travado, regras conferidas dentro da transacao); null = nao existe. */
+  setDirection(id: string, p: { actor: string; direction: FiscalDirection; reason: string; storeDocuments: string[] }): Promise<FiscalDocument | null>;
   /** Documentos que casam com as sementes da pagina (operacao, chave ou bem), no maximo RECONCILIATION_MAX_DOCS; sem XML. */
   reconciliationDocuments(f: { operationIds: string[]; accessKeys: string[]; assetIds: string[] }): Promise<FiscalDocument[]>;
   /** Chassi lido do XML SO dos documentos pedidos (nunca do cadastro inteiro). */
@@ -214,6 +218,7 @@ const rangesOverlap = (aFrom: string | null, aTo: string | null, bFrom: string |
   (aFrom ?? '') <= (bTo ?? OPEN_END) && (bFrom ?? '') <= (aTo ?? OPEN_END);
 const CONFLICT_409 = 'Ja existe regra aprovada para esta combinacao com vigencia sobreposta. Crie uma nova versao a partir dela.';
 const WORM_ENTITY = 'fiscal_rule_matrix';
+const WORM_DOC_ENTITY = 'fiscal_document';
 const COMBO_CHANGED_409 = 'A combinacao (operacao, UFs, regime e contraparte) desta regra e diferente da regra anterior que ela substitui. Crie a nova versao a partir da regra anterior, sem trocar a combinacao.';
 /** Cede o event loop (parse de XML e sincrono: sem isto um lote ou uma conciliacao bloqueia o servidor inteiro). */
 const COMBO_LOCKED_422 = 'A nova versao herda a combinacao da regra anterior (operacao, UFs, regime e contraparte) e nao pode troca-la; para outra combinacao, crie uma regra nova.';
@@ -222,6 +227,24 @@ const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 const canPromote = (existingStatus: unknown, existingIssuer: unknown, d: Pick<NewDocument, 'origin' | 'status' | 'issuerDocument' | 'authorizationProtocol'>) =>
   existingStatus === 'RECEBIDA_NAO_AUTORIZADA' && d.origin === 'XML_IMPORTADO' && d.status === 'AUTORIZADA' && Boolean(d.authorizationProtocol)
   && Boolean(existingIssuer) && String(existingIssuer) === d.issuerDocument;
+
+const FOREIGN_ISSUER_422 = 'Esta nota foi emitida por outro CNPJ/CPF; para a empresa ela e de ENTRADA.';
+/** Nota emitida por terceiro (emitente da chave nao e documento da empresa) so e ENTRADA para a empresa. Sem documento da empresa configurado, nao ha como saber: nao valida. */
+export function assertDirectionPossible(accessKey: string, direction: FiscalDirection, stores: Iterable<string | null | undefined>): void {
+  const own = new Set([...stores].map((x) => digits(x)).filter(Boolean));
+  if (!own.size || direction !== 'SAIDA') return;
+  const issuer = readFiscalAccessKey(accessKey).parts?.issuerDocument;
+  if (issuer && !own.has(digits(issuer))) throw new FiscalError(422, FOREIGN_ISSUER_422);
+}
+/** Regras da correcao de direcao, as mesmas no PG e na memoria: so nota digitada, sem XML guardado e sem vinculo. */
+function assertDirectionFixAllowed(doc: FiscalDocument, to: FiscalDirection, stores: string[]): void {
+  if (doc.origin !== 'DIGITADA') throw new FiscalError(409, 'A direcao de documento importado de XML nao pode ser corrigida: ela foi lida do proprio XML.');
+  if (doc.hasXml) throw new FiscalError(409, 'Documento com XML guardado nao pode ter a direcao corrigida.');
+  if (doc.linkedAssetId || doc.linkedOperationId || doc.assetKind || doc.assetId) throw new FiscalError(409, 'Documento vinculado a bem ou operacao nao pode ter a direcao corrigida.');
+  if (doc.direction === to) throw new FiscalError(422, `O documento ja esta como ${doc.direction}: informe a outra direcao.`);
+  assertDirectionPossible(doc.accessKey, to, stores);
+}
+const DIRECTION_AUDIT = 'FISCAL_DOCUMENT_DIRECTION_CORRECTED';
 
 export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalRepo {
   const tx = <T>(fn: (c: PgClientLike) => Promise<T>) => withTenantContext(pool, empresaId, fn);
@@ -246,7 +269,7 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
       if (ins.rows.length === 0) {
         const ex = await c.query(`SELECT d.id, d.origin, d.stock_vehicle_id, d.operation_id, d.direction, d.status, d.issuer_document,
              EXISTS (SELECT 1 FROM frotas.fiscal_document_xml x WHERE x.empresa_id = d.empresa_id AND x.fiscal_document_id = d.id) AS has_xml
-           FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.access_key = $2`, [empresaId, d.accessKey]);
+           FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.access_key = $2 FOR UPDATE OF d`, [empresaId, d.accessKey]);
         const row = ex.rows[0] as Record<string, unknown> | undefined;
         // D (G6): XML de nota ja DIGITADA e sem XML enriquece so campos fora da identidade; o gatilho da 011 protege o resto
         if (row && xml && d.origin === 'XML_IMPORTADO' && row.origin === 'DIGITADA' && !row.has_xml) {
@@ -262,10 +285,12 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
           const up = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2`, [empresaId, String(row.id)]);
           return { created: false, existingId: String(row.id), enriched: true, doc: docFromRow(up.rows[0] as Record<string, unknown>) };
         }
-        // nota recebida sem protocolo completada pelo XML autorizado: so status/protocolo (fora da identidade); o XML novo e ACRESCENTADO (a tabela so aceita INSERT)
+        // nota recebida sem protocolo completada pelo XML autorizado (linha ja travada acima: o segundo import simultaneo ja a ve AUTORIZADA):
+        // so campos fora da identidade (valor, data, partes, numero, protocolo, situacao); o XML novo e ACRESCENTADO (a tabela so aceita INSERT)
         if (row && xml && canPromote(row.status, row.issuer_document, d)) {
-          await c.query(`UPDATE frotas.fiscal_documents SET authorization_protocol = $3, status = $4 WHERE empresa_id = $1 AND id = $2 AND status = 'RECEBIDA_NAO_AUTORIZADA'`,
-            [empresaId, String(row.id), d.authorizationProtocol, d.status]);
+          await c.query(`UPDATE frotas.fiscal_documents SET total_value_cents = $3, issued_at = $4, issuer_name = $5, recipient_document = $6, recipient_name = $7,
+               doc_series = $8, doc_number = $9, authorization_protocol = $10, status = $11 WHERE empresa_id = $1 AND id = $2 AND status = 'RECEBIDA_NAO_AUTORIZADA'`,
+            [empresaId, String(row.id), d.totalValueCents, d.issuedAt, d.issuerName, d.recipientDocument, d.recipientName, d.series, d.number, d.authorizationProtocol, d.status]);
           await c.query(
             `INSERT INTO frotas.fiscal_document_xml (id, empresa_id, fiscal_document_id, xml_content, xml_sha256, imported_by_user_id) VALUES ($1,$2,$3,$4,$5,$6)`,
             [newId('fxml'), empresaId, String(row.id), xml.content, xml.sha, d.createdBy],
@@ -276,13 +301,13 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
         // nota declarada antes da operacao: completa o vinculo vazio SEM mudar a identidade, e so se a direcao for a mesma; senao nada e escrito
         const wantsLink = Boolean(row) && (opts?.completeLinks ?? true) && !row!.stock_vehicle_id && !row!.operation_id && Boolean(d.linkedAssetId || d.linkedOperationId) && d.origin === 'DIGITADA';
         if (wantsLink && row!.direction && String(row!.direction) !== d.direction) {
-          return { created: false, existingId: String(row!.id), enriched: false, doc: null, directionMismatch: true };
+          return { created: false, existingId: String(row!.id), enriched: false, doc: null, directionMismatch: true, existingDirection: String(row!.direction) as FiscalDirection };
         }
         if (wantsLink) {
           await c.query(`UPDATE frotas.fiscal_documents SET stock_vehicle_id = $3, operation_id = $4 WHERE empresa_id = $1 AND id = $2`,
             [empresaId, String(row!.id), d.linkedAssetId, d.linkedOperationId]);
         }
-        return { created: false, existingId: String(row?.id), enriched: false, doc: null };
+        return { created: false, existingId: String(row?.id), enriched: false, doc: null, existingDirection: row?.direction ? String(row.direction) as FiscalDirection : null };
       }
       if (xml) {
         await c.query(
@@ -312,6 +337,20 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
     setLinks: (id, l) => tx(async (c) => {
       const u = await c.query(`UPDATE frotas.fiscal_documents SET stock_vehicle_id = $3, operation_id = $4 WHERE empresa_id = $1 AND id = $2 RETURNING id`, [empresaId, id, l.assetId, l.operationId]);
       if (!u.rows.length) return null;
+      const r = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2`, [empresaId, id]);
+      return docFromRow(r.rows[0] as Record<string, unknown>);
+    }),
+    setDirection: (id, p) => tx(async (c) => {
+      // linha travada ANTES de conferir as regras: XML ou vinculo que chegue em paralelo espera e e visto
+      const cur = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2 FOR UPDATE OF d`, [empresaId, id]);
+      if (!cur.rows[0]) return null;
+      const doc = docFromRow(cur.rows[0] as Record<string, unknown>);
+      assertDirectionFixAllowed(doc, p.direction, p.storeDocuments);
+      await c.query(`SELECT set_config('app.fiscal_direction_fix', 'on', true)`);
+      const upd = await c.query(`UPDATE frotas.fiscal_documents SET direction = $3 WHERE empresa_id = $1 AND id = $2 RETURNING id`, [empresaId, id, p.direction]);
+      if (!upd.rows.length) throw new FiscalError(409, 'Nao foi possivel corrigir a direcao: o documento mudou. Tente novamente.');
+      await appendWormEventTx(c, empresaId, { actorUserId: p.actor, action: DIRECTION_AUDIT, entityType: WORM_DOC_ENTITY, entityId: id,
+        payload: { documentId: id, previousDirection: doc.direction, newDirection: p.direction, hasReason: true, reasonLength: p.reason.length } });
       const r = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2`, [empresaId, id]);
       return docFromRow(r.rows[0] as Record<string, unknown>);
     }),
@@ -471,14 +510,15 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
           return { created: false, existingId: ex.id, enriched: true, doc: withXml(ex) };
         }
         if (xml && canPromote(ex.status, ex.issuerDocument, d)) {
-          Object.assign(ex, { authorizationProtocol: d.authorizationProtocol, status: d.status, updatedAt: nowIso() });
+          Object.assign(ex, { totalValueCents: d.totalValueCents, issuedAt: d.issuedAt, issuerName: d.issuerName, recipientDocument: d.recipientDocument, recipientName: d.recipientName,
+            series: d.series, number: d.number, authorizationProtocol: d.authorizationProtocol, status: d.status, updatedAt: nowIso() });
           list(store.xml, tenantId).push({ docId: ex.id, content: xml.content, sha: xml.sha });
           return { created: false, existingId: ex.id, enriched: false, promoted: true, doc: withXml(ex) };
         }
         const wantsLink = (opts?.completeLinks ?? true) && !ex.linkedAssetId && !ex.linkedOperationId && Boolean(d.linkedAssetId || d.linkedOperationId) && d.origin === 'DIGITADA';
-        if (wantsLink && ex.direction !== d.direction) return { created: false, existingId: ex.id, enriched: false, doc: null, directionMismatch: true };
+        if (wantsLink && ex.direction !== d.direction) return { created: false, existingId: ex.id, enriched: false, doc: null, directionMismatch: true, existingDirection: ex.direction };
         if (wantsLink) { ex.linkedAssetId = d.linkedAssetId; ex.linkedOperationId = d.linkedOperationId; }
-        return { created: false, existingId: ex.id, enriched: false, doc: null };
+        return { created: false, existingId: ex.id, enriched: false, doc: null, existingDirection: ex.direction };
       }
       const t = nowIso();
       const { keyParts: _k, ...rest } = d;
@@ -497,6 +537,14 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
       const d = docs().find((x) => x.id === id);
       if (!d) return null;
       d.linkedAssetId = l.assetId; d.linkedOperationId = l.operationId; d.updatedAt = nowIso();
+      return withXml(d);
+    },
+    async setDirection(id, p) {
+      const d = docs().find((x) => x.id === id);
+      if (!d) return null;
+      assertDirectionFixAllowed(withXml(d), p.direction, p.storeDocuments);
+      store.worm.push({ tenantId, action: DIRECTION_AUDIT, entityId: id, payload: { documentId: id, previousDirection: d.direction, newDirection: p.direction, hasReason: true, reasonLength: p.reason.length } });
+      d.direction = p.direction; d.updatedAt = nowIso();
       return withXml(d);
     },
     async reconciliationDocuments(f) {
@@ -815,6 +863,8 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     if (!reading.structurallyValid) throw new FiscalError(422, `Chave de acesso invalida: ${reading.errors.map((e) => e.message).join(' ')}`, { erros: reading.errors });
     const f = parseNewDocFields(body);
     const direction = directionFor(body, f.operationType);
+    // emitente terceiro nao gera SAIDA da empresa: recusa antes de qualquer consulta ou escrita
+    assertDirectionPossible(digits(body.accessKey), direction, [...(ctx.storeDocuments ?? []), ctx.storeDocument]);
     const number = body.number === undefined || body.number === null ? null : Number(body.number);
     const series = body.series === undefined || body.series === null ? null : Number(body.series);
     if ((number !== null && !Number.isSafeInteger(number)) || (series !== null && !Number.isSafeInteger(series))) throw new FiscalError(422, 'Numero e serie devem ser inteiros.');
@@ -836,7 +886,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     }
     // chave ja cadastrada = 409 SEM nenhuma escrita (nem vinculo): o POST manual nunca completa o vinculo de documento existente
     const saved = await repo.insertDocument(buildDigitada({ accessKey: key, direction, operationType: f.operationType, actor: ctx.actor.id, assetId: legacyAssetId, operationId: f.operationId, number, series, assetKind: generic?.kind ?? null, assetId2: generic?.id ?? null }), null, { completeLinks: false });
-    if (!saved.created) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId });
+    if (!saved.created) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId, direcaoExistente: saved.existingDirection ?? null });
     send(201, { documento: saved.doc, modelo: reading.model, alertas: findings, avisos, dv: reading.dv });
     return true;
   }
@@ -852,6 +902,19 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
       resumo: { recebidos: results.length, importados: ok, recusados: results.length - ok },
       resultados: results.map((r) => r.body), autenticidadeSefazConsultada: false,
       limites: { maxArquivos: XML_MAX_FILES, maxBytesPorArquivo: XML_MAX_BYTES, maxBytesCorpo: XML_MAX_BODY_BYTES } });
+    return true;
+  }
+  const dirMatch = /^documents\/([^/]+)\/direction$/.exec(route);
+  if (dirMatch && method === 'POST') {
+    if (deny(ctx, requireAdmin(ctx.actor.role, 'corrigir a direcao de documentos fiscais'))) return true;
+    const body = await ctx.readBody();
+    const direction = str(body.direction)?.toUpperCase();
+    if (direction !== 'ENTRADA' && direction !== 'SAIDA') throw new FiscalError(422, 'Direcao deve ser ENTRADA ou SAIDA.');
+    const reason = str(body.reason);
+    if (!reason || reason.length < 10) throw new FiscalError(422, 'Informe o motivo da correcao (minimo 10 caracteres).');
+    const doc = await repo.setDirection(dirMatch[1], { actor: ctx.actor.id, direction, reason, storeDocuments: [...(ctx.storeDocuments ?? []), ...(ctx.storeDocument ? [ctx.storeDocument] : [])] });
+    if (!doc) throw new FiscalError(404, 'Documento fiscal nao encontrado.');
+    send(200, { documento: doc });
     return true;
   }
   const linkMatch = /^documents\/([^/]+)\/link$/.exec(route);

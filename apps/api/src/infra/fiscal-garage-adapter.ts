@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { readFiscalAccessKey } from '../../../../packages/shared-domain/src/fiscal-access-key.ts';
-import type { PgClientLike } from './tenant-schema.ts';
+import { rollbackToSavepointInTenant, type PgClientLike } from './tenant-schema.ts';
 import { FiscalError, type FiscalDirection, type FiscalNichePort, type ReconciliationSeed } from './fiscal-documents.ts';
 import type { RenaveOperationRecord, RenaveStockVehicle } from './renave-dealer-pg.ts';
 
@@ -39,12 +39,12 @@ export async function recordGarageDocumentTx(
   client: PgClientLike,
   empresaId: number,
   input: { accessKey: string | null | undefined; direction: FiscalDirection; actor: string; vehicleId: string; operationId: string | null },
-): Promise<void> {
+): Promise<GarageDocumentLinkResult> {
   const key = dig(input.accessKey);
   const k = readFiscalAccessKey(key).parts;
-  if (!key || !k) return;
+  if (!key || !k) return { linked: false };
   await client.query('SAVEPOINT fiscal_declared_doc');
-  let mismatch = false;
+  let conflict: GarageDocumentLinkResult['conflict'];
   try {
     await client.query(
       `INSERT INTO frotas.fiscal_documents (id, empresa_id, access_key, direction, origin, key_uf_code, key_year_month, key_issuer_document, key_model,
@@ -53,11 +53,12 @@ export async function recordGarageDocumentTx(
       [`fdoc_${crypto.randomUUID().slice(0, 12)}`, empresaId, key, input.direction, k.ufCode, k.yearMonth, k.issuerDocument, k.model, k.series, k.number,
         input.vehicleId, input.operationId, input.actor],
     );
-    // documento ja existente com direcao diferente da pretendida: nao liga nada (a operacao recebe 409)
-    const existing = await client.query(`SELECT direction FROM frotas.fiscal_documents WHERE empresa_id = $1 AND access_key = $2`, [empresaId, key]);
-    const existingDirection = (existing.rows?.[0] as { direction?: string } | undefined)?.direction;
-    if (existingDirection && existingDirection !== input.direction) mismatch = true;
-    else {
+    // documento ja existente com direcao diferente da pretendida: nao liga nada e NAO bloqueia a operacao (devolve o conflito)
+    const existing = await client.query(`SELECT id, direction FROM frotas.fiscal_documents WHERE empresa_id = $1 AND access_key = $2`, [empresaId, key]);
+    const row = existing.rows?.[0] as { id?: string; direction?: string } | undefined;
+    if (row?.direction && row.direction !== input.direction) {
+      conflict = { documentId: String(row.id ?? ''), existingDirection: row.direction as FiscalDirection };
+    } else {
       // nota declarada antes da operacao: completa o vinculo vazio SEM tocar a identidade (igual ao modo local)
       await client.query(
         `UPDATE frotas.fiscal_documents SET stock_vehicle_id = $3, operation_id = $4
@@ -67,14 +68,25 @@ export async function recordGarageDocumentTx(
     }
     await client.query('RELEASE SAVEPOINT fiscal_declared_doc');
   } catch (e) {
-    await client.query('ROLLBACK TO SAVEPOINT fiscal_declared_doc');
+    // volta + set_config de novo (Pgpool): a operacao da garagem segue na mesma transacao e nao pode cair no standby
+    await rollbackToSavepointInTenant(client, 'fiscal_declared_doc', empresaId);
     const code = (e as { code?: string })?.code;
     // so a tabela ausente (42P01, 011 nao aplicada) e degradacao; o resto propaga (so o codigo e registrado, nunca dados)
-    if (code === '42P01') return;
+    if (code === '42P01') return { linked: false };
     console.error('[fiscal] falha ao gravar documento declarado da garagem', code ?? 'sem_codigo');
     throw e;
   }
-  if (mismatch) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada com outra direcao (entrada ou saida); o vinculo nao foi gravado.');
+  return conflict ? { linked: false, conflict } : { linked: true };
+}
+
+export interface GarageDocumentLinkResult {
+  linked: boolean;
+  conflict?: { documentId: string; existingDirection: FiscalDirection };
+}
+
+/** Aviso (sem chave nem dado pessoal) quando a nota ja existe no modulo Fiscal com a direcao oposta. */
+export function garageDirectionConflictWarning(c: NonNullable<GarageDocumentLinkResult['conflict']>): string {
+  return `A NF-e informada ja esta registrada no modulo Fiscal como ${c.existingDirection} (documento ${c.documentId}). O vinculo com esta operacao nao foi feito; corrija a direcao no modulo Fiscal.`;
 }
 
 /** Mesma gravacao para o modo local (sem banco): usa o repositorio em memoria do nucleo. */
@@ -118,31 +130,46 @@ export function createGarageFiscalPort(src: GarageDataSource, ctx: { companyId: 
       const docOf = (id: string | null) => (id ? people.get(id) ?? null : null);
       const store = ctx.storeDocument;
       const seeds: ReconciliationSeed[] = [];
+      const at = (o: RenaveOperationRecord) => Date.parse(o.occurredAt) || 0;
+      // 1 semente por OPERACAO confirmada de entrada/venda (ordenadas por occurredAt): ciclos de recompra nao se misturam
       for (const v of vehicles) {
-        const opOf = (types: string[]) => ops.find((o) => o.stockVehicleId === v.id && types.includes(o.operationType) && o.status === 'CONFIRMADA') ?? null;
+        const vOps = ops
+          .filter((o) => o.stockVehicleId === v.id && o.status === 'CONFIRMADA' && (ENTRY_OPS.includes(o.operationType) || o.operationType === 'SAIDA_VENDA'))
+          .sort((x, y) => at(x) - at(y));
+        const entries = vOps.filter((o) => ENTRY_OPS.includes(o.operationType));
+        const sales = vOps.filter((o) => o.operationType === 'SAIDA_VENDA');
+        const lastEntry = entries[entries.length - 1] ?? null;
+        const lastSale = sales[sales.length - 1] ?? null;
+        // o registro do veiculo reflete so o ciclo ATUAL; ciclos anteriores declaram "sem dado" em vez de herdar valores
+        const currentSale = lastSale && v.soldAt && (!lastEntry || at(lastSale) > at(lastEntry)) ? lastSale : null;
         const label = `${v.brand} ${v.model} ${v.plate}`.trim();
-        const entryOp = opOf(ENTRY_OPS);
-        if (entryOp) {
-          const own = v.entryTitle === 'ENTRADA_VEICULO_PROPRIO';
-          seeds.push({
-            fact: {
-              factId: `${v.id}:ENTRADA`, vehicleId: v.id, companyId: ctx.companyId,
-              operation: { typeId: null, valueCents: v.purchaseValueCents, date: v.stockEntryAt, buyerDocument: store, sellerDocument: docOf(v.sellerPersonId), chassis: v.vinChassi, accessKey: v.nfeEntryKey },
-              renave: { valueCents: entryOp.operationValueCents, date: entryOp.occurredAt, chassis: v.vinChassi },
-            },
-            fiscalType: null, noteRequired: !own, assetLabel: label, operationId: entryOp.id, assetId: v.id, expectedDirection: 'ENTRADA',
-          });
-        }
-        const saleOp = opOf(['SAIDA_VENDA']);
-        if (saleOp) {
-          seeds.push({
-            fact: {
-              factId: `${v.id}:SAIDA`, vehicleId: v.id, companyId: ctx.companyId,
-              operation: { typeId: 'VENDA_USADO', valueCents: v.saleValueCents, date: v.soldAt, buyerDocument: docOf(v.buyerPersonId), sellerDocument: store, chassis: v.vinChassi, accessKey: v.nfeExitKey },
-              renave: { valueCents: saleOp.operationValueCents, date: saleOp.occurredAt, chassis: v.vinChassi },
-            },
-            fiscalType: 'VENDA_USADO', noteRequired: true, assetLabel: label, operationId: saleOp.id, assetId: v.id, expectedDirection: 'SAIDA',
-          });
+        for (const op of vOps) {
+          if (ENTRY_OPS.includes(op.operationType)) {
+            const current = op === lastEntry;
+            const own = (op.legalTitle ?? v.entryTitle) === 'ENTRADA_VEICULO_PROPRIO';
+            seeds.push({
+              fact: {
+                factId: `op:${op.id}`, vehicleId: v.id, companyId: ctx.companyId,
+                operation: current
+                  ? { typeId: null, valueCents: v.purchaseValueCents, date: v.stockEntryAt, buyerDocument: store, sellerDocument: docOf(v.sellerPersonId), chassis: v.vinChassi, accessKey: v.nfeEntryKey }
+                  : { typeId: null, valueCents: null, date: null, buyerDocument: null, sellerDocument: null, chassis: v.vinChassi, accessKey: op.nfeKey },
+                renave: { valueCents: op.operationValueCents, date: op.occurredAt, chassis: v.vinChassi },
+              },
+              fiscalType: null, noteRequired: !own, assetLabel: label, operationId: op.id, assetId: v.id, expectedDirection: 'ENTRADA',
+            });
+          } else {
+            const current = op === currentSale;
+            seeds.push({
+              fact: {
+                factId: `op:${op.id}`, vehicleId: v.id, companyId: ctx.companyId,
+                operation: current
+                  ? { typeId: 'VENDA_USADO', valueCents: v.saleValueCents, date: v.soldAt, buyerDocument: docOf(v.buyerPersonId), sellerDocument: store, chassis: v.vinChassi, accessKey: v.nfeExitKey }
+                  : { typeId: 'VENDA_USADO', valueCents: null, date: null, buyerDocument: null, sellerDocument: null, chassis: v.vinChassi, accessKey: op.nfeKey },
+                renave: { valueCents: op.operationValueCents, date: op.occurredAt, chassis: v.vinChassi },
+              },
+              fiscalType: 'VENDA_USADO', noteRequired: true, assetLabel: label, operationId: op.id, assetId: v.id, expectedDirection: 'SAIDA',
+            });
+          }
         }
       }
       return seeds;

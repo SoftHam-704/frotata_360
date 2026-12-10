@@ -167,7 +167,10 @@ const fallbackRenaveDealer = createInMemoryRenaveDealerService({
   onDocument: (d) => {
     void insertDeclaredDocument(createLocalFiscalRepo(fallbackFiscalStore, d.tenantId), {
       accessKey: d.accessKey, direction: d.direction, actor: d.actor, assetId: d.vehicleId, operationId: d.operationId,
-    }).catch(() => undefined);
+    }).catch(() => {
+      // Limitacao conhecida do modo local: a divergencia de direcao (409 do nucleo) nao vira aviso na resposta da operacao
+      // (o hook e assincrono). Nada e ligado: o nucleo recusa o vinculo e a operacao da garagem segue normalmente.
+    });
   },
 });
 const fallbackPanelSettings = createInMemoryPanelSettingsStore();
@@ -244,8 +247,8 @@ async function readRawBody(req: IncomingMessage, limitBytes = DEFAULT_BODY_LIMIT
 /** JSON invalido no corpo: erro tipado, respondido como 400 sem ecoar o conteudo recebido. */
 class InvalidJsonBodyError extends Error {
   readonly statusCode = 400;
-  constructor() {
-    super('Corpo da requisicao nao e um JSON valido.');
+  constructor(message = 'Corpo da requisicao nao e um JSON valido.') {
+    super(message);
     this.name = 'InvalidJsonBodyError';
   }
 }
@@ -253,11 +256,17 @@ class InvalidJsonBodyError extends Error {
 async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, limitBytes = DEFAULT_BODY_LIMIT_BYTES): Promise<T> {
   const raw = await readRawBody(req, limitBytes);
   if (!raw.trim()) return {} as T;
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as T;
+    parsed = JSON.parse(raw);
   } catch {
     throw new InvalidJsonBodyError();
   }
+  // JSON valido que nao e objeto (null, numero, texto, booleano, lista) quebraria os handlers que leem campos do corpo
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new InvalidJsonBodyError('O corpo da requisicao deve ser um objeto JSON.');
+  }
+  return parsed as T;
 }
 
 /**
@@ -860,7 +869,7 @@ export function createFrotasServer(
           const hasGarage = activeSettings.activeNiches.some((n) => n === 'REVENDA_USADOS' || n === 'CONCESSIONARIA');
           // colunas explicitas (sem curinga): so o que o adaptador usa, mais as que o mapeador exige
           const VEH_COLS = 'id, vin_chassi, plate, renavam, brand, model, year_fab, year_model, uf, stock_state, aptitude_status, entry_title, seller_person_id, buyer_person_id, purchase_value_cents, sale_value_cents, nfe_entry_key, nfe_exit_key, stock_entry_at, sold_at, created_at, updated_at';
-          const OP_COLS = 'id, stock_vehicle_id, idempotency_key, operation_type, provider_id, status, operation_value_cents, operator_user_id, occurred_at, updated_at';
+          const OP_COLS = 'id, stock_vehicle_id, idempotency_key, operation_type, provider_id, status, operation_value_cents, nfe_key, legal_title, operator_user_id, occurred_at, updated_at';
           let port: FiscalNichePort | null = null;
           if (hasGarage) {
             const pgq = <T>(sql: string, params: unknown[], map: (r: Record<string, unknown>) => T) =>

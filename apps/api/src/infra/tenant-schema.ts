@@ -47,7 +47,8 @@ export type TenantAccessErrorCode =
   | 'TENANT_NOT_FOUND'
   | 'TENANT_INACTIVE'
   | 'TENANT_BLOCKED'
-  | 'PRIVILEGED_DB_ROLE';
+  | 'PRIVILEGED_DB_ROLE'
+  | 'INVALID_SAVEPOINT';
 
 export class TenantAccessError extends Error {
   readonly code: TenantAccessErrorCode;
@@ -152,6 +153,25 @@ export async function withTenantContext<T>(
   } finally {
     client.release();
   }
+}
+
+/**
+ * Volta de SAVEPOINT dentro de uma transacao de tenant (unico jeito permitido no app).
+ *
+ * O banco da SaveInCloud fica atras de um Pgpool-II com balanceamento de leitura (load_balance_mode on,
+ * disable_load_balance_on_write = transaction, primario + standby). O `set_config` do withTenantContext conta
+ * como escrita e prende a transacao no primario; mas depois de um ROLLBACK TO SAVEPOINT o Pgpool volta a mandar
+ * SELECTs ao standby, onde `app.empresa_id` nao existe: o RLS devolve ZERO linhas, sem erro (verificado no
+ * banco real em 2026-12-10, em sessao balanceada para o standby: 4 veiculos antes, 0 depois).
+ * Refazer o `set_config` logo apos a volta prende a transacao de novo no primario.
+ */
+export async function rollbackToSavepointInTenant(client: PgClientLike, savepoint: string, empresaId: number): Promise<void> {
+  if (!/^[a-z_][a-z0-9_]{0,62}$/.test(savepoint)) {
+    throw new TenantAccessError('INVALID_SAVEPOINT', `Nome de savepoint invalido: ${savepoint}`);
+  }
+  const validId = assertValidEmpresaId(empresaId);
+  await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+  await client.query(`SELECT set_config('app.empresa_id', $1, true)`, [String(validId)]);
 }
 
 /**

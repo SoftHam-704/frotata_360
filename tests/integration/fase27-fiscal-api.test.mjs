@@ -268,7 +268,7 @@ test('Fase 27 (G6): garagem pelo adaptador — veiculo proprio com NF-e avisa; v
     assert.equal(imp.body.resultados[0].enriquecido, true);
     const rec = await api('GET', '/api/v1/fiscal/reconciliation', t);
     assert.equal(rec.status, 200);
-    const fact = rec.body.resultados.find((r) => r.factId === `${veh.id}:SAIDA`);
+    const fact = rec.body.resultados.find((r) => r.factId === `op:${sale.body.operation.id}`);
     assert.equal(fact.status, 'DIVERGENTE');
     const valor = fact.divergencias.find((d) => d.tipo === 'VALOR');
     assert.ok(valor, 'divergencia de valor');

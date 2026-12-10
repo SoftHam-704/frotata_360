@@ -3,7 +3,7 @@ import { resolveGarageDate } from '../../../../packages/shared-domain/src/garage
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { getCompanySettingsPg } from './company-settings-pg.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
-import { garageEntryWarnings, recordGarageDocumentTx } from './fiscal-garage-adapter.ts';
+import { garageDirectionConflictWarning, garageEntryWarnings, recordGarageDocumentTx } from './fiscal-garage-adapter.ts';
 
 export type RenaveStockState =
   | 'EM_AVALIACAO'
@@ -305,7 +305,8 @@ export function parseStrictInstant(raw: string): number | null {
   }
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(text)) return null;
   const t = Date.parse(text);
-  return Number.isFinite(t) ? t : null;
+  // o teto de ano vale tambem para o INSTANTE resultante (um offset -23:59 empurra 2100-12-31T23:00 para 2101)
+  return Number.isFinite(t) && isPlausibleYearText(new Date(t).toISOString()) ? t : null;
 }
 
 export function validateAptitudeInput(
@@ -361,6 +362,9 @@ export function startsNewStockCycle(v: { soldAt: string | null; stockState: stri
 
 const STATE_CHANGED_MESSAGE = 'O veiculo mudou de estado durante a operacao. Atualize a tela e tente novamente.';
 const ALREADY_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo ja esta em estoque (entrada dupla). Registre a venda antes de uma nova entrada.';
+const LINKED_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo esta no patio com estoque vinculado. Resolva o vinculo antes de uma nova entrada.';
+const IDEMPOTENCY_OTHER_VEHICLE_MESSAGE = 'Esta chave de idempotencia ja foi usada em outro veiculo.';
+const entryRefusalMessage = (state: string) => (state === 'ESTOQUE_VINCULADO' ? LINKED_IN_YARD_MESSAGE : ALREADY_IN_YARD_MESSAGE);
 
 export function buildReconciliationDivergences(
   vehicles: Array<
@@ -916,31 +920,34 @@ export async function submitRenaveStockEntryPg(
   const idemBase = `ent_${stockVehicleId}_${legalTitle}`;
 
   return withTenantContext(appPool, empresaId, async (client) => {
-    // trava a linha do veiculo: venda/entrada concorrentes serializam aqui
+    // trava a linha do veiculo: venda/entrada concorrentes serializam aqui (NO KEY UPDATE: a FK de fiscal_documents pede FOR KEY SHARE, que nao conflita)
     const vCurRes = await client.query(
-      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
+      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
       [empresaId, stockVehicleId],
     );
     if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
     const current = mapVehicleRow(vCurRes.rows[0] as Record<string, unknown>);
-    // Recompra (ciclo novo) nao pode reaproveitar a chave padrao do ciclo anterior: o marcador e o instante da venda anterior.
-    const idemKey =
-      input.idempotencyKey?.trim() ||
-      (startsNewStockCycle(current) ? `${idemBase}_c${Date.parse(current.soldAt ?? current.updatedAt) || 0}` : idemBase);
+    // Chave padrao pela contagem de entradas do veiculo (apos a trava): reenvio apos sucesso cai na checagem de estado (409),
+    // nunca devolve a operacao do ciclo anterior; duas recompras no mesmo instante informado nao colidem.
+    const entryCountRes = await client.query(
+      `SELECT COUNT(*) AS n FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND stock_vehicle_id = $2 AND operation_type IN ('ENTRADA_USADO','ENTRADA_PROPRIO')`,
+      [empresaId, stockVehicleId],
+    );
+    const entryCount = Number((entryCountRes.rows[0] as { n?: unknown } | undefined)?.n ?? 0) || 0;
+    const idemKey = input.idempotencyKey?.trim() || (entryCount === 0 ? idemBase : `${idemBase}_n${entryCount + 1}`);
     const existingOp = await client.query(
       `SELECT * FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND idempotency_key = $2 LIMIT 1`,
       [empresaId, idemKey],
     );
 
     if (existingOp.rows.length > 0) {
-      return {
-        vehicle: current,
-        operation: mapOperationRow(existingOp.rows[0] as Record<string, unknown>),
-      };
+      const found = mapOperationRow(existingOp.rows[0] as Record<string, unknown>);
+      if (found.stockVehicleId !== stockVehicleId) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
+      return { vehicle: current, operation: found };
     }
 
     if (current.stockState === 'EM_ESTOQUE' || current.stockState === 'ESTOQUE_VINCULADO') {
-      throw new RenaveDealerError(409, ALREADY_IN_YARD_MESSAGE);
+      throw new RenaveDealerError(409, entryRefusalMessage(current.stockState));
     }
     if (current.aptitudeStatus !== 'APTO') {
       throw new RenaveDealerError(
@@ -1031,7 +1038,7 @@ export async function submitRenaveStockEntryPg(
     const vehicle = mapVehicleRow(vUpd.rows[0] as Record<string, unknown>);
     const operation = mapOperationRow(opRes.rows[0] as Record<string, unknown>);
     // G6: nota de entrada declarada so pela chave, no mesmo commit da operacao (modulo fiscal; falha isolada por SAVEPOINT)
-    await recordGarageDocumentTx(client, empresaId, { accessKey: validatedNfeKey, direction: 'ENTRADA', actor: actorUserId, vehicleId: vehicle.id, operationId: operation.id });
+    const link = await recordGarageDocumentTx(client, empresaId, { accessKey: validatedNfeKey, direction: 'ENTRADA', actor: actorUserId, vehicleId: vehicle.id, operationId: operation.id });
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'RENAVE_STOCK_ENTRY_CONFIRMED',
@@ -1040,6 +1047,8 @@ export async function submitRenaveStockEntryPg(
       payload: { legalTitle, protocol, stockCode, nfeEntryKey: validatedNfeKey },
     });
     const avisos = garageEntryWarnings(isOwnVehicle, input.nfeEntryKey);
+    // direcao divergente no modulo Fiscal nao bloqueia a operacao: avisa e nao liga (decisao da direcao)
+    if (link.conflict) avisos.push(garageDirectionConflictWarning(link.conflict));
     return avisos.length ? { vehicle, operation, avisos } : { vehicle, operation };
   });
 }
@@ -1059,7 +1068,7 @@ export async function submitRenaveSaleExitPg(
     idempotencyKey?: string;
     soldAt?: string | null;
   },
-): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord }> {
+): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord; avisos?: string[] }> {
   const informedSoldAt = parseInformedInstant(input.soldAt, 'Data da venda');
   if (!input.buyerPersonId) {
     throw new RenaveDealerError(422, 'Venda de usado (Art. 18) exige informar o comprador.');
@@ -1071,9 +1080,9 @@ export async function submitRenaveSaleExitPg(
   const idemKey = input.idempotencyKey?.trim() || `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
 
   return withTenantContext(appPool, empresaId, async (client) => {
-    // trava a linha do veiculo: venda/entrada concorrentes serializam aqui
+    // trava a linha do veiculo: venda/entrada concorrentes serializam aqui (NO KEY UPDATE: a FK de fiscal_documents pede FOR KEY SHARE, que nao conflita)
     const vCurRes = await client.query(
-      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
+      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
       [empresaId, stockVehicleId],
     );
     if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
@@ -1166,7 +1175,7 @@ export async function submitRenaveSaleExitPg(
 
     const vehicle = mapVehicleRow(vUpd.rows[0] as Record<string, unknown>);
     const operation = mapOperationRow(opRes.rows[0] as Record<string, unknown>);
-    await recordGarageDocumentTx(client, empresaId, { accessKey: validatedNfeKey, direction: 'SAIDA', actor: actorUserId, vehicleId: vehicle.id, operationId: operation.id });
+    const link = await recordGarageDocumentTx(client, empresaId, { accessKey: validatedNfeKey, direction: 'SAIDA', actor: actorUserId, vehicleId: vehicle.id, operationId: operation.id });
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'RENAVE_SALE_EXIT_CONFIRMED',
@@ -1174,7 +1183,7 @@ export async function submitRenaveSaleExitPg(
       entityId: vehicle.id,
       payload: { protocol, saleValueCents: vehicle.saleValueCents, nfeExitKey: validatedNfeKey },
     });
-    return { vehicle, operation };
+    return link.conflict ? { vehicle, operation, avisos: [garageDirectionConflictWarning(link.conflict)] } : { vehicle, operation };
   });
 }
 
@@ -1592,12 +1601,16 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
         throw new RenaveDealerError(422, 'Compra de usado exige vendedor e numero da NF-e.');
       }
       if (v.stockState === 'EM_ESTOQUE' || v.stockState === 'ESTOQUE_VINCULADO') {
-        throw new RenaveDealerError(409, ALREADY_IN_YARD_MESSAGE);
+        throw new RenaveDealerError(409, entryRefusalMessage(v.stockState));
       }
       if (v.aptitudeStatus !== 'APTO') {
         throw new RenaveDealerError(422, 'Realize Consulta de Aptidao limpa (APTO) antes da entrada.');
       }
       const newCycle = startsNewStockCycle(v);
+      const tenantOps = getList(opsByTenant, tenantId);
+      const entryCount = tenantOps.filter((o) => o.stockVehicleId === v.id && (o.operationType === 'ENTRADA_USADO' || o.operationType === 'ENTRADA_PROPRIO')).length;
+      const idemKey = input.idempotencyKey?.trim() || (entryCount === 0 ? `ent_${v.id}_${legalTitle}` : `ent_${v.id}_${legalTitle}_n${entryCount + 1}`);
+      if (tenantOps.some((o) => o.idempotencyKey === idemKey && o.stockVehicleId !== v.id)) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
       const protocol = `RENAVE-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'EM_ESTOQUE';
       v.renaveAnnotation = 'VEICULO_EM_ESTOQUE';
@@ -1633,7 +1646,7 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const op: RenaveOperationRecord = {
         id: `rop_${crypto.randomUUID().slice(0, 12)}`,
         stockVehicleId: v.id,
-        idempotencyKey: input.idempotencyKey || (newCycle ? `ent_${v.id}_${legalTitle}_c${Date.now()}` : `ent_${v.id}_${legalTitle}`),
+        idempotencyKey: idemKey,
         operationType: isOwn ? 'ENTRADA_PROPRIO' : 'ENTRADA_USADO',
         legalTitle,
         providerId: 'SERPRO_HOMOLOG',

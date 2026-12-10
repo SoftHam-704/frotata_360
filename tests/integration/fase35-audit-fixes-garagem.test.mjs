@@ -130,11 +130,18 @@ function statefulPool(initial, { updateRowCount } = {}) {
     crv_number: 'C', crv_security_code: 'S', has_open_debts: false, has_active_gravame: false, stock_entry_at: null, stock_entry_at_source: null,
     ready_for_sale_at: null, ready_for_sale_at_source: null, sold_at: null, sold_at_source: null, ...initial };
   const log = [];
+  const ops = [];
   const client = {
     async query(sql, params) {
       log.push({ sql, params });
       if (/^\s*(BEGIN|COMMIT|ROLLBACK)/i.test(sql) || /set_config|SET LOCAL/i.test(sql)) return { rows: [], rowCount: 0 };
-      if (/FROM frotas.renave_operations_queue WHERE empresa_id = \$1 AND idempotency_key/.test(sql)) return { rows: [], rowCount: 0 };
+      if (/FROM frotas.renave_operations_queue WHERE empresa_id = \$1 AND idempotency_key/.test(sql)) {
+        const found = ops.find((o) => o.idempotency_key === params[1]);
+        return found ? { rows: [found], rowCount: 1 } : { rows: [], rowCount: 0 };
+      }
+      if (/SELECT COUNT\(\*\) AS n FROM frotas.renave_operations_queue/.test(sql)) {
+        return { rows: [{ n: String(ops.filter((o) => o.stock_vehicle_id === params[1] && /^ENTRADA/.test(o.operation_type)).length) }], rowCount: 1 };
+      }
       if (/SELECT \* FROM frotas.renave_stock_vehicles/.test(sql)) return { rows: [{ ...row }], rowCount: 1 };
       if (/UPDATE frotas.renave_stock_vehicles/.test(sql)) {
         if (updateRowCount !== undefined) return { rows: [], rowCount: updateRowCount };
@@ -148,12 +155,17 @@ function statefulPool(initial, { updateRowCount } = {}) {
         }
         return { rows: [{ ...row }], rowCount: 1 };
       }
-      if (/INSERT INTO frotas.renave_operations_queue/.test(sql)) return { rows: [{ id: 'rop_1', stock_vehicle_id: 'rnv_x', operation_type: 'X', status: 'CONFIRMADA', occurred_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' }], rowCount: 1 };
+      if (/INSERT INTO frotas.renave_operations_queue/.test(sql)) {
+        const isSale = /'SAIDA_VENDA'/.test(sql);
+        const op = { id: `rop_${ops.length + 1}`, stock_vehicle_id: params[2], idempotency_key: params[3], operation_type: isSale ? 'SAIDA_VENDA' : params[4], status: 'CONFIRMADA', occurred_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
+        ops.push(op);
+        return { rows: [op], rowCount: 1 };
+      }
       return { rows: [], rowCount: 0 };
     },
     release() {},
   };
-  return { row, log, pool: { async connect() { return client; }, async query(sql, p) { return client.query(sql, p); } } };
+  return { row, log, ops, pool: { async connect() { return client; }, async query(sql, p) { return client.query(sql, p); } } };
 }
 const sale = (extra = {}) => ({ buyerPersonId: 'p1', saleValueCents: 2000, nfeExitNumber: '1', nfeExitKey: nfeKey(7), ...extra });
 const entry = (extra = {}) => ({ entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, ...extra });
@@ -180,7 +192,8 @@ test('Fase 35 item 2 — PG (pool simulado): reentrada apos venda zera o ciclo e
 test('Fase 35 item 2 — PG: entrada dupla (EM_ESTOQUE) => 409', async () => {
   for (const state of ['EM_ESTOQUE', 'ESTOQUE_VINCULADO']) {
     const { pool, log } = statefulPool({ stock_state: state });
-    await assert.rejects(() => submitRenaveStockEntryPg(pool, 1, 'u1', 'rnv_x', entry()), (e) => e.statusCode === 409 && /ja esta em estoque/.test(e.message), state);
+    const expected = state === 'EM_ESTOQUE' ? /ja esta em estoque.*Registre a venda/ : /estoque vinculado\. Resolva o vinculo/;
+    await assert.rejects(() => submitRenaveStockEntryPg(pool, 1, 'u1', 'rnv_x', entry()), (e) => e.statusCode === 409 && expected.test(e.message) && (state !== 'ESTOQUE_VINCULADO' || !/Registre a venda/.test(e.message)), state);
     assert.ok(!log.some((l) => /UPDATE frotas.renave_stock_vehicles/.test(l.sql)), 'nada gravado');
   }
 });
@@ -188,18 +201,19 @@ test('Fase 35 item 2 — PG: entrada dupla (EM_ESTOQUE) => 409', async () => {
 // ---------------------------------------------------------------------------
 // Item 3 — trava de linha e predicado de estado
 // ---------------------------------------------------------------------------
-test('Fase 35 item 3 — entrada e venda: SELECT FOR UPDATE + UPDATE com predicado de estado; rowCount 0 => 409', async () => {
+test('Fase 35 item 3 — entrada e venda: SELECT FOR NO KEY UPDATE + UPDATE com predicado de estado; rowCount 0 => 409', async () => {
   const e = statefulPool({ stock_state: 'APTIDAO_CONSULTADA' });
   await submitRenaveStockEntryPg(e.pool, 1, 'u1', 'rnv_x', entry());
-  const sel = e.log.findIndex((l) => /FROM frotas\.renave_stock_vehicles[\s\S]*FOR UPDATE/.test(l.sql));
+  const sel = e.log.findIndex((l) => /FROM frotas\.renave_stock_vehicles[\s\S]*FOR NO KEY UPDATE/.test(l.sql));
   const upd = e.log.findIndex((l) => /UPDATE frotas\.renave_stock_vehicles/.test(l.sql));
-  assert.ok(sel >= 0 && sel < upd, 'FOR UPDATE antes do UPDATE');
+  assert.ok(sel >= 0 && sel < upd, 'FOR NO KEY UPDATE antes do UPDATE');
+  assert.ok(!e.log.some((l) => /renave_stock_vehicles[\s\S]*FOR UPDATE/.test(l.sql)), 'sem FOR UPDATE puro (conflita com a FK de fiscal_documents)');
   assert.match(e.log[upd].sql, /AND stock_state = \$16/);
   assert.equal(e.log[upd].params[15], 'APTIDAO_CONSULTADA');
 
   const s = statefulPool({ stock_state: 'EM_ESTOQUE' });
   await submitRenaveSaleExitPg(s.pool, 1, 'u1', 'rnv_x', sale());
-  const sSel = s.log.findIndex((l) => /FROM frotas\.renave_stock_vehicles[\s\S]*FOR UPDATE/.test(l.sql));
+  const sSel = s.log.findIndex((l) => /FROM frotas\.renave_stock_vehicles[\s\S]*FOR NO KEY UPDATE/.test(l.sql));
   const sUpd = s.log.findIndex((l) => /UPDATE frotas\.renave_stock_vehicles/.test(l.sql));
   assert.ok(sSel >= 0 && sSel < sUpd);
   assert.match(s.log[sUpd].sql, /AND stock_state = \$12/);
@@ -301,10 +315,11 @@ test('Fase 35 item 2b — PG: reentrada SEM idempotencyKey nao reaproveita a cha
     .map((q) => String(q.params[1]));
   assert.equal(keys.length, 2);
   assert.notEqual(keys[0], keys[1], 'a reentrada precisa de chave propria');
-  assert.match(keys[1], /^ent_rnv_x_ENTRADA_VEICULO_PROPRIO_c\d+$/);
+  assert.equal(keys[0], 'ent_rnv_x_ENTRADA_VEICULO_PROPRIO', '1a entrada: chave padrao sem sufixo');
+  assert.equal(keys[1], 'ent_rnv_x_ENTRADA_VEICULO_PROPRIO_n2', 'reentrada: sufixo pela contagem de entradas (nao pelo relogio)');
 });
 
-test('Fase 35 item 2c — erro fiscal (409 de direcao divergente) dentro da operacao da garagem vira resposta HTTP, nao 500', () => {
+test('Fase 35 item 2c — erro fiscal (FiscalError) dentro de rota da garagem continua virando resposta HTTP, nao 500', () => {
   const server = fs.readFileSync(new URL('../../apps/api/src/server.ts', import.meta.url), 'utf8');
   assert.ok(/err instanceof RenaveDealerError \|\| err instanceof FiscalError/.test(server));
 });

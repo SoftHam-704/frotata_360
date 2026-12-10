@@ -29,7 +29,7 @@ import {
   type RenaveIntegratorProvider,
 } from './company-settings-pg.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
-import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
+import { rollbackToSavepointInTenant, withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 
 export type TaxRegime = 'SIMPLES_NACIONAL' | 'LUCRO_PRESUMIDO' | 'LUCRO_REAL' | 'MEI' | 'OUTRO';
 export type CredenciaStatus = 'NAO_INICIADO' | 'EM_ANALISE' | 'HABILITADO' | 'SUSPENSO';
@@ -604,7 +604,8 @@ export async function loadOperationalCountsPg(
       } catch {
         if (saved) {
           try {
-            await client.query('ROLLBACK TO SAVEPOINT opt_counts');
+            // volta + set_config de novo: sem isso o Pgpool manda as contagens seguintes ao standby (RLS = 0 em silencio)
+            await rollbackToSavepointInTenant(client, 'opt_counts', empresaId);
           } catch {
             // transacao ja inutilizavel: o chamador seguira com o valor padrao informativo
           }

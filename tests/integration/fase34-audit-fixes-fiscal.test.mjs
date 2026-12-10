@@ -145,16 +145,17 @@ test('Fase 34 (item 2, PG simulado): chave repetida no POST nao emite nenhuma es
   assert.ok(!sqls.some((t) => /^\s*UPDATE/.test(t)), 'nenhum UPDATE');
 });
 
-test('Fase 34 (item 2): adaptador da garagem com direcao diferente da do documento existente = 409 sem ligar (PG e local)', async () => {
+test('Fase 34 (item 2): adaptador da garagem com direcao diferente da do documento existente NAO liga e devolve o conflito, sem lancar (PG); local: nucleo recusa o vinculo', async () => {
   const k = key('55', 6003);
   const sqls = [];
   const client = { query: async (text) => {
     sqls.push(text);
-    if (/^SELECT direction/.test(text)) return { rows: [{ direction: 'SAIDA' }] };
+    if (/^SELECT id, direction/.test(text)) return { rows: [{ id: 'fdoc_exist', direction: 'SAIDA' }] };
     return { rows: [] };
   } };
-  await assert.rejects(recordGarageDocumentTx(client, 7, { accessKey: k, direction: 'ENTRADA', actor: 'u', vehicleId: 'veh_1', operationId: 'op_1' }),
-    (e) => e instanceof FiscalError && e.statusCode === 409);
+  // mudanca de spec (B1, decisao da direcao): direcao divergente nao bloqueia mais a operacao da garagem (antes: FiscalError 409)
+  const res = await recordGarageDocumentTx(client, 7, { accessKey: k, direction: 'ENTRADA', actor: 'u', vehicleId: 'veh_1', operationId: 'op_1' });
+  assert.deepEqual(res, { linked: false, conflict: { documentId: 'fdoc_exist', existingDirection: 'SAIDA' } });
   assert.ok(!sqls.some((t) => /^\s*UPDATE/.test(t)), 'nao ligou');
   assert.ok(sqls.includes('RELEASE SAVEPOINT fiscal_declared_doc'), 'savepoint liberado, sem log de falha');
   // local: mesma regra no repositorio do nucleo
@@ -245,7 +246,7 @@ test('Fase 34 (item 5): RECEBIDA_NAO_AUTORIZADA e promovida pelo nfeProc autoriz
   assert.equal((await call(repo, 'POST', '/api/v1/fiscal/documents/import-xml', { files: [{ name: 'a.xml', xml: nfeXml(k2, { withProt: false }) }] })).body.resultados[0].erro.codigo, 'CHAVE_REPETIDA');
 });
 
-test('Fase 34 (item 5, PG simulado): promocao so atualiza status e protocolo e so INSERE o novo XML (nunca DELETE/UPDATE em fiscal_document_xml)', async () => {
+test('Fase 34 (item 5, PG simulado): promocao atualiza so campos nao-identidade (linha travada) e so INSERE o novo XML (nunca DELETE/UPDATE em fiscal_document_xml)', async () => {
   const sqls = [];
   const pool = { connect: async () => ({ release() {}, query: async (text, p = []) => {
     sqls.push({ text, p });
@@ -262,8 +263,13 @@ test('Fase 34 (item 5, PG simulado): promocao so atualiza status e protocolo e s
   assert.equal(res.created, false);
   const upd = sqls.filter((s) => /^UPDATE frotas\.fiscal_documents/.test(s.text));
   assert.equal(upd.length, 1);
-  assert.match(upd[0].text, /SET authorization_protocol = \$3, status = \$4 WHERE/);
-  assert.doesNotMatch(upd[0].text, /access_key|direction|origin|created_/);
+  // spec da re-auditoria (A4): atualiza os campos nao-identidade lidos do XML autorizado, com a linha travada antes
+  for (const c of ['total_value_cents', 'issued_at', 'issuer_name', 'recipient_document', 'recipient_name', 'doc_series', 'doc_number', 'authorization_protocol', 'status']) {
+    assert.match(upd[0].text, new RegExp(`${c} = \\$\\d+`), c);
+  }
+  assert.doesNotMatch(upd[0].text, /access_key|key_|direction|origin|created_|issuer_document/);
+  const lock = sqls.findIndex((s) => /FOR UPDATE OF d/.test(s.text));
+  assert.ok(lock >= 0 && lock < sqls.findIndex((s) => /^UPDATE frotas\.fiscal_documents/.test(s.text)), 'FOR UPDATE antes do UPDATE');
   assert.ok(sqls.some((s) => /^INSERT INTO frotas\.fiscal_document_xml/.test(s.text)));
   assert.ok(!sqls.some((s) => /(UPDATE|DELETE FROM) frotas\.fiscal_document_xml/.test(s.text)));
 });
