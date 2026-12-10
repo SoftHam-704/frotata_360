@@ -518,8 +518,8 @@ export function CompanySettingsView({
       </header>
 
       {!isAdmin && (
-        <div className="flex items-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+        <div className="flex items-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
           <span>
             Seu perfil é <strong>{userRole}</strong>. Esta tela está em modo leitura: somente{' '}
             <strong>ADMIN</strong> altera cadastro, certificado e nicho.
@@ -527,14 +527,14 @@ export function CompanySettingsView({
         </div>
       )}
       {error && (
-        <div className="flex items-center gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+        <div className="flex items-center gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-800 dark:text-red-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-500 dark:text-red-400" />
           <span>{error}</span>
         </div>
       )}
       {feedback && (
-        <div className="flex items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+        <div className="flex items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           <span>{feedback}</span>
         </div>
       )}

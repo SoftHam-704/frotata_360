@@ -1057,14 +1057,14 @@ export default function App() {
             </div>
           )}
           {showCompleteProfileBanner && companySettings?.readiness && (
-            <div className="mb-4 rounded-xl px-4 py-3 glass-surface border border-amber-500/35 bg-amber-500/10 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="mb-4 rounded-xl px-4 py-3 glass-surface border border-amber-500/40 bg-amber-500/12 text-xs flex flex-wrap items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="font-bold text-amber-200">
+                <p className="font-bold text-amber-900 dark:text-amber-200">
                   Complete o cadastro da empresa ({companySettings.readiness.readyCount}/
                   {companySettings.readiness.totalCount} itens prontos ·{' '}
                   {companySettings.readiness.scorePct}%)
                 </p>
-                <p className="text-[11px] text-amber-100/80 mt-0.5 truncate">
+                <p className="text-[11px] text-amber-800/90 dark:text-amber-100/80 mt-0.5 truncate">
                   Pendências:{' '}
                   {pendingReadinessItems
                     .slice(0, 2)
@@ -1086,7 +1086,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setDismissedProfileBanner(true)}
-                  className="h-8 px-2.5 rounded-lg text-[11px] text-amber-200/80 hover:text-white cursor-pointer transition-colors"
+                  className="h-8 px-2.5 rounded-lg text-[11px] text-amber-800 hover:text-amber-950 dark:text-amber-200/80 dark:hover:text-white cursor-pointer transition-colors"
                 >
                   Lembrar depois
                 </button>

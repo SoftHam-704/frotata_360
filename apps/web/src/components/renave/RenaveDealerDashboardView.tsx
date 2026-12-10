@@ -377,7 +377,7 @@ export function RenaveDealerDashboardView({
       )}
 
       {/* 2. EXECUTIVE HERO BENTO STAGE */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
         {/* LEFT FOCAL HERO CARD — Capital no Pátio & Estoque + PetrolAtmosphere + Spline */}
         <motion.article
           ref={heroCardRef}
@@ -390,7 +390,7 @@ export function RenaveDealerDashboardView({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
-          className="relative lg:col-span-6 rounded-2xl glass-surface border border-[#68ACBF]/25 p-5 sm:p-6 overflow-hidden flex flex-col justify-between min-h-[340px]"
+          className="relative xl:col-span-6 min-w-0 rounded-2xl glass-surface border border-[#68ACBF]/25 p-5 sm:p-6 overflow-hidden flex flex-col justify-between min-h-[340px]"
         >
           <PetrolAtmosphere />
           <ReticleMark className="top-3 right-3 opacity-35" />
@@ -463,9 +463,10 @@ export function RenaveDealerDashboardView({
         </motion.article>
 
         {/* RIGHT STACK (6 cols): Gauge Saúde & Giro da Loja + 2 Mini-Cards Comerciais */}
-        <div className="lg:col-span-6 flex flex-col gap-4">
-          <div className="rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 flex flex-col sm:flex-row items-center gap-5">
-            <CockpitArcGauge score={metrics.healthScore} subtitle={gaugeSubtitle} />
+        <div className="xl:col-span-6 min-w-0 flex flex-col gap-4">
+          <div className="@container rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 min-w-0 overflow-hidden">
+            <div className="flex flex-col @[460px]:flex-row items-center gap-5 min-w-0">
+              <CockpitArcGauge score={metrics.healthScore} subtitle={gaugeSubtitle} />
             <div className="flex-1 w-full min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">
@@ -506,21 +507,22 @@ export function RenaveDealerDashboardView({
                 ))}
               </div>
             </div>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 flex-1 min-w-0">
             <button
               type="button"
               onClick={() =>
                 setStateFilter((f) => (f === 'ESTOQUE_VINCULADO' ? 'all' : 'ESTOQUE_VINCULADO'))
               }
-              className="rounded-2xl glass-surface border border-red-500/25 hover:border-red-500/50 p-5 text-left transition cursor-pointer flex flex-col justify-between"
+              className="min-w-0 overflow-hidden rounded-2xl glass-surface border border-red-500/25 hover:border-red-500/50 p-5 text-left transition cursor-pointer flex flex-col justify-between"
             >
               <div>
                 <p className="text-xs font-medium text-[var(--text-muted)]">
                   Atenção no Pátio · Pendência Doc.
                 </p>
-                <p className="mt-2 font-data text-2xl sm:text-3xl font-bold text-red-400 tabular-nums">
+                <p className="mt-2 font-data text-2xl xl:text-[26px] 2xl:text-3xl font-bold text-red-400 tabular-nums">
                   {fmtBrl(metrics.linkedValCents)}
                 </p>
               </div>
@@ -534,13 +536,13 @@ export function RenaveDealerDashboardView({
               </div>
             </button>
 
-            <div className="rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 flex flex-col justify-between">
+            <div className="min-w-0 overflow-hidden rounded-2xl glass-surface border border-[var(--border-subtle)] p-5 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-[var(--text-muted)]">
+                  <p className="text-xs font-medium text-[var(--text-muted)] truncate">
                     Vendas & Pós-Venda (Transferência)
                   </p>
-                  <span className="font-data text-[10px] font-bold text-emerald-400">
+                  <span className="font-data text-[10px] font-bold text-emerald-400 shrink-0 whitespace-nowrap">
                     RENAVE Auto
                   </span>
                 </div>
@@ -577,8 +579,8 @@ export function RenaveDealerDashboardView({
       </section>
 
       {/* 3. PÁTIO & VITRINE DA LOJA + COMPOSIÇÃO DONUT & RENAVE AUTOMÁTICO */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-8 rounded-2xl glass-surface border border-[var(--border-subtle)] p-5">
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+        <div className="xl:col-span-8 min-w-0 overflow-hidden rounded-2xl glass-surface border border-[var(--border-subtle)] p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[var(--text-primary)]">
@@ -659,7 +661,7 @@ export function RenaveDealerDashboardView({
                 return (
                   <div
                     key={v.id}
-                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[#68ACBF]/45 p-3.5 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 hover:border-[#68ACBF]/45 p-3.5 transition flex flex-col md:flex-row md:items-center justify-between gap-3 min-w-0"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
                       <MercosulPlate plate={v.plate} />
@@ -752,8 +754,8 @@ export function RenaveDealerDashboardView({
         </div>
 
         {/* RIGHT COLUMN (4 cols): Composição do Pátio + RENAVE Automático Compacto */}
-        <div className="lg:col-span-4 flex flex-col gap-4">
-          <div className="rounded-2xl glass-surface border border-[var(--border-subtle)] p-5">
+        <div className="xl:col-span-4 min-w-0 flex flex-col gap-4">
+          <div className="min-w-0 overflow-hidden rounded-2xl glass-surface border border-[var(--border-subtle)] p-5">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">Composição do Pátio</h3>
             <p className="text-[11px] text-[var(--text-muted)]">
               Distribuição financeira do estoque por situação comercial
