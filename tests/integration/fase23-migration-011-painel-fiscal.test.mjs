@@ -331,9 +331,10 @@ test('Fase 23 (War Game v4 G2) — Migration 011 painel da garagem + documento f
 
   await t.test('T9: executor de migrations (status so le, expect-pending, rehearse, SSL)', async () => {
     const list = listOrderedMigrations(MIGRATIONS_DIR);
-    const last = list[list.length - 1];
-    assert.equal(last.version, '011');
+    const last = list.find((m) => m.version === '011');
+    assert.ok(last, 'migration 011 presente na lista ordenada');
     assert.equal(last.downFile, DOWN_FILE);
+    assert.ok(list.indexOf(last) >= 0 && list.every((m, i) => i === 0 || list[i - 1].version <= m.version), 'ordem crescente');
 
     const writeRe = /^(CREATE|ALTER|DO|INSERT|DELETE|UPDATE|BEGIN)/i;
     for (const mode of ['status', 'dry-run']) {
