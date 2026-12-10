@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   BellRing,
   CalendarClock,
+  FileCheck2,
   FileWarning,
   Gauge,
   LayoutDashboard,
@@ -41,6 +42,7 @@ import { CompanySettingsView, type SettingsTab } from './components/CompanySetti
 import { RenaveDealerDashboardView } from './components/renave/RenaveDealerDashboardView';
 import { RenaveDealerOperationsView } from './components/renave/RenaveDealerOperationsView';
 import { GarageNfeFiscalView } from './components/renave/GarageNfeFiscalView';
+import { FiscalView } from './components/fiscal/FiscalView';
 import {
   RepOneSidebar,
   SIDEBAR_CATEGORY_ICONS,
@@ -104,6 +106,7 @@ type ActiveView =
   | 'dealer-people'
   | 'dealer-renave-book'
   | 'dealer-nfe-fiscal'
+  | 'fiscal'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -142,12 +145,13 @@ function resolveEnabledModulesFromState(
   settings: CompanySettingsApiRecord | null,
   fallbackProfile?: BusinessProfile,
 ): Set<string> {
+  // FISCAL serve a todos os nichos (a API o habilita sempre): entra mesmo se a lista salva for anterior a ele
   if (settings?.enabledModules && settings.enabledModules.length > 0) {
-    return new Set(settings.enabledModules);
+    return new Set([...settings.enabledModules, 'FISCAL']);
   }
   const prof = settings?.businessProfile ?? fallbackProfile ?? 'FROTA';
   if (prof === 'GARAGEM_RENAVE') {
-    return new Set(['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE']);
+    return new Set(['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE', 'FISCAL']);
   }
   if (prof === 'HIBRIDO') {
     return new Set([
@@ -157,9 +161,10 @@ function resolveEnabledModulesFromState(
       'FLEET_CRUDS',
       'FLEET_DEMOBILIZATION',
       'SYSTEM_COMPLIANCE',
+      'FISCAL',
     ]);
   }
-  return new Set(['FLEET_EXECUTIVE', 'FLEET_CRUDS', 'FLEET_DEMOBILIZATION', 'SYSTEM_COMPLIANCE']);
+  return new Set(['FLEET_EXECUTIVE', 'FLEET_CRUDS', 'FLEET_DEMOBILIZATION', 'SYSTEM_COMPLIANCE', 'FISCAL']);
 }
 
 function resolveHomeViewFromState(
@@ -530,6 +535,7 @@ export default function App() {
     'dealer-people': 'Garagem · Clientes & Parceiros',
     'dealer-renave-book': 'Documentação · RENAVE & Livro Art. 330',
     'dealer-nfe-fiscal': 'Documentação · Fiscal NF-e 55 & Conciliação',
+    'fiscal': 'Fiscal · Documentos, Regras & Conciliação',
     'design-system': 'Design System Oficial',
   };
 
@@ -595,6 +601,7 @@ export default function App() {
     'dealer-people': 'Clientes',
     'dealer-renave-book': 'RENAVE & Art. 330',
     'dealer-nfe-fiscal': 'Fiscal NF-e',
+    'fiscal': 'Fiscal',
     'design-system': 'Design System',
   };
 
@@ -710,6 +717,19 @@ export default function App() {
     ],
   };
 
+  const fiscalCategory: SidebarCategoryDef = {
+    label: 'Fiscal',
+    tone: 'amber',
+    icon: SIDEBAR_CATEGORY_ICONS.cadastros,
+    items: [
+      {
+        id: 'fiscal',
+        label: 'Fiscal',
+        caption: 'Documentos · Regras · Conciliação',
+      },
+    ],
+  };
+
   const filteredSystemNavItems = systemNavItems.filter(
     (item) =>
       item.id !== 'demobilization' ||
@@ -750,6 +770,7 @@ export default function App() {
           },
         ]
       : []),
+    ...(enabledModules.has('FISCAL') ? [fiscalCategory] : []),
     {
       label: 'Sistema & Compliance',
       tone: 'emerald',
@@ -774,6 +795,7 @@ export default function App() {
     'dealer-people': <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
     'dealer-renave-book': <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />,
     'dealer-nfe-fiscal': <FileWarning className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'fiscal': <FileCheck2 className="w-4 h-4 shrink-0" aria-hidden="true" />,
   };
 
   const renderNavGroup = (heading: string, items: SidebarNavItem[]) => (
@@ -1364,6 +1386,14 @@ export default function App() {
                   authToken={session.accessToken}
                   companySettings={companySettings}
                   onNavigate={(target) => openViewTab(target)}
+                />
+              )}
+
+              {tabId === 'fiscal' && (
+                <FiscalView
+                  authToken={session.accessToken}
+                  userRole={session.user.role}
+                  companyName={companyDisplayName}
                 />
               )}
 

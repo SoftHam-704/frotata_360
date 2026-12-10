@@ -1694,3 +1694,281 @@ export function fetchRenaveElectronicBookApi(authToken: string) {
     '/api/v1/renave-dealer/electronic-book',
   );
 }
+
+// ---------------------------------------------------------------------------
+// Fiscal (G7): documentos, matriz do contador e conciliacao. Rotas /api/v1/fiscal/.
+// Nunca guarda nem registra o conteudo de XML: ele so passa pelo corpo da requisicao.
+// ---------------------------------------------------------------------------
+export class FiscalApiError extends Error {
+  readonly status: number;
+  readonly body: Record<string, unknown>;
+  constructor(status: number, message: string, body: Record<string, unknown> = {}) {
+    super(message);
+    this.name = 'FiscalApiError';
+    this.status = status;
+    this.body = body;
+  }
+}
+
+export type FiscalDirectionApi = 'ENTRADA' | 'SAIDA';
+export type FiscalRuleStatusApi = 'RASCUNHO' | 'APROVADA' | 'REVOGADA';
+
+export interface FiscalDocumentApi {
+  id: string;
+  accessKey: string;
+  model: string | null;
+  direction: FiscalDirectionApi;
+  operationType: string | null;
+  status: string | null;
+  origin: 'DIGITADA' | 'XML_IMPORTADO';
+  issuerDocument: string | null;
+  issuerName: string | null;
+  recipientDocument: string | null;
+  recipientName: string | null;
+  series: number | null;
+  number: number | null;
+  issuedAt: string | null;
+  totalValueCents: number | null;
+  authorizationProtocol: string | null;
+  linkedAssetId: string | null;
+  linkedOperationId: string | null;
+  assetKind: string | null;
+  assetId: string | null;
+  hasXml: boolean;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FiscalFindingApi {
+  codigo?: string;
+  severidade?: string;
+  mensagem?: string;
+}
+
+export interface FiscalPagedApi<T> {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  items: T[];
+  degradado?: boolean;
+  aviso?: string;
+}
+
+export interface FiscalDocumentCreatedApi {
+  documento: FiscalDocumentApi;
+  modelo?: unknown;
+  alertas: FiscalFindingApi[];
+  avisos: string[];
+  dv?: unknown;
+}
+
+export interface FiscalImportFileResultApi {
+  arquivo: string | null;
+  sucesso: boolean;
+  enriquecido?: boolean;
+  documento?: FiscalDocumentApi | null;
+  alertas?: FiscalFindingApi[];
+  aviso?: string;
+  erro?: { codigo: string; mensagem: string };
+  leitura?: { modelo?: string; autorizada?: boolean; extracaoParcial?: boolean; avisos?: string[] };
+  autenticidadeSefazConsultada?: boolean;
+  mensagemAutenticidade?: string;
+}
+
+export interface FiscalImportResponseApi {
+  resumo: { recebidos: number; importados: number; recusados: number };
+  resultados: FiscalImportFileResultApi[];
+  autenticidadeSefazConsultada: boolean;
+  limites?: { maxArquivos: number; maxBytesPorArquivo: number; maxBytesCorpo: number };
+}
+
+export interface FiscalRuleApi {
+  id: string;
+  operationType: string;
+  originUf: string;
+  destinationUf: string;
+  taxRegime: string;
+  counterpartyType: string;
+  cfop: string | null;
+  icmsCst: string | null;
+  icmsCsosn: string | null;
+  notes: string | null;
+  version: number;
+  previousRuleId: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+  status: FiscalRuleStatusApi;
+  accountantName: string | null;
+  accountantRegistration: string | null;
+  approvedAt: string | null;
+  revokedAt: string | null;
+  revocationReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Campos digitados pelo contador: nenhum valor padrao vem do cliente. */
+export interface FiscalRuleInputApi {
+  operationType: string;
+  originUf: string;
+  destinationUf: string;
+  taxRegime: string;
+  counterpartyType: string;
+  cfop: string | null;
+  icmsCst: string | null;
+  icmsCsosn: string | null;
+  notes: string | null;
+  validFrom: string | null;
+  validTo: string | null;
+}
+
+export interface FiscalResolveResponseApi {
+  semRegraAprovada: boolean;
+  regra?: FiscalRuleApi;
+  mensagem?: string;
+  degradado?: boolean;
+}
+
+export interface FiscalReconciliationDivergenceApi {
+  tipo: string;
+  severidade: string;
+  vias: string[];
+  mensagem: string;
+  valores?: Array<{ via: string; valor: string | number | null; unidade?: string }>;
+}
+
+export interface FiscalReconciliationApi {
+  geradoEm: string;
+  resumo: { total: number; conciliado: number; divergente: number; semDado: number };
+  viasComparadas: Array<{ campo: string; vias: string[]; simulado: boolean; ocorrencias: number }>;
+  viasSemDado: Array<{ via: string; campo: string | null; motivo: string; ocorrencias: number }>;
+  alertas: Array<{ codigo?: string; severidade?: string; mensagem?: string }>;
+  resultados: Array<{
+    factId: string;
+    status: string;
+    assetLabel?: string | null;
+    operationId?: string | null;
+    assetId?: string | null;
+    divergencias: FiscalReconciliationDivergenceApi[];
+  }>;
+  pagina?: { page: number; pageSize: number; totalOperacoes: number; truncado: boolean };
+  truncado?: boolean;
+  aviso: string | null;
+}
+
+async function fiscalRequest<T>(authToken: string, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${authToken}`,
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    const msg = typeof data.error === 'string' ? data.error : `Erro na operacao fiscal (${res.status})`;
+    throw new FiscalApiError(res.status, msg, data);
+  }
+  return data as T;
+}
+
+export function fetchFiscalDocumentsApi(
+  authToken: string,
+  filters: { model?: string; direction?: string; page?: number; pageSize?: number } = {},
+) {
+  const qs = new URLSearchParams();
+  if (filters.model) qs.set('model', filters.model);
+  if (filters.direction) qs.set('direction', filters.direction);
+  qs.set('page', String(filters.page ?? 1));
+  qs.set('pageSize', String(filters.pageSize ?? 25));
+  return fiscalRequest<FiscalPagedApi<FiscalDocumentApi>>(authToken, `/api/v1/fiscal/documents?${qs.toString()}`);
+}
+
+export function createFiscalDocumentApi(
+  authToken: string,
+  payload: { accessKey: string; direction: FiscalDirectionApi; assetKind?: string; assetId?: string },
+) {
+  return fiscalRequest<FiscalDocumentCreatedApi>(authToken, '/api/v1/fiscal/documents', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** O conteudo do XML so existe aqui, em memoria, durante o envio. */
+export function importFiscalXmlApi(authToken: string, files: Array<{ name: string; xml: string }>) {
+  return fiscalRequest<FiscalImportResponseApi>(authToken, '/api/v1/fiscal/documents/import-xml', {
+    method: 'POST',
+    body: JSON.stringify({ files }),
+  });
+}
+
+export function fetchFiscalRulesApi(
+  authToken: string,
+  filters: { status?: FiscalRuleStatusApi; page?: number; pageSize?: number } = {},
+) {
+  const qs = new URLSearchParams();
+  if (filters.status) qs.set('status', filters.status);
+  qs.set('page', String(filters.page ?? 1));
+  qs.set('pageSize', String(filters.pageSize ?? 50));
+  return fiscalRequest<FiscalPagedApi<FiscalRuleApi>>(authToken, `/api/v1/fiscal/rules?${qs.toString()}`);
+}
+
+export function createFiscalRuleApi(authToken: string, payload: FiscalRuleInputApi) {
+  return fiscalRequest<FiscalRuleApi>(authToken, '/api/v1/fiscal/rules', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateFiscalRuleApi(authToken: string, ruleId: string, payload: FiscalRuleInputApi) {
+  return fiscalRequest<FiscalRuleApi>(authToken, `/api/v1/fiscal/rules/${encodeURIComponent(ruleId)}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function approveFiscalRuleApi(
+  authToken: string,
+  ruleId: string,
+  payload: { accountantName: string; accountantRegistration: string; validFrom: string },
+) {
+  return fiscalRequest<FiscalRuleApi>(authToken, `/api/v1/fiscal/rules/${encodeURIComponent(ruleId)}/approve`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function revokeFiscalRuleApi(authToken: string, ruleId: string, payload: { reason: string }) {
+  return fiscalRequest<FiscalRuleApi>(authToken, `/api/v1/fiscal/rules/${encodeURIComponent(ruleId)}/revoke`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function newVersionFiscalRuleApi(authToken: string, ruleId: string, payload: Partial<FiscalRuleInputApi> = {}) {
+  return fiscalRequest<FiscalRuleApi>(authToken, `/api/v1/fiscal/rules/${encodeURIComponent(ruleId)}/new-version`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function resolveFiscalRuleApi(
+  authToken: string,
+  q: { operation: string; originUf: string; destUf: string; regime: string; counterparty: string },
+) {
+  const qs = new URLSearchParams({
+    operation: q.operation,
+    originUf: q.originUf,
+    destUf: q.destUf,
+    regime: q.regime,
+    counterparty: q.counterparty,
+  });
+  return fiscalRequest<FiscalResolveResponseApi>(authToken, `/api/v1/fiscal/rules/resolve?${qs.toString()}`);
+}
+
+export function fetchFiscalReconciliationApi(authToken: string, page = 1) {
+  return fiscalRequest<FiscalReconciliationApi>(authToken, `/api/v1/fiscal/reconciliation?page=${page}`);
+}
