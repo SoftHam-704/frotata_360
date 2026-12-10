@@ -46,6 +46,7 @@ BEGIN
     EXECUTE $q$
       SELECT count(*) FROM frotas.renave_stock_vehicles
        WHERE (stock_entry_at IS NOT NULL AND stock_entry_at_source IS DISTINCT FROM 'DERIVADA')
+          OR (ready_for_sale_at IS NOT NULL AND ready_for_sale_at_source IS DISTINCT FROM 'DERIVADA')
           OR ready_for_sale_at IS NOT NULL
           OR (sold_at IS NOT NULL AND sold_at_source IS DISTINCT FROM 'DERIVADA')
           OR listed_price_cents IS NOT NULL
