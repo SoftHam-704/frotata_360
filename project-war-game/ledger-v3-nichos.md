@@ -53,7 +53,7 @@ A opção (a) é sempre a recomendada.
 | B-V3-08 | Finalidade de `subjectCnpjOverride` no envio do certificado | Pode permitir vincular certificado de outro CNPJ (achado A-13) | N4 | O campo é resquício de teste e será recusado fora do modo local | Alto | Esse campo tem uso legítimo em produção? |
 | B-V3-09 | O trabalho não commitado compila e passa nos testes? | A D-22 commita esse estado como versão boa | N0 | **RESOLVIDO na N0 (2026-12-09):** `tsc --noEmit` = 0 erros; `vite build` = 0 erros (`index-C5f5e606.js`, 848.71 kB); `npm run test` = **89/89** passando (incluindo `fase15` e `fase16`). | Resolvido | Resolvido |
 | B-V3-10 | Logotipo por empresa | Pedido comum em cadastro de empresa. Não há armazenamento de arquivos definido | Fora do escopo | Não entra nesta entrega | Baixo | Entra agora ou depois? Se agora, onde os arquivos ficam? |
-| B-V3-11 | Faixa de identificadores das empresas de demonstração | Evitar colisão com identificadores reais do porteiro | N6 | Faixa alta reservada, a combinar | Médio | Qual faixa de `empresa_id` está livre para demonstração? |
+| B-V3-11 | Faixa de identificadores das empresas de demonstração | Evitar colisão com identificadores reais do porteiro | N6 | **Definida na N6:** faixa alta reservada `9001..9003` (`demo-niches-catalog.ts` + `seed-demo-niches.mjs` com `--cleanup`) | Baixo | Confirmar se `9001..9003` segue livre no porteiro |
 | B-V3-12 | Padrão de cadastro de empresa já existente em outro produto da casa | Evitar reconstruir o que RepOne ou QuickCash já têm (Constituição, art. 5 e 9) | N5 | Não há componente pronto reaproveitável; usa-se `CrudFormSection` | Baixo | Existe uma tela de cadastro de empresa de referência na casa que este formulário deva seguir? |
 
 ---
@@ -70,10 +70,10 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v3.md](RELATORIO-GERENTE
 | A-04 | `fase15` e `fase16` fora do `pnpm test` | **Resolvido na N0** (`package.json`) |
 | A-05 | Nenhum teste em PostgreSQL real | Parcial na N2 (estação Windows sem Docker/Postgres local; runner + `pg_class` RLS+FORCE verificados na N0 em `renave`) |
 | A-06 | Sem executor nem reversão de migrations | **Resolvido na N2** (`scripts/run-migrations.mjs` + `010...down.sql` + `fase18`) |
-| A-07 | `onboard-tenant.mjs` quebrado | N6 |
+| A-07 | `onboard-tenant.mjs` quebrado | **Resolvido na N6** (`scripts/onboard-tenant.mjs` exige `--uf`, valida CNPJ/CNAE/nicho, nunca escreve em `salesmasters_master`, exige `--confirm-apply`, cria `deve_trocar_senha=TRUE` + `fase21`) |
 | A-08 | Erro de leitura vira `FROTA` | **Resolvido na N1** (`getCompanySettingsPg` propaga erro + `fase17`) |
 | A-09 | CNAE e UF com duas fontes | **Resolvido na N4** (`company-profile-service.ts` sincroniza `dealer_cnae_principal` e `dealer_uf` com `legal_entities`) |
-| A-10 | Um único inquilino de demonstração | N6 |
+| A-10 | Um único inquilino de demonstração | **Resolvido na N6** (catálogo de 3 empresas demo `9001..9003` em `demo-niches-catalog.ts` + `scripts/seed-demo-niches.mjs` com `--cleanup` + `fase21`) |
 | A-11 | Protocolos RENAVE simulados sem aviso | **Resolvido na N5** (selo `RENAVE · Homologação (Simulado)` em `RenaveDealerDashboardView.tsx`, `GarageStockCrud.tsx` e `GarageOperationsViews.tsx`) |
 | A-12 | Testes de frontend por texto | Convivência; ver armadilha 7 do war game |
 | A-13 | `subjectCnpjOverride` | **Resolvido na N4** (bloqueado fora de `NODE_ENV=test` + validação `CNPJ_MISMATCH` em `certificate-vault.ts`) |

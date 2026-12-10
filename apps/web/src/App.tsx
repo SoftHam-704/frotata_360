@@ -205,6 +205,7 @@ export default function App() {
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [irisOpen, setIrisOpen] = useState(false);
+  const [dismissedProfileBanner, setDismissedProfileBanner] = useState(false);
 
   const reloadAll = useCallback(async (token: string) => {
     setLoadingOverview(true);
@@ -321,6 +322,7 @@ export default function App() {
       // ignore
     }
     setSession(nextSession);
+    setDismissedProfileBanner(false);
     const nextHome = resolveHomeViewFromState(null, nextSession.user.businessProfile);
     setOpenTabs([nextHome]);
     setActiveView(nextHome);
@@ -334,6 +336,7 @@ export default function App() {
     }
     setIrisOpen(false);
     setMobileMenuOpen(false);
+    setDismissedProfileBanner(false);
     setSession(null);
     setOpenTabs(['control-tower']);
   };
@@ -823,6 +826,19 @@ export default function App() {
     </div>
   );
 
+  const pendingReadinessItems = (companySettings?.readiness?.items ?? []).filter(
+    (item) => item.status !== 'ok',
+  );
+  const showCompleteProfileBanner =
+    session.user.role.toUpperCase() === 'ADMIN' &&
+    !dismissedProfileBanner &&
+    activeView !== 'company-settings' &&
+    Boolean(
+      companySettings?.readiness &&
+        !companySettings.readiness.isReady &&
+        pendingReadinessItems.length > 0,
+    );
+
   const renderSidebarContent = () => (
     <div className="flex flex-col h-full justify-between overflow-y-auto">
       <div>
@@ -1038,6 +1054,43 @@ export default function App() {
               >
                 Fechar
               </button>
+            </div>
+          )}
+          {showCompleteProfileBanner && companySettings?.readiness && (
+            <div className="mb-4 rounded-xl px-4 py-3 glass-surface border border-amber-500/35 bg-amber-500/10 text-xs flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-bold text-amber-200">
+                  Complete o cadastro da empresa ({companySettings.readiness.readyCount}/
+                  {companySettings.readiness.totalCount} itens prontos ·{' '}
+                  {companySettings.readiness.scorePct}%)
+                </p>
+                <p className="text-[11px] text-amber-100/80 mt-0.5 truncate">
+                  Pendências:{' '}
+                  {pendingReadinessItems
+                    .slice(0, 2)
+                    .map((item) => item.label)
+                    .join(', ')}
+                  {pendingReadinessItems.length > 2
+                    ? ` (+${pendingReadinessItems.length - 2})`
+                    : ''}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openViewTab('company-settings')}
+                  className="h-8 px-3 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] font-bold text-[11px] cursor-pointer transition-colors"
+                >
+                  Completar cadastro
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedProfileBanner(true)}
+                  className="h-8 px-2.5 rounded-lg text-[11px] text-amber-200/80 hover:text-white cursor-pointer transition-colors"
+                >
+                  Lembrar depois
+                </button>
+              </div>
             </div>
           )}
           {effectiveTabs.map((tabId) => (
