@@ -1050,6 +1050,12 @@ Preparação:
 
 **2. Ensaio** (com "pode"; não grava nada): `node scripts/run-migrations.mjs --rehearse --confirm-apply --expect-pending 011`. O resultado esperado é `"committed": false` sem erro.
 
+**Avisos operacionais (revisao do revisor).**
+- (a) A 011 toma ACCESS EXCLUSIVE em `renave_stock_vehicles` e depois em `renave_operations_queue` (ordem inversa da rota de entrada, que toca a fila e depois o veiculo): risco de impasse (deadlock) com trafego. Ensaio e aplicacao em horario de pouco movimento; o `lock_timeout` de 10 s aborta sem alterar nada.
+- (b) `DB_SSL=true` usa `rejectUnauthorized:false` (nao valida o certificado). Pendencia Q6.
+- (c) Roteiro de ensaio em transacao com SAVEPOINTs, depois ROLLBACK: (1) inserir regra ja APROVADA em `fiscal_rule_matrix` (deve falhar); (2) inserir RASCUNHO e aprova-lo; (3) alterar o CFOP da aprovada (deve falhar); (4) revogar; (5) gravar data (`sold_at`, `stock_entry_at`, `ready_for_sale_at`) sem origem (deve falhar); (6) trocar `access_key` de documento fiscal (deve falhar). Cada passo dentro de `SAVEPOINT` + `ROLLBACK TO`.
+- (d) Saida do ensaio/aplicacao: os `RAISE NOTICE` por empresa (documentos esperados/encontrados, datas atualizadas) saem em stderr com prefixo `[NOTICE]`. Se alguma das 5 tabelas novas ja existir, a 011 aborta com `M011 abortada`.
+
 **3. Aplicação:** `node scripts/run-migrations.mjs --up --confirm-apply --expect-pending 011`. A saída esperada é `{"mode":"up","roleName":"...","executed":["011_frotas_painel_fiscal.sql"]}`. Se der erro, a transação inteira volta e nada muda; ler a mensagem `M011 ...`.
 
 **4. Pós-aplicação** (somente leitura; o `webadmin` vê tudo, um papel sem BYPASSRLS precisa de `set_config` por empresa):

@@ -111,9 +111,9 @@ test('Fase 18 (War Game v3 N2) — Migration 010 aditiva, reversao e executor ve
   await t.test('T3: Executor versionado (D-23) ordena migrations, bloqueia frotas_app e exige --confirm-apply', async () => {
     const list = listOrderedMigrations(MIGRATIONS_DIR);
     assert.ok(list.length >= 10);
-    assert.equal(list[list.length - 1].version, '010');
-    assert.equal(list[list.length - 1].downFile, '010_frotas_company_profile_niches.down.sql');
-    assert.equal(list[list.length - 1].checksumSha256.length, 64);
+    const m010 = list.find((m) => m.version === '010');
+    assert.equal(m010.downFile, '010_frotas_company_profile_niches.down.sql');
+    assert.equal(m010.checksumSha256.length, 64);
 
     // Bloqueia papel frotas_app
     const appRolePool = createMockMigrationPool({ roleName: 'frotas_app' });

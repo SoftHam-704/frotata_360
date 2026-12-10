@@ -60,7 +60,7 @@ A opção (a) é sempre a recomendada.
 | B-V4-14 | Expectativa criada pela tela de demonstração | Se já foi mostrada a clientes, retirar itens na G1 exige comunicação | G1 | Não foi mostrada fora da casa | Médio | A tela fiscal ou o painel já foram apresentados a algum cliente? **RESPONDIDA pela direção (2026-12-10): o sistema nunca foi apresentado a ninguém.** A G1 não exige comunicação a clientes |
 | B-V4-15 | Origem da aptidão | Hoje é declaração. Rede de vistoria, DETRAN ou integradora podem fornecer o dado | G1 | Declaração manual com origem, autor e data (D-29) | Baixo | Há previsão de fonte automática? |
 | B-V4-16 | Leitor de XML | O Node não traz um. A regra do v3 veda dependência nova sem decisão | G6 | Uma biblioteca de leitura de XML, com entidades externas desligadas, aprovada junto com a D-32 | Médio | Aprova uma dependência para ler XML? A alternativa é extração própria, mais frágil |
-| B-V4-17 | Tamanho e retenção do XML no banco | Cinco anos de XML por loja | G2 | Limite por arquivo e estimativa de volume na especificação da G2 | Baixo | Volume esperado de notas por loja por mês? |
+| B-V4-17 | Tamanho e retenção do XML no banco | Cinco anos de XML por loja | G2 | **PROPOSTA (G2, pendente de confirmação da direção):** limite de 1 MiB por arquivo (restrição `chk_fdx_size` na 011; a SEFAZ limita a mensagem de envio a 500 KB). Estimativa: 20 KB × 100 notas/mês × 60 meses ≈ 120 MB por loja antes da compressão TOAST | Baixo | Confirma 1 MiB e o volume de 100 notas por loja por mês? |
 
 ---
 

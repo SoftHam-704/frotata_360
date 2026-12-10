@@ -45,8 +45,28 @@ function extractVersionNumber(raw) {
   return m ? m[1] : s;
 }
 
+export function buildPoolSslOption(env = process.env) {
+  return env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false;
+}
+
+// Leitura pura do registro de migrations; tabela ausente (42P01) = nada aplicado.
+export async function readAppliedMigrations(client) {
+  try {
+    const res = await client.query(
+      'SELECT version, filename, checksum_sha256, applied_at FROM public.schema_migrations ORDER BY version ASC',
+    );
+    return res.rows ?? [];
+  } catch (err) {
+    if (err && err.code === '42P01') return [];
+    throw err;
+  }
+}
+
 export async function ensureMigrationsTable(client) {
-  await client.query(`
+  // CREATE TABLE IF NOT EXISTS exige CREATE em public mesmo com a tabela ja existente
+  const regRes = await client.query(`SELECT to_regclass('public.schema_migrations') AS reg`);
+  if (!regRes.rows?.[0]?.reg) {
+    await client.query(`
     CREATE TABLE IF NOT EXISTS public.schema_migrations (
       version TEXT PRIMARY KEY,
       filename TEXT,
@@ -55,6 +75,7 @@ export async function ensureMigrationsTable(client) {
       applied_by TEXT NOT NULL DEFAULT current_user
     )
   `);
+  }
   await client.query(`
     DO $$
     BEGIN
@@ -72,12 +93,22 @@ export async function ensureMigrationsTable(client) {
   `);
 }
 
+// Se o proprio ROLLBACK falhar, o erro original e o que importa: nao o esconder.
+async function rollbackQuietly(client) {
+  try {
+    await client.query('ROLLBACK');
+  } catch (rollbackErr) {
+    console.error('[ROLLBACK FALHOU] ' + (rollbackErr?.message ?? rollbackErr));
+  }
+}
+
 export async function runMigrationsPlan({
   pool,
   migrationsDir = DEFAULT_MIGRATIONS_DIR,
   mode = 'status',
   targetVersion = null,
   confirmApply = false,
+  expectPending = null,
 }) {
   const migrations = listOrderedMigrations(migrationsDir);
   const client = await pool.connect();
@@ -91,20 +122,22 @@ export async function runMigrationsPlan({
       );
     }
 
-    await ensureMigrationsTable(client);
-    const appliedRes = await client.query(
-      'SELECT version, filename, checksum_sha256, applied_at FROM public.schema_migrations ORDER BY version ASC',
-    );
-    const appliedSet = new Set(
-      (appliedRes.rows ?? []).map((r) => extractVersionNumber(r.version)),
-    );
+    const readOnly = mode === 'status' || mode === 'dry-run';
+    if (!readOnly) {
+      if (!confirmApply) {
+        throw new Error('Operacao bloqueada por seguranca: informe --confirm-apply para alterar o banco.');
+      }
+      if (mode === 'up' || mode === 'down') await ensureMigrationsTable(client);
+    }
+    const appliedRows = await readAppliedMigrations(client);
+    const appliedSet = new Set(appliedRows.map((r) => extractVersionNumber(r.version)));
     const pending = migrations.filter((m) => !appliedSet.has(m.version));
 
-    if (mode === 'status' || mode === 'dry-run') {
+    if (readOnly) {
       return {
         mode,
         roleName,
-        applied: appliedRes.rows ?? [],
+        applied: appliedRows,
         pending: pending.map((m) => ({
           version: m.version,
           filename: m.filename,
@@ -114,12 +147,35 @@ export async function runMigrationsPlan({
       };
     }
 
-    if (!confirmApply) {
-      throw new Error('Operacao bloqueada por seguranca: informe --confirm-apply para alterar o banco.');
+    if ((mode === 'up' || mode === 'rehearse') && Array.isArray(expectPending)) {
+      const found = pending.map((m) => m.version);
+      const expected = expectPending.map((v) => String(v).padStart(3, '0'));
+      if (found.length !== expected.length || found.some((v, i) => v !== expected[i])) {
+        throw new Error(
+          `Pendentes divergentes: esperado [${expected.join(', ')}], encontrado [${found.join(', ')}]. Nada foi aplicado.`,
+        );
+      }
+    }
+
+    if (mode === 'rehearse') {
+      if (pending.length !== 1 || !Array.isArray(expectPending)) {
+        throw new Error('Ensaio exige exatamente 1 migration pendente e --expect-pending.');
+      }
+      const m = pending[0];
+      const sql = fs.readFileSync(m.fullPath, 'utf8');
+      if (typeof client.on === 'function') client.on('notice', (n) => console.error('[NOTICE] ' + n.message));
+      await client.query('BEGIN');
+      try {
+        await client.query(sql);
+      } finally {
+        await rollbackQuietly(client);
+      }
+      return { mode, roleName, rehearsed: m.filename, committed: false };
     }
 
     if (mode === 'up') {
       const executed = [];
+      if (typeof client.on === 'function') client.on('notice', (n) => console.error('[NOTICE] ' + n.message));
       for (const m of pending) {
         const sql = fs.readFileSync(m.fullPath, 'utf8');
         await client.query('BEGIN');
@@ -134,7 +190,7 @@ export async function runMigrationsPlan({
           await client.query('COMMIT');
           executed.push(m.filename);
         } catch (err) {
-          await client.query('ROLLBACK');
+          await rollbackQuietly(client);
           throw err;
         }
       }
@@ -156,7 +212,7 @@ export async function runMigrationsPlan({
         await client.query('DELETE FROM public.schema_migrations WHERE version = $1', [target.version]);
         await client.query('COMMIT');
       } catch (err) {
-        await client.query('ROLLBACK');
+        await rollbackQuietly(client);
         throw err;
       }
       return { mode, roleName, reverted: target.downFile, version: target.version };
@@ -176,8 +232,18 @@ async function runCli() {
       ? 'down'
       : args.includes('--dry-run')
         ? 'dry-run'
-        : 'status';
+        : args.includes('--rehearse')
+          ? 'rehearse'
+          : 'status';
   const confirmApply = args.includes('--confirm-apply');
+  const expIdx = args.indexOf('--expect-pending');
+  const expectPending = expIdx >= 0 && args[expIdx + 1]
+    ? args[expIdx + 1].split(',').map((v) => v.trim()).filter(Boolean)
+    : null;
+  if ((mode === 'up' || mode === 'rehearse') && !expectPending) {
+    console.error('--up e --rehearse exigem --expect-pending <versoes> (ex.: --expect-pending 011).');
+    process.exit(1);
+  }
   const downIdx = args.indexOf('--down');
   const targetVersion = downIdx >= 0 ? args[downIdx + 1] ?? null : null;
 
@@ -194,7 +260,7 @@ async function runCli() {
   const { Pool } = await import('pg');
   let pool;
   if (connStr) {
-    pool = new Pool({ connectionString: connStr, ssl: false });
+    pool = new Pool({ connectionString: connStr, ssl: buildPoolSslOption() });
   } else if (process.env.DB_HOST && process.env.DB_USER && process.env.DB_PASSWORD) {
     pool = new Pool({
       host: process.env.DB_HOST,
@@ -202,7 +268,7 @@ async function runCli() {
       database: process.env.DB_NAME || 'renave',
       user: process.env.DB_USER,
       password: process.env.DB_PASSWORD,
-      ssl: false,
+      ssl: buildPoolSslOption(),
     });
   } else {
     console.error(
@@ -211,7 +277,7 @@ async function runCli() {
     process.exit(1);
   }
   try {
-    const out = await runMigrationsPlan({ pool, mode, targetVersion, confirmApply });
+    const out = await runMigrationsPlan({ pool, mode, targetVersion, confirmApply, expectPending });
     console.log(JSON.stringify(out, null, 2));
   } finally {
     await pool.end();
