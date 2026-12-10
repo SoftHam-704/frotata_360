@@ -205,6 +205,25 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
     }
   };
 
+  /** D-29 / A-18: a aptidao nunca e declarada por clique unico; a origem da informacao e obrigatoria. */
+  const askAptitudeSource = (): string => {
+    const options = [
+      'Declaração do operador',
+      'Documento apresentado',
+      'Vistoria da loja',
+      'Outra',
+    ];
+    const answer = window.prompt(
+      ['Declarar aptidão: origem da informação (digite o número):', ...options.map((o, i) => `${i + 1} - ${o}`)].join(
+        String.fromCharCode(10),
+      ),
+      '',
+    );
+    const picked = options[Number(answer) - 1];
+    if (!picked) throw new Error('Informe a origem da informação de aptidão para declarar a aptidão.');
+    return picked;
+  };
+
   const runQuickAction = async (fn: () => Promise<string>) => {
     setBusyAction(true);
     try {
@@ -437,11 +456,12 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                   await runRenaveAptitudeApi(authToken, row.id, {
                     hasOpenDebts: false,
                     hasActiveGravame: false,
+                    aptitudeSource: askAptitudeSource(),
                   });
                   return `Aptidão limpa (APTO) registrada para ${row.plate}.`;
                 })
               }
-              title="Consultar aptidão prévia (Art. 11)"
+              title="Declarar aptidão prévia (Art. 11)"
               className="h-8 px-2 rounded-lg bg-[#033744] hover:bg-[#047C94] text-[#68ACBF] hover:text-white border border-[#68ACBF]/30 font-data text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               Aptidão
@@ -532,6 +552,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                           await runRenaveAptitudeApi(authToken, editingVehicle.id, {
                             hasOpenDebts: false,
                             hasActiveGravame: false,
+                            aptitudeSource: askAptitudeSource(),
                           });
                           return `Aptidão limpa (APTO) registrada para ${editingVehicle.plate}.`;
                         })
@@ -539,7 +560,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                       className="h-9 px-3.5 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Consultar Aptidão (Art. 11)
+                      Declarar Aptidão (Art. 11)
                     </button>
                     {onNavigate && (
                       <button

@@ -85,12 +85,12 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v4.md](RELATORIO-GERENTE
 | A-15 | Gráfico de histórico fabricado | G1 (D-26) — **resolvido na G1 (2026-12-10)** |
 | A-16 | Seletor de período decorativo | G1; volta funcional na G5 — **resolvido na G1 (2026-12-10)** |
 | A-17 | Nota de saúde premia loja vazia; checklist com itens sempre verdes | G1 (D-27) — **resolvido na G1 (2026-12-10)** |
-| A-18 | Aptidão em um clique, sem consulta | G1 (D-29) — **resolvido na G1 (2026-12-10)** |
+| A-18 | Aptidão em um clique, sem consulta | G1 (D-29) — **parcial na G4 (2026-12-10)**: API exige origem, autor do token e data do servidor, grava nas colunas de aptidão da 011 (sem padrão APTO); clique da UI pede a origem por caixa de seleção provisória; ficha de aptidão completa na G5/G7 |
 | A-19 | "RENAVE Integrado · Regular" com protocolos simulados | G1 — **resolvido na G1 (2026-12-10)** |
 | A-20 | Margem bruta sem período rotulada como líquida; "giro" sem cálculo | G1; cálculo real na G4 e G5 — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
 | A-21 | Rosca mistura custo e preço de venda | G1 — **resolvido na G1 (2026-12-10)** |
-| A-22 | Lista de pessoas enviada ao painel | G4 |
-| A-23 | Livro do art. 330 cortado em 100 operações | G4 |
+| A-22 | Lista de pessoas enviada ao painel | G4 — **painel novo (/panel) sem pessoas; PENDENTE**: /overview ainda traz people porque GaragePeopleCrud.tsx e GarageOperationsViews.tsx dependem dele; retirar na G5 junto com a migração dessas telas |
+| A-23 | Livro do art. 330 cortado em 100 operações | G4 — API nova completa; rota antiga (`/electronic-book`) corrigida na G4-fix (2026-12-10): /book, /book/export e /electronic-book devolvem todas as operações, consulta sem LIMIT |
 | A-24 | Duas fontes de prontidão | G4 |
 | A-25 | Regras fiscais pré-aprovadas; aprovação sem gravação | G1 (retira); G6 e G7 (constrói) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
 | A-26 | "XSD 4.00 OK" e "Pronto MeuDFe" por clique | G1 — **resolvido na G1 (2026-12-10)** |
@@ -115,3 +115,5 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v4.md](RELATORIO-GERENTE
 | v3 | 2026-12-09 | Cadastro da empresa e catálogo de nichos; executado de N0 a N7 | Seletor do v2 avaliado como vago |
 | v4 | 2026-12-10 | Painel da garagem e módulo de NF-e; D-25 a D-36 abertas | Pedido da direção de análise do painel, dos cards e das regras de NF-e; a análise encontrou conteúdo fabricado nas duas telas |
 | v4 (G3) | 2026-12-10 | G3 domínio puro entregue (5 módulos em `packages/shared-domain/src/`); B-V4-05 segue provisório | Execução da fase G3; relatório em `outputs/fases/G3.md` |
+| v4 (G4) | 2026-12-10 | G4 API do painel entregue (renave-dealer-panel.ts); B2 (filtro local PENDING/QUEUED/SENT) corrigido para PENDENTE/ENVIADA; A-18 parcial, A-22 pendente, A-23 resolvido; "retido" = ESTOQUE_VINCULADO segue provisório | Execução da fase G4; relatório em outputs/fases/G4.md |
+| v4 (G4-fix) | 2026-12-10 | Correções do parecer do revisor: Livro completo na rota antiga, B2 no PG (PENDENTE/ENVIADA), aptidão com booleanos obrigatórios e origens declarativas, datas estritas, custo de compra 0 = sem dado, 153 testes verdes. Capital parado: **pendente de decisão da direção — parâmetro próprio exige migration 012** (hoje `precisaConfigurar: true`) | Execução da G4-fix; relatório em outputs/fases/G4.md |

@@ -125,7 +125,7 @@ test('Fase 16 (Bloco 1 RENAVE): Guarda 403 para FROTA e ciclo completo PE (Usado
     await fetch(`${baseUrl}/api/v1/renave-dealer/vehicles/${veh.id}/aptitude`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ hasOpenDebts: true }),
+      body: JSON.stringify({ hasOpenDebts: true, hasActiveGravame: false, aptitudeSource: 'Declaracao do vendedor' }),
     });
     const blockedEntry = await fetch(`${baseUrl}/api/v1/renave-dealer/vehicles/${veh.id}/entry`, {
       method: 'POST',
@@ -144,7 +144,7 @@ test('Fase 16 (Bloco 1 RENAVE): Guarda 403 para FROTA e ciclo completo PE (Usado
     await fetch(`${baseUrl}/api/v1/renave-dealer/vehicles/${veh.id}/aptitude`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ hasOpenDebts: false, hasActiveGravame: false }),
+      body: JSON.stringify({ hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria da loja' }),
     });
     const entryRes = await fetch(`${baseUrl}/api/v1/renave-dealer/vehicles/${veh.id}/entry`, {
       method: 'POST',

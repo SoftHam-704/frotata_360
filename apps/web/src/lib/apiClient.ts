@@ -1444,7 +1444,7 @@ export function createRenaveStockVehicleApi(
 export function runRenaveAptitudeApi(
   authToken: string,
   vehicleId: string,
-  payload: { hasOpenDebts?: boolean; hasActiveGravame?: boolean; notes?: string },
+  payload: { hasOpenDebts?: boolean; hasActiveGravame?: boolean; notes?: string; aptitudeSource: string },
 ) {
   return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; operation: RenaveOperationApi }>(
     authToken,

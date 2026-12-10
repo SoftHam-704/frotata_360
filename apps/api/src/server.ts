@@ -143,10 +143,12 @@ import {
   upsertUfFeeConfigPg,
   type RenaveUfFeeConfig,
 } from './infra/renave-dealer-pg.ts';
+import { createInMemoryPanelSettingsStore, handleRenaveDealerPanelRoute } from './infra/renave-dealer-panel.ts';
 
 const fallbackCompanySettings = new Map<string, CompanySettingsRecord>();
 const fallbackCompanyProfiles = new LocalCompanyProfileStore();
 const fallbackRenaveDealer = createInMemoryRenaveDealerService();
+const fallbackPanelSettings = createInMemoryPanelSettingsStore();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -649,7 +651,7 @@ export function createFrotasServer(
                   {
                     garageVehicles: localDealerOv.vehicles.length,
                     pendingRenaveOps: localDealerOv.operations.filter((o) =>
-                      ['PENDING', 'QUEUED', 'SENT'].includes(o.status),
+                      ['PENDENTE', 'ENVIADA'].includes(o.status),
                     ).length,
                     fleetVehicles: store.listVehicles(tenantId).length,
                     fleetDrivers: store.listDrivers(tenantId).length,
@@ -693,7 +695,7 @@ export function createFrotasServer(
               {
                 garageVehicles: localDealerOv.vehicles.length,
                 pendingRenaveOps: localDealerOv.operations.filter((o) =>
-                  ['PENDING', 'QUEUED', 'SENT'].includes(o.status),
+                  ['PENDENTE', 'ENVIADA'].includes(o.status),
                 ).length,
                 fleetVehicles: store.listVehicles(tenantId).length,
                 fleetFines: store.listFines(tenantId).length,
@@ -748,7 +750,7 @@ export function createFrotasServer(
               {
                 garageVehicles: localDealerOv.vehicles.length,
                 pendingRenaveOps: localDealerOv.operations.filter((o) =>
-                  ['PENDING', 'QUEUED', 'SENT'].includes(o.status),
+                  ['PENDENTE', 'ENVIADA'].includes(o.status),
                 ).length,
                 fleetVehicles: store.listVehicles(tenantId).length,
                 fleetDrivers: store.listDrivers(tenantId).length,
@@ -784,6 +786,20 @@ export function createFrotasServer(
           const appPool = options?.authPools?.appPool;
 
           try {
+            // G4: painel, Livro art. 330 completo, parametros e preco anunciado (modulo proprio)
+            const panelHandled = await handleRenaveDealerPanelRoute({
+              method,
+              pathname,
+              query: parsedUrl.searchParams,
+              actor: { id: auth.sub, role: auth.role },
+              tenantId,
+              pg: usePg ? { pool: appPool!, empresaId: pgEmpresaId! } : null,
+              local: { dealer: fallbackRenaveDealer, settings: fallbackPanelSettings },
+              readiness: activeSettings.readiness,
+              readBody: () => readJsonBody<Record<string, unknown>>(req),
+              send: (status, body) => sendJson(res, status, body),
+            });
+            if (panelHandled) return;
             if (method === 'GET' && pathname === '/api/v1/renave-dealer/overview') {
               const ov = usePg
                 ? await getRenaveDealerOverviewPg(appPool!, pgEmpresaId!)
@@ -848,6 +864,7 @@ export function createFrotasServer(
                 hasOpenDebts?: boolean;
                 hasActiveGravame?: boolean;
                 notes?: string;
+                aptitudeSource?: string;
               }>(req);
               const result = usePg
                 ? await runAptitudeCheckPg(appPool!, pgEmpresaId!, auth.sub, aptMatch[1], body)
@@ -867,6 +884,8 @@ export function createFrotasServer(
                 nfeEntryKey?: string | null;
                 sellerSignedAt?: string | null;
                 idempotencyKey?: string;
+                stockEntryAt?: string | null;
+                readyForSaleAt?: string | null;
               }>(req);
               const result = usePg
                 ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, entryMatch[1], body)
@@ -885,6 +904,7 @@ export function createFrotasServer(
                 crvNumber?: string | null;
                 crvSecurityCode?: string | null;
                 idempotencyKey?: string;
+                soldAt?: string | null;
               }>(req);
               const result = usePg
                 ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, saleMatch[1], body)

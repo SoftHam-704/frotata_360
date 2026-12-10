@@ -575,39 +575,69 @@ export class LocalCompanyProfileStore {
   }
 }
 
-async function loadOperationalCountsPg(
+/**
+ * strict=true (padrao): usado onde a DECISAO depende do numero (previa e gravacao da troca de nicho, D-21):
+ * qualquer erro de consulta propaga (nunca vira zero em silencio, padrao A-08).
+ * strict=false: apenas leitura informativa no boot (/auth/me, prontidao): uma falha isolada de contagem
+ * nao derruba o login; a consulta e isolada por SAVEPOINT e o campo fica 0.
+ */
+export async function loadOperationalCountsPg(
   appPool: PgPoolLike,
   empresaId: number,
+  opts: { strict?: boolean } = {},
 ): Promise<TenantOperationalCounts> {
+  const strict = opts.strict !== false;
   return withTenantContext(appPool, empresaId, async (client) => {
-    const safeCount = async (sql: string): Promise<number> => {
+    // Contagens que alimentam a trava da D-21: erro NAO vira zero em silencio (padrao A-08).
+    // Sequenciais no mesmo cliente: uma falha nao contamina as demais por concorrencia.
+    const optional = async <T,>(fn: () => Promise<T>): Promise<T | null> => {
+      let saved = true;
       try {
-        const r = await client.query<{ c: number }>(sql);
-        return Number(r.rows?.[0]?.c ?? 0);
+        await client.query('SAVEPOINT opt_counts');
       } catch {
-        return 0;
+        saved = false;
+      }
+      try {
+        const out = await fn();
+        if (saved) await client.query('RELEASE SAVEPOINT opt_counts');
+        return out;
+      } catch {
+        if (saved) {
+          try {
+            await client.query('ROLLBACK TO SAVEPOINT opt_counts');
+          } catch {
+            // transacao ja inutilizavel: o chamador seguira com o valor padrao informativo
+          }
+        }
+        return null;
       }
     };
-
-    const [pendingRenaveOps, garageVehicles, fleetVehicles, fleetDrivers, fleetFines] =
-      await Promise.all([
-        safeCount(
-          `SELECT COUNT(*)::int AS c FROM frotas.renave_operations_queue WHERE status IN ('PENDING', 'QUEUED', 'SENT')`,
-        ),
-        safeCount(`SELECT COUNT(*)::int AS c FROM frotas.renave_stock_vehicles`),
-        safeCount(`SELECT COUNT(*)::int AS c FROM frotas.vehicles`),
-        safeCount(`SELECT COUNT(*)::int AS c FROM frotas.drivers`),
-        safeCount(`SELECT COUNT(*)::int AS c FROM frotas.fines`),
-      ]);
+    const count = async (sql: string): Promise<number> => {
+      if (strict) {
+        const r = await client.query<{ c: number }>(sql);
+        return Number(r.rows?.[0]?.c ?? 0);
+      }
+      const r = await optional(() => client.query<{ c: number }>(sql));
+      return Number(r?.rows?.[0]?.c ?? 0);
+    };
+    const pendingRenaveOps = await count(
+      `SELECT COUNT(*)::int AS c FROM frotas.renave_operations_queue WHERE status IN ('PENDENTE', 'ENVIADA')`,
+    );
+    const garageVehicles = await count(`SELECT COUNT(*)::int AS c FROM frotas.renave_stock_vehicles`);
+    const fleetVehicles = await count(`SELECT COUNT(*)::int AS c FROM frotas.vehicles`);
+    const fleetDrivers = await count(`SELECT COUNT(*)::int AS c FROM frotas.drivers`);
+    const fleetFines = await count(`SELECT COUNT(*)::int AS c FROM frotas.traffic_fines`);
 
     let certHasActive = false;
     let certIsExpired = false;
     let certDaysRemaining: number | null = null;
-    try {
-      const cRes = await client.query<{ valid_to: string; status: string }>(
-        `SELECT valid_to, status FROM frotas.certificates_a1 WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1`,
+    {
+      const cRes = await optional(() =>
+        client.query<{ valid_to: string; status: string }>(
+          `SELECT valid_to, status FROM frotas.certificates_a1 WHERE status = 'ACTIVE' ORDER BY created_at DESC LIMIT 1`,
+        ),
       );
-      if (cRes.rows?.[0]) {
+      if (cRes?.rows?.[0]) {
         const diffDays = Math.ceil(
           (new Date(cRes.rows[0].valid_to).getTime() - Date.now()) / (1000 * 60 * 60 * 24),
         );
@@ -615,18 +645,14 @@ async function loadOperationalCountsPg(
         certIsExpired = diffDays < 0;
         certDaysRemaining = diffDays;
       }
-    } catch {
-      // tabela opcional em mocks
     }
 
     let whatsappConnected = false;
-    try {
-      const wRes = await client.query<{ status: string }>(
-        `SELECT status FROM frotas.wpp_canal LIMIT 1`,
+    {
+      const wRes = await optional(() =>
+        client.query<{ status: string }>(`SELECT status FROM frotas.wpp_canal LIMIT 1`),
       );
-      whatsappConnected = String(wRes.rows?.[0]?.status ?? '').toUpperCase() === 'CONNECTED';
-    } catch {
-      // opcional
+      whatsappConnected = String(wRes?.rows?.[0]?.status ?? '').toUpperCase() === 'CONNECTED';
     }
 
     return {
@@ -649,7 +675,7 @@ export async function getFullCompanySettingsPg(
   defaults?: { cnpj?: string | null; legalName?: string | null },
 ): Promise<CompanySettingsFullRecord> {
   const base = await getCompanySettingsPg(appPool, empresaId);
-  const counts = await loadOperationalCountsPg(appPool, empresaId);
+  const counts = await loadOperationalCountsPg(appPool, empresaId, { strict: false });
 
   let activeNiches: MarketNicheId[] = nichesFromLegacyProfile(base.businessProfile).activeNiches;
   let primaryNiche: MarketNicheId = nichesFromLegacyProfile(base.businessProfile).primaryNiche;
