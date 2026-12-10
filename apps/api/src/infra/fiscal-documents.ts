@@ -174,11 +174,21 @@ type Combo = { operationType: string; originUf: string; destinationUf: string; t
 export interface RuleFields extends Combo { cfop: string | null; icmsCst: string | null; icmsCsosn: string | null; notes: string | null; validFrom: string | null; validTo: string | null }
 
 /** Resultado da gravacao: criado; ou chave ja existente (enriquecido = nota digitada completada pelo XML, sem mudar identidade). */
-export interface InsertResult { created: boolean; existingId: string | null; enriched: boolean; doc: FiscalDocument | null }
+export interface InsertResult {
+  created: boolean; existingId: string | null; enriched: boolean; doc: FiscalDocument | null;
+  /** XML autorizado completou nota recebida sem protocolo (so status/protocolo mudam; o XML novo e acrescentado). */
+  promoted?: boolean;
+  /** Chave ja existente com direcao diferente da pretendida: nada foi ligado. */
+  directionMismatch?: boolean;
+}
+export interface InsertOptions {
+  /** Completa o vinculo vazio de documento ja existente (nota declarada antes da operacao). Padrao true; o POST manual passa false. */
+  completeLinks?: boolean;
+}
 export interface FiscalRepo {
-  insertDocument(d: NewDocument, xml: { content: string; sha: string } | null): Promise<InsertResult>;
+  insertDocument(d: NewDocument, xml: { content: string; sha: string } | null, opts?: InsertOptions): Promise<InsertResult>;
   getDocument(id: string): Promise<FiscalDocument | null>;
-  listDocuments(f: { limit: number; offset: number; assetId: string | null; direction: string | null; model: string | null }): Promise<{ total: number; items: FiscalDocument[] }>;
+  listDocuments(f: { limit: number; offset: number; assetId: string | null; assetKind?: string | null; direction: string | null; model: string | null }): Promise<{ total: number; items: FiscalDocument[] }>;
   setLinks(id: string, links: { assetId: string | null; operationId: string | null }): Promise<FiscalDocument | null>;
   /** Documentos que casam com as sementes da pagina (operacao, chave ou bem), no maximo RECONCILIATION_MAX_DOCS; sem XML. */
   reconciliationDocuments(f: { operationIds: string[]; accessKeys: string[]; assetIds: string[] }): Promise<FiscalDocument[]>;
@@ -197,13 +207,21 @@ export interface FiscalRepo {
 
 const isUnique = (e: unknown) => (e as { code?: string })?.code === '23505';
 /** Teto por chamada da conciliacao: documentos casados e XML reparseados (a resposta declara `truncado`). */
-export const RECONCILIATION_MAX_DOCS = 500;
+export const RECONCILIATION_MAX_DOCS = 200;
 /** Fim de vigencia aberto, para comparar intervalos como texto AAAA-MM-DD. */
 const OPEN_END = '9999-12-31';
 const rangesOverlap = (aFrom: string | null, aTo: string | null, bFrom: string | null, bTo: string | null) =>
   (aFrom ?? '') <= (bTo ?? OPEN_END) && (bFrom ?? '') <= (aTo ?? OPEN_END);
 const CONFLICT_409 = 'Ja existe regra aprovada para esta combinacao com vigencia sobreposta. Crie uma nova versao a partir dela.';
 const WORM_ENTITY = 'fiscal_rule_matrix';
+const COMBO_CHANGED_409 = 'A combinacao (operacao, UFs, regime e contraparte) desta regra e diferente da regra anterior que ela substitui. Crie a nova versao a partir da regra anterior, sem trocar a combinacao.';
+/** Cede o event loop (parse de XML e sincrono: sem isto um lote ou uma conciliacao bloqueia o servidor inteiro). */
+const COMBO_LOCKED_422 = 'A nova versao herda a combinacao da regra anterior (operacao, UFs, regime e contraparte) e nao pode troca-la; para outra combinacao, crie uma regra nova.';
+const yieldLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+/** Nota recebida sem protocolo so e completada por XML autorizado da mesma chave e do mesmo emitente; autorizado nunca e sobrescrito. */
+const canPromote = (existingStatus: unknown, existingIssuer: unknown, d: Pick<NewDocument, 'origin' | 'status' | 'issuerDocument' | 'authorizationProtocol'>) =>
+  existingStatus === 'RECEBIDA_NAO_AUTORIZADA' && d.origin === 'XML_IMPORTADO' && d.status === 'AUTORIZADA' && Boolean(d.authorizationProtocol)
+  && Boolean(existingIssuer) && String(existingIssuer) === d.issuerDocument;
 
 export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalRepo {
   const tx = <T>(fn: (c: PgClientLike) => Promise<T>) => withTenantContext(pool, empresaId, fn);
@@ -212,7 +230,7 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
     return r.rows[0] ? ruleFromRow(r.rows[0] as Record<string, unknown>) : null;
   };
   return {
-    insertDocument: (d, xml) => tx(async (c) => {
+    insertDocument: (d, xml, opts) => tx(async (c) => {
       const id = newId('fdoc');
       const k = d.keyParts;
       const ins = await c.query(
@@ -226,7 +244,7 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
           d.totalValueCents, d.authorizationProtocol, d.linkedAssetId, d.linkedOperationId, d.assetKind, d.assetId, d.createdBy],
       );
       if (ins.rows.length === 0) {
-        const ex = await c.query(`SELECT d.id, d.origin, d.stock_vehicle_id, d.operation_id,
+        const ex = await c.query(`SELECT d.id, d.origin, d.stock_vehicle_id, d.operation_id, d.direction, d.status, d.issuer_document,
              EXISTS (SELECT 1 FROM frotas.fiscal_document_xml x WHERE x.empresa_id = d.empresa_id AND x.fiscal_document_id = d.id) AS has_xml
            FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.access_key = $2`, [empresaId, d.accessKey]);
         const row = ex.rows[0] as Record<string, unknown> | undefined;
@@ -244,10 +262,25 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
           const up = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2`, [empresaId, String(row.id)]);
           return { created: false, existingId: String(row.id), enriched: true, doc: docFromRow(up.rows[0] as Record<string, unknown>) };
         }
-        // nota declarada antes da operacao: completa o vinculo SEM mudar a identidade do documento
-        if (row && !row.stock_vehicle_id && !row.operation_id && (d.linkedAssetId || d.linkedOperationId) && d.origin === 'DIGITADA') {
+        // nota recebida sem protocolo completada pelo XML autorizado: so status/protocolo (fora da identidade); o XML novo e ACRESCENTADO (a tabela so aceita INSERT)
+        if (row && xml && canPromote(row.status, row.issuer_document, d)) {
+          await c.query(`UPDATE frotas.fiscal_documents SET authorization_protocol = $3, status = $4 WHERE empresa_id = $1 AND id = $2 AND status = 'RECEBIDA_NAO_AUTORIZADA'`,
+            [empresaId, String(row.id), d.authorizationProtocol, d.status]);
+          await c.query(
+            `INSERT INTO frotas.fiscal_document_xml (id, empresa_id, fiscal_document_id, xml_content, xml_sha256, imported_by_user_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+            [newId('fxml'), empresaId, String(row.id), xml.content, xml.sha, d.createdBy],
+          );
+          const up = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2`, [empresaId, String(row.id)]);
+          return { created: false, existingId: String(row.id), enriched: false, promoted: true, doc: docFromRow(up.rows[0] as Record<string, unknown>) };
+        }
+        // nota declarada antes da operacao: completa o vinculo vazio SEM mudar a identidade, e so se a direcao for a mesma; senao nada e escrito
+        const wantsLink = Boolean(row) && (opts?.completeLinks ?? true) && !row!.stock_vehicle_id && !row!.operation_id && Boolean(d.linkedAssetId || d.linkedOperationId) && d.origin === 'DIGITADA';
+        if (wantsLink && row!.direction && String(row!.direction) !== d.direction) {
+          return { created: false, existingId: String(row!.id), enriched: false, doc: null, directionMismatch: true };
+        }
+        if (wantsLink) {
           await c.query(`UPDATE frotas.fiscal_documents SET stock_vehicle_id = $3, operation_id = $4 WHERE empresa_id = $1 AND id = $2`,
-            [empresaId, String(row.id), d.linkedAssetId, d.linkedOperationId]);
+            [empresaId, String(row!.id), d.linkedAssetId, d.linkedOperationId]);
         }
         return { created: false, existingId: String(row?.id), enriched: false, doc: null };
       }
@@ -266,7 +299,9 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
     }),
     listDocuments: (f) => tx(async (c) => {
       const where = ['d.empresa_id = $1']; const p: unknown[] = [empresaId];
-      if (f.assetId) { p.push(f.assetId); where.push(`d.stock_vehicle_id = $${p.length}`); }
+      // assetId olha o vinculo legado e o generico; com assetKind, o par (kind, id) do generico
+      if (f.assetId && f.assetKind) { p.push(f.assetKind, f.assetId); where.push(`d.asset_kind = $${p.length - 1} AND d.asset_id = $${p.length}`); }
+      else if (f.assetId) { p.push(f.assetId); where.push(`(d.stock_vehicle_id = $${p.length} OR d.asset_id = $${p.length})`); }
       if (f.direction) { p.push(f.direction); where.push(`d.direction = $${p.length}`); }
       if (f.model) { p.push(f.model); where.push(`d.key_model = $${p.length}`); }
       const w = where.join(' AND ');
@@ -288,14 +323,16 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
       );
       return r.rows.map((x) => docFromRow(x as Record<string, unknown>));
     }),
-    chassisFor: (ids) => tx(async (c) => {
+    chassisFor: async (ids) => {
       if (!ids.length) return new Map<string, string>();
-      const r = await c.query(
-        `SELECT fiscal_document_id, xml_content FROM frotas.fiscal_document_xml WHERE empresa_id = $1 AND fiscal_document_id = ANY($2) LIMIT ${RECONCILIATION_MAX_DOCS}`,
+      const r = await tx((c) => c.query(
+        // o mais recente por ultimo: o XML autorizado que completou uma nota recebida prevalece no mapa
+        `SELECT fiscal_document_id, xml_content FROM frotas.fiscal_document_xml WHERE empresa_id = $1 AND fiscal_document_id = ANY($2) ORDER BY imported_at, id LIMIT ${RECONCILIATION_MAX_DOCS * 2}`,
         [empresaId, ids.slice(0, RECONCILIATION_MAX_DOCS)],
-      );
+      ));
+      // o parse (sincrono) roda FORA da transacao, cedendo o loop a cada XML
       return chassisMap((r.rows as Array<Record<string, unknown>>).map((x) => [String(x.fiscal_document_id), String(x.xml_content)] as [string, string]));
-    }),
+    },
     insertRule: (r) => tx(async (c) => {
       try {
         await c.query(
@@ -337,9 +374,14 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
       // a situacao e conferida DENTRO da transacao, com a linha travada
       const rule = await getRuleTx(c, id, true);
       if (!rule || rule.status !== 'RASCUNHO') throw new FiscalError(409, 'So rascunho pode ser aprovado.');
+      // serializa aprovacoes da MESMA combinacao do mesmo tenant: a checagem de choque abaixo so enxerga regras ja commitadas
+      await c.query('SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))',
+        [[empresaId, rule.operationType, rule.originUf, rule.destinationUf, rule.taxRegime, rule.counterpartyType].join('|')]);
       let closingPrevId: string | null = null;
       if (rule.previousRuleId) {
         const prev = await getRuleTx(c, rule.previousRuleId, true);
+        // a nova versao so substitui regra da MESMA combinacao: senao aprovar encerraria uma regra sem relacao
+        if (prev && !sameCombo(prev, rule)) throw new FiscalError(409, COMBO_CHANGED_409);
         if (prev && prev.status === 'APROVADA' && !prev.validTo) closingPrevId = prev.id;
       }
       // vigencia sobreposta com outra regra aprovada da mesma combinacao (exceto a anterior que esta sendo encerrada)
@@ -419,7 +461,7 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
   const byId = (id: string) => rules().find((r) => r.id === id) ?? null;
   const vigente = (r: FiscalRule, today: string) => r.status === 'APROVADA' && r.validFrom !== null && r.validFrom <= today && (!r.validTo || r.validTo >= today);
   return {
-    async insertDocument(d, xml) {
+    async insertDocument(d, xml, opts) {
       const ex = docs().find((x) => x.accessKey === d.accessKey);
       if (ex) {
         if (xml && d.origin === 'XML_IMPORTADO' && ex.origin === 'DIGITADA' && !withXml(ex).hasXml) {
@@ -428,9 +470,14 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
           list(store.xml, tenantId).push({ docId: ex.id, content: xml.content, sha: xml.sha });
           return { created: false, existingId: ex.id, enriched: true, doc: withXml(ex) };
         }
-        if (!ex.linkedAssetId && !ex.linkedOperationId && (d.linkedAssetId || d.linkedOperationId) && d.origin === 'DIGITADA') {
-          ex.linkedAssetId = d.linkedAssetId; ex.linkedOperationId = d.linkedOperationId;
+        if (xml && canPromote(ex.status, ex.issuerDocument, d)) {
+          Object.assign(ex, { authorizationProtocol: d.authorizationProtocol, status: d.status, updatedAt: nowIso() });
+          list(store.xml, tenantId).push({ docId: ex.id, content: xml.content, sha: xml.sha });
+          return { created: false, existingId: ex.id, enriched: false, promoted: true, doc: withXml(ex) };
         }
+        const wantsLink = (opts?.completeLinks ?? true) && !ex.linkedAssetId && !ex.linkedOperationId && Boolean(d.linkedAssetId || d.linkedOperationId) && d.origin === 'DIGITADA';
+        if (wantsLink && ex.direction !== d.direction) return { created: false, existingId: ex.id, enriched: false, doc: null, directionMismatch: true };
+        if (wantsLink) { ex.linkedAssetId = d.linkedAssetId; ex.linkedOperationId = d.linkedOperationId; }
         return { created: false, existingId: ex.id, enriched: false, doc: null };
       }
       const t = nowIso();
@@ -442,7 +489,7 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
     },
     async getDocument(id) { const d = docs().find((x) => x.id === id); return d ? withXml(d) : null; },
     async listDocuments(f) {
-      const all = docs().filter((d) => (!f.assetId || d.linkedAssetId === f.assetId) && (!f.direction || d.direction === f.direction) && (!f.model || d.model === f.model))
+      const all = docs().filter((d) => (!f.assetId || (f.assetKind ? d.assetKind === f.assetKind && d.assetId === f.assetId : d.linkedAssetId === f.assetId || d.assetId === f.assetId)) && (!f.direction || d.direction === f.direction) && (!f.model || d.model === f.model))
         .sort((a, b) => (a.createdAt !== b.createdAt ? (a.createdAt < b.createdAt ? 1 : -1) : a.id < b.id ? -1 : 1));
       return { total: all.length, items: all.slice(f.offset, f.offset + f.limit).map(withXml) };
     },
@@ -458,6 +505,7 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
     },
     async chassisFor(ids) {
       const want = new Set(ids.slice(0, RECONCILIATION_MAX_DOCS));
+      // ordem de insercao: o XML mais recente prevalece no mapa
       return chassisMap(list(store.xml, tenantId).filter((x) => want.has(x.docId)).map((x) => [x.docId, x.content] as [string, string]));
     },
     async insertRule(r) {
@@ -485,6 +533,7 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
     async approve(id, p) {
       const r = byId(id)!;
       const prev = r.previousRuleId ? byId(r.previousRuleId) : null;
+      if (prev && !sameCombo(prev, r)) throw new FiscalError(409, COMBO_CHANGED_409);
       const closingPrev = prev && prev.status === 'APROVADA' && !prev.validTo ? prev : null;
       if (rules().some((x) => x.id !== id && sameCombo(x, r) && x.status === 'APROVADA' && x.id !== closingPrev?.id && rangesOverlap(p.validFrom, r.validTo, x.validFrom, x.validTo))) {
         throw new FiscalError(409, CONFLICT_409);
@@ -511,9 +560,10 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
   };
 }
 
-function chassisMap(entries: Array<[string, string]>): Map<string, string> {
+async function chassisMap(entries: Array<[string, string]>): Promise<Map<string, string>> {
   const m = new Map<string, string>();
   for (const [id, xml] of entries) {
+    await yieldLoop();
     try { const c = readFiscalXml(xml).chassi; if (c) m.set(id, c); } catch { /* XML ja aceito na entrada; falha de leitura = sem dado */ }
   }
   return m;
@@ -521,7 +571,8 @@ function chassisMap(entries: Array<[string, string]>): Map<string, string> {
 
 /** Documento declarado so pela chave (usado pelo adaptador do nicho): ON CONFLICT DO NOTHING; completa vinculo vazio. */
 export async function insertDeclaredDocument(repo: FiscalRepo, input: { accessKey: string; direction: FiscalDirection; actor: string; assetId: string | null; operationId: string | null }): Promise<void> {
-  await repo.insertDocument(buildDigitada({ accessKey: digits(input.accessKey), direction: input.direction, operationType: null, actor: input.actor, assetId: input.assetId, operationId: input.operationId }), null);
+  const r = await repo.insertDocument(buildDigitada({ accessKey: digits(input.accessKey), direction: input.direction, operationType: null, actor: input.actor, assetId: input.assetId, operationId: input.operationId }), null);
+  if (r.directionMismatch) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada com outra direcao (entrada ou saida); o vinculo nao foi gravado.', { documentoExistenteId: r.existingId });
 }
 
 function keyPartsOf(key: string): NewDocument['keyParts'] {
@@ -704,17 +755,19 @@ async function importOneUnsafe(ctx: FiscalRouteContext, file: unknown) {
     recipientName: reading.destinatario?.nome ?? null, issuedAt: reading.emitidaEm, totalValueCents: reading.valorTotalCents, authorizationProtocol: reading.protocolo,
     linkedAssetId: null, linkedOperationId: null, assetKind: null, assetId: null, createdBy: ctx.actor.id, keyParts: keyPartsOf(reading.chave) };
   const saved = await ctx.repo.insertDocument(doc, { content: xml as string, sha: sha256Hex(xml as string) });
-  if (!saved.created && !saved.enriched) return fail(409, 'CHAVE_REPETIDA', 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId });
+  if (!saved.created && !saved.enriched && !saved.promoted) return fail(409, 'CHAVE_REPETIDA', 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId });
   const extraAvisos: string[] = [];
   if (saved.enriched && saved.doc && saved.doc.direction !== direction) extraAvisos.push(`A nota ja estava cadastrada como ${saved.doc.direction}; o XML indica ${direction}. A direcao cadastrada foi mantida.`);
   const { itens, avisos, autorizada, cStat, chassi, chassiOrigem, placa, renavam, chavesVinculadas, ufInicio, ufFim, placaTracao, extracaoParcial, remetente, tomador } = reading;
-  return { status: saved.enriched ? 200 : 201, body: {
-    arquivo: name, sucesso: true, enriquecido: saved.enriched, documento: saved.doc, alertas: findings,
+  const completed = saved.enriched || Boolean(saved.promoted);
+  return { status: completed ? 200 : 201, body: {
+    arquivo: name, sucesso: true, enriquecido: saved.enriched, ...(saved.promoted ? { promovido: true } : {}), documento: saved.doc, alertas: findings,
+    ...(saved.promoted ? { aviso: 'Nota que estava recebida sem protocolo: o XML autorizado completou o documento (situacao e protocolo atualizados; chave, origem e direcao nao mudam). O XML anterior foi mantido.' } : {}),
     ...(saved.enriched ? { aviso: 'Nota ja cadastrada pela chave: os dados do XML completaram o documento sem mudar sua identidade (chave, origem, direcao).' } : {}),
     leitura: { modelo: model, situacao: reading.situacao, autorizada, cStat, extracaoParcial, chassi, chassiOrigem, placa, renavam, itens, remetente, tomador,
       chavesVinculadas, ufInicio, ufFim, placaTracao, avisos: [...avisos, ...extraAvisos] },
     autenticidadeSefazConsultada: false, mensagemAutenticidade: reading.mensagemAutenticidade,
-    ...(autorizada || saved.enriched ? {} : { aviso: 'Recebido, nao autorizado: fica fora da conciliacao.' }) } };
+    ...(autorizada || completed ? {} : { aviso: 'Recebido, nao autorizado: fica fora da conciliacao.' }) } };
 }
 
 export async function handleFiscalRoute(ctx: FiscalRouteContext): Promise<boolean> {
@@ -745,7 +798,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     if (direction && direction !== 'ENTRADA' && direction !== 'SAIDA') throw new FiscalError(400, 'direction deve ser ENTRADA ou SAIDA.');
     const model = ctx.query.get('model');
     if (model && !FISCAL_DOCUMENT_MODELS[model]) throw new FiscalError(400, 'model deve ser um modelo fiscal conhecido (55, 57, 58...).');
-    send(200, paged(await repo.listDocuments({ limit: pageSize, offset, assetId: ctx.query.get('assetId'), direction, model }), page, pageSize));
+    send(200, paged(await repo.listDocuments({ limit: pageSize, offset, assetId: ctx.query.get('assetId'), assetKind: ctx.query.get('assetKind'), direction, model }), page, pageSize));
     return true;
   }
   const docMatch = /^documents\/([^/]+)$/.exec(route);
@@ -774,13 +827,15 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     // com assetKind, assetId e o id GENERICO (asset_id); sem assetKind, assetId segue sendo o vinculo legado do nicho (stock_vehicle_id)
     const legacyAssetId = generic ? null : f.assetId;
     if (legacyAssetId || f.operationId) {
-      if (!ctx.port) throw new FiscalError(422, 'Este nicho nao tem bens ou operacoes para vincular (vinculo generico depende da migration 012, B-V4-20).');
+      if (!ctx.port) throw new FiscalError(422, 'Este nicho nao tem bens ou operacoes para vincular.');
       avisos = (await ctx.port.validateLink({ assetId: legacyAssetId, operationId: f.operationId, direction })).avisos;
     }
+    if (generic && !ctx.port) throw new FiscalError(422, 'Vinculo de ativo ainda nao disponivel para este nicho.');
     if (generic && !(ctx.port?.assetExists && (await ctx.port.assetExists(generic.kind, generic.id)))) {
       throw new FiscalError(422, 'Ativo nao encontrado para esta empresa.');
     }
-    const saved = await repo.insertDocument(buildDigitada({ accessKey: key, direction, operationType: f.operationType, actor: ctx.actor.id, assetId: legacyAssetId, operationId: f.operationId, number, series, assetKind: generic?.kind ?? null, assetId2: generic?.id ?? null }), null);
+    // chave ja cadastrada = 409 SEM nenhuma escrita (nem vinculo): o POST manual nunca completa o vinculo de documento existente
+    const saved = await repo.insertDocument(buildDigitada({ accessKey: key, direction, operationType: f.operationType, actor: ctx.actor.id, assetId: legacyAssetId, operationId: f.operationId, number, series, assetKind: generic?.kind ?? null, assetId2: generic?.id ?? null }), null, { completeLinks: false });
     if (!saved.created) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada nesta empresa.', { documentoExistenteId: saved.existingId });
     send(201, { documento: saved.doc, modelo: reading.model, alertas: findings, avisos, dv: reading.dv });
     return true;
@@ -791,7 +846,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     const files = Array.isArray(body.files) ? body.files : null;
     if (!files || files.length < 1 || files.length > XML_MAX_FILES) throw new FiscalError(422, `Envie de 1 a ${XML_MAX_FILES} arquivos XML em "files" (ate ${XML_MAX_BYTES / 1_048_576} MiB cada e ${XML_MAX_BODY_BYTES / 1_048_576} MiB no total da requisicao).`, { limites: { maxArquivos: XML_MAX_FILES, maxBytesPorArquivo: XML_MAX_BYTES, maxBytesCorpo: XML_MAX_BODY_BYTES } });
     const results: Array<{ status: number; body: Record<string, unknown> }> = [];
-    for (const f of files) results.push(await importOne(ctx, f));
+    for (const f of files) { if (results.length) await yieldLoop(); results.push(await importOne(ctx, f)); }
     const ok = results.filter((r) => r.status === 201 || r.status === 200).length;
     send(ok === 0 ? results[0].status === 413 ? 413 : results.every((r) => r.status === results[0].status) ? results[0].status : 422 : 200, {
       resumo: { recebidos: results.length, importados: ok, recusados: results.length - ok },
@@ -810,7 +865,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     const operationId = 'operationId' in body ? str(body.operationId) : doc.linkedOperationId;
     let avisos: string[] = [];
     if (assetId || operationId) {
-      if (!ctx.port) throw new FiscalError(422, 'Este nicho nao tem bens ou operacoes para vincular (vinculo generico depende da migration 012, B-V4-20).');
+      if (!ctx.port) throw new FiscalError(422, 'Este nicho nao tem bens ou operacoes para vincular.');
       avisos = (await ctx.port.validateLink({ assetId, operationId, direction: doc.direction })).avisos;
     }
     send(200, { documento: await repo.setLinks(doc.id, { assetId, operationId }), avisos });
@@ -854,12 +909,17 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     if (!rule) throw new FiscalError(404, 'Regra nao encontrada.');
     if (!action) {
       if (rule.status !== 'RASCUNHO') throw new FiscalError(409, 'So rascunho pode ser editado. Regra aprovada e imutavel: crie uma nova versao.');
-      const r = await repo.updateDraft(id, parseRuleFields(body, rule));
+      const fields = parseRuleFields(body, rule);
+      // rascunho de nova versao herda a combinacao da regra anterior: nao pode troca-la (aprovar encerraria uma regra sem relacao)
+      if (rule.previousRuleId && !sameCombo(fields, rule)) throw new FiscalError(422, COMBO_LOCKED_422);
+      const r = await repo.updateDraft(id, fields);
       if (r === 'CONFLITO') throw new FiscalError(409, 'Ja existe regra para esta combinacao e versao.');
       send(200, r);
     } else if (action === 'new-version') {
       if (rule.status === 'RASCUNHO') throw new FiscalError(409, 'Esta regra ainda e rascunho: edite-a em vez de criar nova versao.');
       const f = parseRuleFields(body, { ...rule, validFrom: null, validTo: null });
+      // a nova versao herda a combinacao: so cfop, ICMS, observacoes e vigencia mudam
+      if (!sameCombo(f, rule)) throw new FiscalError(422, COMBO_LOCKED_422);
       const r = await repo.insertRule({ ...f, id: newId('frule'), version: (await repo.maxVersion(f)) + 1, previousRuleId: rule.id, actor: ctx.actor.id });
       if (r === 'CONFLITO') throw new FiscalError(409, 'Ja existe uma versao para esta combinacao.');
       send(201, r);
@@ -943,7 +1003,10 @@ export async function buildReconciliation(ctx: Pick<FiscalRouteContext, 'repo' |
     if (doc) used.add(doc.id);
     return doc;
   });
-  const withXmlIds = matched.filter((d): d is FiscalDocument => Boolean(d) && d!.status !== 'RECEBIDA_NAO_AUTORIZADA' && d!.hasXml).map((d) => d.id);
+  // o XML so e lido (e reparseado) onde o chassi lido pode ser comparado: ha documento autorizado com XML E alguma outra via do fato traz chassi
+  // (as vias do fato, exceto o documento, vem do contrato do dominio: o nome da terceira nao e citado aqui)
+  const hasOtherChassis = (s: ReconciliationSeed) => Object.entries(s.fact).some(([k, v]) => k !== 'document' && Boolean((v as { chassis?: unknown } | null)?.chassis));
+  const withXmlIds = matched.flatMap((d, i) => (d && d.status !== 'RECEBIDA_NAO_AUTORIZADA' && d.hasXml && hasOtherChassis(seeds[i]) ? [d.id] : []));
   const chassis = withXmlIds.length ? await ctx.repo.chassisFor(withXmlIds) : new Map<string, string>();
   const extra = new Map<string, Array<{ tipo: string; severidade: 'ERRO' | 'ALERTA'; vias: string[]; mensagem: string }>>();
   const facts: ReconciliationFact[] = seeds.map((s, i) => {

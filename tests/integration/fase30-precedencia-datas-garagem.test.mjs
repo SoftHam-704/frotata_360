@@ -58,11 +58,14 @@ test('Fase 30 item 1 — caminho real (servico local): derivada nunca derruba in
   svc.submitEntry(T, 'u1', v.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, stockEntryAt: '2026-05-01T10:00:00Z', readyForSaleAt: '2026-05-03T10:00:00Z' });
   assert.equal(v.stockEntryAtSource, 'INFORMADA');
   assert.equal(v.stockEntryAt, D1);
+  // Fase 35: entrada dupla em EM_ESTOQUE agora e 409; para exercitar a precedencia, volta o estado a pre-entrada (sem venda = mesmo ciclo)
+  v.stockState = 'APTIDAO_CONSULTADA';
   // nova entrada sem data (DERIVADA): nao derruba a informada
   svc.submitEntry(T, 'u1', v.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, idempotencyKey: 'ent2' });
   assert.equal(v.stockEntryAtSource, 'INFORMADA');
   assert.equal(v.stockEntryAt, D1);
   assert.equal(v.readyForSaleAtSource, 'INFORMADA');
+  v.stockState = 'APTIDAO_CONSULTADA';
   // nova data informada substitui
   svc.submitEntry(T, 'u1', v.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, idempotencyKey: 'ent3', stockEntryAt: '2026-05-02T10:00:00Z' });
   assert.equal(v.stockEntryAt, '2026-05-02T10:00:00.000Z');
@@ -74,6 +77,7 @@ test('Fase 30 item 1 — caminho real (servico local): derivada nunca derruba in
   svc.submitEntry(T, 'u1', w.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000 });
   assert.equal(w.stockEntryAtSource, 'DERIVADA');
   const firstDerived = w.stockEntryAt;
+  w.stockState = 'APTIDAO_CONSULTADA';
   svc.submitEntry(T, 'u1', w.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, idempotencyKey: 'e2' });
   assert.equal(w.stockEntryAt, firstDerived, 'DERIVADA nao oscila');
   svc.submitSaleExit(T, 'u1', w.id, { buyerPersonId: 'p1', saleValueCents: 2000, nfeExitNumber: '2', nfeExitKey: nfeKey(2) });

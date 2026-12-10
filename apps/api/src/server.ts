@@ -151,6 +151,7 @@ import {
   createInMemoryFiscalStore,
   createLocalFiscalRepo,
   createPgFiscalRepo,
+  FiscalError,
   handleFiscalRoute,
   insertDeclaredDocument,
   type FiscalNichePort,
@@ -240,10 +241,33 @@ async function readRawBody(req: IncomingMessage, limitBytes = DEFAULT_BODY_LIMIT
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** JSON invalido no corpo: erro tipado, respondido como 400 sem ecoar o conteudo recebido. */
+class InvalidJsonBodyError extends Error {
+  readonly statusCode = 400;
+  constructor() {
+    super('Corpo da requisicao nao e um JSON valido.');
+    this.name = 'InvalidJsonBodyError';
+  }
+}
+
 async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, limitBytes = DEFAULT_BODY_LIMIT_BYTES): Promise<T> {
   const raw = await readRawBody(req, limitBytes);
   if (!raw.trim()) return {} as T;
-  return JSON.parse(raw) as T;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new InvalidJsonBodyError();
+  }
+}
+
+/**
+ * IP do cliente atras do proxy: o nginx ACRESCENTA o IP real ao FINAL de X-Forwarded-For
+ * ($proxy_add_x_forwarded_for), entao o ULTIMO valor e o confiavel; o primeiro e forjavel pelo cliente.
+ */
+export function clientIpFromForwardedFor(header: string | string[] | undefined, fallback: string | undefined): string {
+  const raw = Array.isArray(header) ? header.join(',') : String(header ?? '');
+  const parts = raw.split(',').map((x) => x.trim()).filter(Boolean);
+  return parts[parts.length - 1] || fallback || '127.0.0.1';
 }
 
 function daysUntil(isoDate: string): number {
@@ -352,8 +376,7 @@ export function createFrotasServer(
             sendJson(res, 400, { error: 'Informe CNPJ, nome, sobrenome e senha.' });
             return;
           }
-          const forwarded = String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim();
-          const ipAddress = forwarded || req.socket.remoteAddress || '127.0.0.1';
+          const ipAddress = clientIpFromForwardedFor(req.headers['x-forwarded-for'], req.socket.remoteAddress);
           try {
             const pgAuth = await loginByCnpjAndNamePg({
               masterPool: options.authPools.masterPool,
@@ -475,7 +498,7 @@ export function createFrotasServer(
           }
         }
 
-        const payload = JSON.parse(rawBody || '{}') as {
+        let payload: {
           eventId?: string;
           tenantId?: string;
           plate?: string;
@@ -487,6 +510,11 @@ export function createFrotasServer(
           sneDeadlineDays?: number;
           driverIdDeadlineDays?: number;
         };
+        try {
+          payload = JSON.parse(rawBody || '{}');
+        } catch {
+          throw new InvalidJsonBodyError();
+        }
 
         if (!payload.eventId || !payload.plate || !payload.aitNumber) {
           sendJson(res, 400, { error: 'Campos obrigatorios no webhook: eventId, plate e aitNumber.' });
@@ -604,11 +632,7 @@ export function createFrotasServer(
         }
         const userAgent = String(req.headers['user-agent'] ?? 'unknown');
         const publicClientIp =
-          String(req.headers['x-forwarded-for'] ?? '')
-            .split(',')[0]
-            .trim() ||
-          req.socket.remoteAddress ||
-          '127.0.0.1';
+          clientIpFromForwardedFor(req.headers['x-forwarded-for'], req.socket.remoteAddress);
         const result = await decidePublicNominationPg(
           options.authPools.appPool,
           decodeURIComponent(publicDecideMatch[1]),
@@ -640,11 +664,7 @@ export function createFrotasServer(
             ? Number(tenantId)
             : null;
         const clientIp =
-          String(req.headers['x-forwarded-for'] ?? '')
-            .split(',')[0]
-            .trim() ||
-          req.socket.remoteAddress ||
-          '127.0.0.1';
+          clientIpFromForwardedFor(req.headers['x-forwarded-for'], req.socket.remoteAddress);
 
         if (method === 'GET' && pathname === '/api/v1/auth/me') {
           const tenant = store.getTenant(tenantId);
@@ -1093,7 +1113,7 @@ export function createFrotasServer(
               return;
             }
           } catch (err) {
-            if (err instanceof RenaveDealerError) {
+            if (err instanceof RenaveDealerError || err instanceof FiscalError) {
               sendJson(res, err.statusCode, { error: err.message });
               return;
             }
@@ -2377,6 +2397,10 @@ export function createFrotasServer(
 
       sendJson(res, 404, { error: 'Recurso nao encontrado.' });
     } catch (err) {
+      if (err instanceof InvalidJsonBodyError) {
+        sendJson(res, 400, { error: err.message });
+        return;
+      }
       if (err instanceof PayloadTooLargeError) {
         res.setHeader('Connection', 'close');
         sendJson(res, 413, { error: err.message, limiteBytes: err.limitBytes });

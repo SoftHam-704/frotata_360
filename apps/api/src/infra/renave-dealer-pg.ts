@@ -285,9 +285,16 @@ export function parseInformedInstant(raw: unknown, label: string, nowMs = Date.n
   return new Date(t).toISOString();
 }
 
+/** Ano da data fora de 1990..2100 e recusado (ano 0000 quebrava o formatador de meses e o laco da serie). */
+export function isPlausibleYearText(text: string): boolean {
+  const y = Number(text.slice(0, 4));
+  return Number.isInteger(y) && y >= 1990 && y <= 2100;
+}
+
 /** Aceita so AAAA-MM-DD (dia conferido) ou ISO com offset obrigatorio; devolve epoch ms ou null. */
 export function parseStrictInstant(raw: string): number | null {
   const text = raw.trim();
+  if (!isPlausibleYearText(text)) return null;
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   if (day) {
     const t = Date.parse(`${text}T00:00:00-03:00`);
@@ -342,6 +349,18 @@ const VEHICLE_LEFT_YARD_STATES: readonly string[] = [
   'BAIXADO_CRV_EMITIDO',
   'DEVOLVIDO_PROPRIETARIO',
 ];
+
+/**
+ * Novo ciclo de estoque (decisao de dominio): uma ENTRADA em veiculo cujo ciclo anterior ja teve venda
+ * (sold_at preenchido ou estado pos-venda/baixado) abre um ciclo novo. Entrada, pronto-para-venda e venda
+ * do ciclo anterior contam como `current = null` na precedencia de datas (o Livro RENAVE guarda o historico).
+ */
+export function startsNewStockCycle(v: { soldAt: string | null; stockState: string }): boolean {
+  return v.soldAt !== null || VEHICLE_LEFT_YARD_STATES.includes(v.stockState);
+}
+
+const STATE_CHANGED_MESSAGE = 'O veiculo mudou de estado durante a operacao. Atualize a tela e tente novamente.';
+const ALREADY_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo ja esta em estoque (entrada dupla). Registre a venda antes de uma nova entrada.';
 
 export function buildReconciliationDivergences(
   vehicles: Array<
@@ -894,19 +913,24 @@ export async function submitRenaveStockEntryPg(
     }
   }
 
-  const idemKey = input.idempotencyKey?.trim() || `ent_${stockVehicleId}_${legalTitle}`;
+  const idemBase = `ent_${stockVehicleId}_${legalTitle}`;
 
   return withTenantContext(appPool, empresaId, async (client) => {
-    const existingOp = await client.query(
-      `SELECT * FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND idempotency_key = $2 LIMIT 1`,
-      [empresaId, idemKey],
-    );
+    // trava a linha do veiculo: venda/entrada concorrentes serializam aqui
     const vCurRes = await client.query(
-      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1`,
+      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
       [empresaId, stockVehicleId],
     );
     if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
     const current = mapVehicleRow(vCurRes.rows[0] as Record<string, unknown>);
+    // Recompra (ciclo novo) nao pode reaproveitar a chave padrao do ciclo anterior: o marcador e o instante da venda anterior.
+    const idemKey =
+      input.idempotencyKey?.trim() ||
+      (startsNewStockCycle(current) ? `${idemBase}_c${Date.parse(current.soldAt ?? current.updatedAt) || 0}` : idemBase);
+    const existingOp = await client.query(
+      `SELECT * FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [empresaId, idemKey],
+    );
 
     if (existingOp.rows.length > 0) {
       return {
@@ -915,6 +939,9 @@ export async function submitRenaveStockEntryPg(
       };
     }
 
+    if (current.stockState === 'EM_ESTOQUE' || current.stockState === 'ESTOQUE_VINCULADO') {
+      throw new RenaveDealerError(409, ALREADY_IN_YARD_MESSAGE);
+    }
     if (current.aptitudeStatus !== 'APTO') {
       throw new RenaveDealerError(
         422,
@@ -925,12 +952,13 @@ export async function submitRenaveStockEntryPg(
     const protocol = `RENAVE-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const stockCode = `EST-${current.uf}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
     // precedencia INFORMADA > NOTA_FISCAL > DERIVADA (dominio): fonte menor nunca sobrescreve a maior
+    const newCycle = startsNewStockCycle(current);
     const entryDate = resolveGarageDate(
-      { value: current.stockEntryAt, source: current.stockEntryAtSource },
+      newCycle ? null : { value: current.stockEntryAt, source: current.stockEntryAtSource },
       informedEntryAt ? { value: informedEntryAt, source: 'INFORMADA' } : { value: new Date().toISOString(), source: 'DERIVADA' },
     );
     const readyDate = resolveGarageDate(
-      { value: current.readyForSaleAt, source: current.readyForSaleAtSource },
+      newCycle ? null : { value: current.readyForSaleAt, source: current.readyForSaleAtSource },
       { value: informedReadyAt, source: 'INFORMADA' },
     );
 
@@ -951,8 +979,10 @@ export async function submitRenaveStockEntryPg(
               stock_entry_at_source = $13,
               ready_for_sale_at = $14::timestamptz,
               ready_for_sale_at_source = $15,
+              sold_at = CASE WHEN $17::boolean THEN NULL ELSE sold_at END,
+              sold_at_source = CASE WHEN $17::boolean THEN NULL ELSE sold_at_source END,
               updated_at = NOW()
-        WHERE empresa_id = $1 AND id = $2
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = $16
         RETURNING *`,
       [
         empresaId,
@@ -970,8 +1000,11 @@ export async function submitRenaveStockEntryPg(
         entryDate.source,
         readyDate.value,
         readyDate.value ? readyDate.source : null,
+        current.stockState,
+        newCycle,
       ],
     );
+    if ((vUpd.rowCount ?? vUpd.rows.length) === 0) throw new RenaveDealerError(409, STATE_CHANGED_MESSAGE);
 
     const opId = `rop_${crypto.randomUUID().slice(0, 12)}`;
     const opRes = await client.query(
@@ -1038,8 +1071,9 @@ export async function submitRenaveSaleExitPg(
   const idemKey = input.idempotencyKey?.trim() || `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
 
   return withTenantContext(appPool, empresaId, async (client) => {
+    // trava a linha do veiculo: venda/entrada concorrentes serializam aqui
     const vCurRes = await client.query(
-      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1`,
+      `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR UPDATE`,
       [empresaId, stockVehicleId],
     );
     if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
@@ -1091,7 +1125,7 @@ export async function submitRenaveSaleExitPg(
               sold_at = $10::timestamptz,
               sold_at_source = $11,
               updated_at = NOW()
-        WHERE empresa_id = $1 AND id = $2
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = $12
         RETURNING *`,
       [
         empresaId,
@@ -1105,8 +1139,10 @@ export async function submitRenaveSaleExitPg(
         protocol,
         soldDate.value,
         soldDate.source,
+        current.stockState,
       ],
     );
+    if ((vUpd.rowCount ?? vUpd.rows.length) === 0) throw new RenaveDealerError(409, STATE_CHANGED_MESSAGE);
 
     const opId = `rop_${crypto.randomUUID().slice(0, 12)}`;
     const opRes = await client.query(
@@ -1555,9 +1591,13 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       if (!isOwn && (!input.sellerPersonId || !input.nfeEntryNumber?.trim())) {
         throw new RenaveDealerError(422, 'Compra de usado exige vendedor e numero da NF-e.');
       }
+      if (v.stockState === 'EM_ESTOQUE' || v.stockState === 'ESTOQUE_VINCULADO') {
+        throw new RenaveDealerError(409, ALREADY_IN_YARD_MESSAGE);
+      }
       if (v.aptitudeStatus !== 'APTO') {
         throw new RenaveDealerError(422, 'Realize Consulta de Aptidao limpa (APTO) antes da entrada.');
       }
+      const newCycle = startsNewStockCycle(v);
       const protocol = `RENAVE-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'EM_ESTOQUE';
       v.renaveAnnotation = 'VEICULO_EM_ESTOQUE';
@@ -1571,15 +1611,21 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       v.renaveEntryProtocol = protocol;
       v.updatedAt = new Date().toISOString();
       const entryDate = resolveGarageDate(
-        { value: v.stockEntryAt, source: v.stockEntryAtSource },
+        newCycle ? null : { value: v.stockEntryAt, source: v.stockEntryAtSource },
         informedEntryAt ? { value: informedEntryAt, source: 'INFORMADA' } : { value: v.updatedAt, source: 'DERIVADA' },
       );
       v.stockEntryAt = entryDate.value as string;
       v.stockEntryAtSource = entryDate.source;
       const readyDate = resolveGarageDate(
-        { value: v.readyForSaleAt, source: v.readyForSaleAtSource },
+        newCycle ? null : { value: v.readyForSaleAt, source: v.readyForSaleAtSource },
         { value: informedReadyAt, source: 'INFORMADA' },
       );
+      if (newCycle) {
+        v.soldAt = null;
+        v.soldAtSource = null;
+        v.readyForSaleAt = null;
+        v.readyForSaleAtSource = null;
+      }
       if (readyDate.value) {
         v.readyForSaleAt = readyDate.value as string;
         v.readyForSaleAtSource = readyDate.source;
@@ -1587,7 +1633,7 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const op: RenaveOperationRecord = {
         id: `rop_${crypto.randomUUID().slice(0, 12)}`,
         stockVehicleId: v.id,
-        idempotencyKey: input.idempotencyKey || `ent_${v.id}_${legalTitle}`,
+        idempotencyKey: input.idempotencyKey || (newCycle ? `ent_${v.id}_${legalTitle}_c${Date.now()}` : `ent_${v.id}_${legalTitle}`),
         operationType: isOwn ? 'ENTRADA_PROPRIO' : 'ENTRADA_USADO',
         legalTitle,
         providerId: 'SERPRO_HOMOLOG',

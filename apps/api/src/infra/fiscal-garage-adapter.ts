@@ -44,6 +44,7 @@ export async function recordGarageDocumentTx(
   const k = readFiscalAccessKey(key).parts;
   if (!key || !k) return;
   await client.query('SAVEPOINT fiscal_declared_doc');
+  let mismatch = false;
   try {
     await client.query(
       `INSERT INTO frotas.fiscal_documents (id, empresa_id, access_key, direction, origin, key_uf_code, key_year_month, key_issuer_document, key_model,
@@ -52,12 +53,18 @@ export async function recordGarageDocumentTx(
       [`fdoc_${crypto.randomUUID().slice(0, 12)}`, empresaId, key, input.direction, k.ufCode, k.yearMonth, k.issuerDocument, k.model, k.series, k.number,
         input.vehicleId, input.operationId, input.actor],
     );
-    // nota declarada antes da operacao: completa o vinculo vazio SEM tocar a identidade (igual ao modo local)
-    await client.query(
-      `UPDATE frotas.fiscal_documents SET stock_vehicle_id = $3, operation_id = $4
-         WHERE empresa_id = $1 AND access_key = $2 AND stock_vehicle_id IS NULL AND operation_id IS NULL`,
-      [empresaId, key, input.vehicleId, input.operationId],
-    );
+    // documento ja existente com direcao diferente da pretendida: nao liga nada (a operacao recebe 409)
+    const existing = await client.query(`SELECT direction FROM frotas.fiscal_documents WHERE empresa_id = $1 AND access_key = $2`, [empresaId, key]);
+    const existingDirection = (existing.rows?.[0] as { direction?: string } | undefined)?.direction;
+    if (existingDirection && existingDirection !== input.direction) mismatch = true;
+    else {
+      // nota declarada antes da operacao: completa o vinculo vazio SEM tocar a identidade (igual ao modo local)
+      await client.query(
+        `UPDATE frotas.fiscal_documents SET stock_vehicle_id = $3, operation_id = $4
+           WHERE empresa_id = $1 AND access_key = $2 AND stock_vehicle_id IS NULL AND operation_id IS NULL`,
+        [empresaId, key, input.vehicleId, input.operationId],
+      );
+    }
     await client.query('RELEASE SAVEPOINT fiscal_declared_doc');
   } catch (e) {
     await client.query('ROLLBACK TO SAVEPOINT fiscal_declared_doc');
@@ -67,6 +74,7 @@ export async function recordGarageDocumentTx(
     console.error('[fiscal] falha ao gravar documento declarado da garagem', code ?? 'sem_codigo');
     throw e;
   }
+  if (mismatch) throw new FiscalError(409, 'Esta chave de acesso ja esta cadastrada com outra direcao (entrada ou saida); o vinculo nao foi gravado.');
 }
 
 /** Mesma gravacao para o modo local (sem banco): usa o repositorio em memoria do nucleo. */

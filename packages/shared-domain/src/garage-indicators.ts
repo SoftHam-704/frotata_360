@@ -435,10 +435,19 @@ export function garageCivilMonth(ts: number): string {
   return `${year}-${month}`;
 }
 
-function nextMonth(key: string): string {
-  const [y, m] = key.split('-').map(Number);
-  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+/** Indice inteiro de mes (ano*12 + mes-1) a partir da chave 'YYYY-MM'; null se a chave nao for parseavel. */
+function monthIndexOfKey(key: string): number | null {
+  const m = /^(-?\d+)-(\d{2})$/.exec(key);
+  return m ? Number(m[1]) * 12 + (Number(m[2]) - 1) : null;
 }
+
+function keyOfMonthIndex(idx: number): string {
+  const y = Math.floor(idx / 12);
+  return `${y}-${String((idx % 12) + 1).padStart(2, '0')}`;
+}
+
+/** Teto duro de meses na serie (100 anos): o laco NUNCA depende de comparar chaves de texto. */
+const MAX_MONTHLY_SERIES = 1200;
 
 export function computeMonthlySales(
   vehicles: GarageVehicleFact[],
@@ -446,10 +455,13 @@ export function computeMonthlySales(
 ): GarageMonthlySalesResult {
   const { start, end } = requirePeriod(opts?.period);
   const months = new Map<string, GarageMonthlySalesItem>();
-  const lastKey = garageCivilMonth(end - 1);
-  for (let key = garageCivilMonth(start); ; key = nextMonth(key)) {
+  const startIdx = monthIndexOfKey(garageCivilMonth(start));
+  const endIdx = monthIndexOfKey(garageCivilMonth(end - 1));
+  // iteracoes = meses entre inicio e fim (aritmetica de inteiros), com teto; chave inesperada => serie vazia
+  const count = startIdx === null || endIdx === null ? 0 : Math.min(Math.max(endIdx - startIdx + 1, 0), MAX_MONTHLY_SERIES);
+  for (let i = 0; i < count; i++) {
+    const key = keyOfMonthIndex(startIdx! + i);
     months.set(key, { month: key, units: 0, unitsWithData: 0, saleValueCents: null, marginCents: null });
-    if (key === lastKey) break;
   }
   let semDado = 0;
   for (const v of vehicles) {
@@ -457,7 +469,8 @@ export function computeMonthlySales(
     const soldAt = readSoldAt(v);
     if (soldAt === null) { semDado++; continue; }
     if (soldAt < start || soldAt >= end) continue;
-    const item = months.get(garageCivilMonth(soldAt))!;
+    const item = months.get(garageCivilMonth(soldAt));
+    if (!item) { semDado++; continue; } // fora do mapa (periodo gigante/chave anomala): nunca estoura
     item.units++;
     if (!isGarageCents(v.saleValueCents) || !isGarageCents(v.acquisitionCostCents) || !isGarageCents(v.preparationCostCents)) { semDado++; continue; }
     item.unitsWithData++;

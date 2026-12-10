@@ -425,13 +425,17 @@ test('Fase 27 (G6/corr.2): conciliacao sem sementes nao le documento nem XML (1.
   const port = { validateLink: async () => ({ avisos: [] }), loadReconciliationSeeds: async () => seeds };
   const asked = [];
   const repo2 = { ...base, chassisFor: async (ids) => { asked.push(ids.length); return base.chassisFor(ids); } };
+  // fase34: teto por chamada baixou de 500 para 200 (DoS de CPU no reparse); 700 sementes = paginas de 200, 200, 200 e 100
   const p1 = await buildReconciliation({ repo: repo2, port }, { page: 1, pageSize: 500 });
-  assert.equal(p1.resumo.total, 500);
+  assert.equal(p1.resumo.total, 200);
   assert.equal(p1.truncado, true);
-  assert.ok(asked.every((n) => n <= 500));
+  assert.ok(asked.every((n) => n <= 200));
   const p2 = await buildReconciliation({ repo: repo2, port }, { page: 2, pageSize: 500 });
   assert.equal(p2.resumo.total, 200);
-  assert.equal(p2.truncado, undefined);
+  assert.equal(p2.truncado, true);
+  const p4 = await buildReconciliation({ repo: repo2, port }, { page: 4, pageSize: 500 });
+  assert.equal(p4.resumo.total, 100);
+  assert.equal(p4.truncado, undefined);
 });
 
 test('Fase 27 (G6/corr.3 e 15): um arquivo ruim nao aborta o lote; erro de gravacao e por arquivo; XML repetido simultaneo = 409 correto', async () => {
@@ -472,7 +476,8 @@ test('Fase 27 (G6/corr.4): approve/revoke no PG — UPDATE ... RETURNING vazio =
     const repo = createPgFiscalRepo(pool, 7);
     return { repo, sqls };
   };
-  const wormed = (sqls) => sqls.some((t) => /audit_events|pg_advisory_xact_lock/.test(t));
+  // fase34: o approve agora toma tambem o lock da combinacao (hashtextextended); so o lock da trilha WORM ($1 direto) conta como evidencia
+  const wormed = (sqls) => sqls.some((t) => /audit_events|pg_advisory_xact_lock($1)/.test(t));
   const a = await run('RASCUNHO', false);
   await assert.rejects(a.repo.approve('r1', { actor: 'u', accountantName: 'M', accountantRegistration: 'C', validFrom: '2027-01-01' }), (e) => e instanceof FiscalError && e.statusCode === 409);
   assert.equal(wormed(a.sqls), false, 'sem evidencia falsa');

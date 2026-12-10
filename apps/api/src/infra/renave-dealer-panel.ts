@@ -19,6 +19,7 @@ import {
   buildReconciliationDivergences,
   listBookArt330Pg,
   parseStrictInstant,
+  isPlausibleYearText,
   setListedPricePg,
   type RenaveBookEntry,
   type RenaveDateSource,
@@ -151,6 +152,9 @@ export function parsePanelPeriod(query: URLSearchParams): { from: number; to: nu
     throw new RenaveDealerError(400, 'Informe o periodo: from e to (AAAA-MM-DD ou ISO com fuso). O servidor nao assume periodo.');
   }
   const bound = (raw: string, isEnd: boolean): number => {
+    if (/^\d{4}-/.test(raw.trim()) && !isPlausibleYearText(raw.trim())) {
+      throw new RenaveDealerError(400, `Ano fora do intervalo aceito (1990 a 2100) no periodo: ${raw}.`);
+    }
     const t = parseStrictInstant(raw);
     if (t === null) {
       throw new RenaveDealerError(400, `Data invalida no periodo: ${raw}. Use AAAA-MM-DD ou ISO com fuso (Z ou +-hh:mm).`);
@@ -222,7 +226,6 @@ export function buildPanelPayload(input: PanelInput) {
   if (milestone === null) missing.push('stockEntryMilestone');
   if (limits === null) missing.push('agingBandLimitsDays');
   let idadeEstoque;
-  let capitalParado;
   if (configuredAging) {
     const aging = computeAging(facts, { now, milestone: milestone!, bands: bandsFromLimits(limits!) });
     idadeEstoque = bloco(idadeFonte, idadeFormula, posicao, aging.semDado, {
@@ -230,22 +233,26 @@ export function buildPanelPayload(input: PanelInput) {
       faixas: aging.buckets,
       foraDasFaixas: aging.outsideBands,
     });
-    // Capital parado NAO usa a ultima faixa como marco: exige parametro proprio da loja (capitalParadoLimitDays)
-    const idleFormula = 'soma de (compra + preparacao) dos veiculos no patio acima de um limite de dias proprio da loja';
-    if (settings.capitalParadoLimitDays === null || settings.capitalParadoLimitDays === undefined) {
-      capitalParado = needConfig(idadeFonte, idleFormula, posicao, ['capitalParadoLimitDays']);
-    } else {
-      const idle = computeIdleCapital(facts, { now, milestone: milestone!, thresholdDays: settings.capitalParadoLimitDays });
-      capitalParado = bloco(idadeFonte, idleFormula, posicao, idle.semDado, {
-        precisaConfigurar: false,
-        limiteDias: settings.capitalParadoLimitDays,
-        capitalCents: idle.idleCents,
-        veiculos: idle.idleCount,
-      });
-    }
   } else {
     idadeEstoque = needConfig(idadeFonte, idadeFormula, posicao, missing);
-    capitalParado = needConfig(idadeFonte, 'depende das faixas configuradas pela loja', posicao, missing);
+  }
+  // Capital parado depende SO do marco de entrada + limite proprio da loja (capitalParadoLimitDays);
+  // NAO usa a ultima faixa como marco e NAO exige faixas de aging.
+  const idleFormula = 'soma de (compra + preparacao) dos veiculos no patio acima de um limite de dias proprio da loja';
+  const idleMissing: string[] = [];
+  if (milestone === null) idleMissing.push('stockEntryMilestone');
+  if (settings.capitalParadoLimitDays === null || settings.capitalParadoLimitDays === undefined) idleMissing.push('capitalParadoLimitDays');
+  let capitalParado;
+  if (idleMissing.length) {
+    capitalParado = needConfig(idadeFonte, idleFormula, posicao, idleMissing);
+  } else {
+    const idle = computeIdleCapital(facts, { now, milestone: milestone!, thresholdDays: settings.capitalParadoLimitDays! });
+    capitalParado = bloco(idadeFonte, idleFormula, posicao, idle.semDado, {
+      precisaConfigurar: false,
+      limiteDias: settings.capitalParadoLimitDays,
+      capitalCents: idle.idleCents,
+      veiculos: idle.idleCount,
+    });
   }
 
   // 3. Vendas e margem bruta por unidade do periodo
@@ -532,6 +539,12 @@ export async function upsertPanelSettingsPg(
   body: Record<string, unknown>,
 ): Promise<PanelSettings> {
   return withTenantContext(appPool, empresaId, async (client) => {
+    // garante a linha ANTES de travar (1a gravacao): sem ela, dois PUTs parciais leriam vazio e o 2o zeraria o campo do 1o.
+    // Colunas de parametro ficam nulas (permitido pelos CHECKs); so empresa_id e autor sao obrigatorios.
+    await client.query(
+      `INSERT INTO frotas.garage_dashboard_settings (empresa_id, updated_by_user_id) VALUES ($1, $2) ON CONFLICT (empresa_id) DO NOTHING`,
+      [empresaId, actorUserId],
+    );
     // trava a linha na transacao: PUT parcial preserva o que nao foi enviado, sem corrida entre admins
     const curRes = await client.query(`${SETTINGS_SQL} FOR UPDATE`, [empresaId]);
     const current = mapSettingsRow(curRes.rows[0] as Record<string, unknown> | undefined);
