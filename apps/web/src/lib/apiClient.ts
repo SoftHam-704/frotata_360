@@ -1358,7 +1358,6 @@ export interface RenaveDealerOverviewApi {
     detail: string;
   }>;
   vehicles: RenaveStockVehicleApi[];
-  people: RenaveDealerPersonApi[];
   operations: RenaveOperationApi[];
   divergences: Array<{
     stockVehicleId: string;
@@ -1393,6 +1392,10 @@ async function renaveDealerRequest<T>(
 
 export function fetchRenaveDealerOverviewApi(authToken: string) {
   return renaveDealerRequest<RenaveDealerOverviewApi>(authToken, '/api/v1/renave-dealer/overview');
+}
+
+export function fetchRenaveDealerPeopleApi(authToken: string) {
+  return renaveDealerRequest<RenaveDealerPersonApi[]>(authToken, '/api/v1/renave-dealer/people');
 }
 
 // ---------------------------------------------------------------------------
@@ -1446,6 +1449,15 @@ export interface RenaveDealerPanelApi {
     margemMedianaCents: number | null;
     unidadesNegativas: number;
     piores: Array<{ id: string; placa: string | null; margemCents: number }>;
+  };
+  serieMensal: PanelBlockBase & {
+    meses: Array<{
+      mes: string;
+      unidades: number;
+      unidadesComDado: number;
+      valorVendaCents: number | null;
+      margemBrutaCents: number | null;
+    }>;
   };
   giro: PanelBlockBase &
     (

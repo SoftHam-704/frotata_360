@@ -220,9 +220,12 @@ test('Fase 25 (G4): parametros sem padrao, PUT so ADMIN, validacao e periodo fil
     assert.equal(entered.listedPriceCents, 3_700_000);
     assert.equal(entered.readyForSaleAt, null);
 
-    // overview segue por compatibilidade (pendencia A-22: ainda traz people)
+    // A-22: o overview nao traz mais people; a lista vem do endpoint proprio
     const ov = (await api('GET', '/api/v1/renave-dealer/overview', operator)).body;
-    assert.ok(Array.isArray(ov.people));
+    assert.equal('people' in ov, false);
+    const ppl = await api('GET', '/api/v1/renave-dealer/people', operator);
+    assert.equal(ppl.status, 200);
+    assert.ok(Array.isArray(ppl.body));
   } finally {
     await close();
   }

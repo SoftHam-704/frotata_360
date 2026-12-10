@@ -76,6 +76,7 @@ test('G5: DashboardVisuals compartilhado nao foi alterado nos padroes', () => {
   assert.ok(dash.includes('unitSingular="veíc."') && dash.includes('centerLabel="Pátio"'));
 });
 
-test('G5: grafico de historico nao implementado (payload sem serie mensal)', () => {
-  assert.equal(/ExecutiveSplineChart|serieMensal|historicoMensal/.test(dash), false);
+test('G5: historico mensal so vem da serie real da API (sem grafico de mentira)', () => {
+  assert.equal(/ExecutiveSplineChart|historicoMensal|splineHistory/.test(dash), false);
+  assert.ok(dash.includes('p.serieMensal.meses'), 'o grafico consome a serie mensal do servidor');
 });

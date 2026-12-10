@@ -3,6 +3,7 @@ import {
   computeGarageCapital,
   computeIdleCapital,
   computeListingDiscount,
+  computeMonthlySales,
   computeTurnover,
   computeUnitMargins,
   computeDaysSinceSaleWithoutTransfer,
@@ -265,6 +266,24 @@ export function buildPanelPayload(input: PanelInput) {
     },
   );
 
+  // 3b. Serie mensal (mes civil de Sao Paulo) das vendas do periodo
+  const monthly = computeMonthlySales(facts, { period: { start: periodo.from, end: periodo.to } });
+  const serieMensal = bloco(
+    'renave_stock_vehicles (veiculos vendidos com data de venda no periodo, agrupados por mes civil de Sao Paulo)',
+    'por mes: unidades vendidas; valor de venda e margem bruta somados so dos veiculos com venda, compra e preparacao validos (margem = venda - compra - preparacao); mes sem venda = 0 unidades e valores nulos',
+    periodo,
+    monthly.semDado,
+    {
+      meses: monthly.months.map((m) => ({
+        mes: m.month,
+        unidades: m.units,
+        unidadesComDado: m.unitsWithData,
+        valorVendaCents: m.saleValueCents,
+        margemBrutaCents: m.marginCents,
+      })),
+    },
+  );
+
   // 4. Giro do periodo
   const giroFonte = 'renave_stock_vehicles (entrada, venda e marco configurado)';
   const giroFormula = 'giro = vendidos no periodo / estoque medio do periodo; dias medios = dias do periodo / giro';
@@ -390,6 +409,7 @@ export function buildPanelPayload(input: PanelInput) {
     idadeEstoque,
     capitalParado,
     vendasMargem,
+    serieMensal,
     giro,
     descontoAnuncio,
     vendidosSemTransferencia,

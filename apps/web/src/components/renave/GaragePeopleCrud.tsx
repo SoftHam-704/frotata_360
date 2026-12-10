@@ -3,6 +3,7 @@ import { MapPin, RefreshCw, Users } from 'lucide-react';
 import { UF_LIST } from '../../data/crudSeedData';
 import {
   fetchRenaveDealerOverviewApi,
+  fetchRenaveDealerPeopleApi,
   upsertRenaveDealerPersonApi,
   type RenaveDealerPersonApi,
 } from '../../lib/apiClient';
@@ -73,8 +74,8 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const ov = await fetchRenaveDealerOverviewApi(authToken);
-      setPeople(ov.people);
+      const [ov, list] = await Promise.all([fetchRenaveDealerOverviewApi(authToken), fetchRenaveDealerPeopleApi(authToken)]);
+      setPeople(list);
       setPilotUf(ov.pilotUf || 'PE');
     } catch (err) {
       showToast('critical', err instanceof Error ? err.message : 'Falha ao carregar clientes.');

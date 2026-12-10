@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { resolveGarageDate } from '../../../../packages/shared-domain/src/garage-indicators.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { getCompanySettingsPg } from './company-settings-pg.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
@@ -188,7 +189,6 @@ export interface RenaveDealerOverview {
     detail: string;
   }>;
   vehicles: RenaveStockVehicle[];
-  people: RenaveDealerPerson[];
   operations: RenaveOperationRecord[];
   divergences: RenaveReconciliationDivergence[];
   ufFeeConfig: RenaveUfFeeConfig;
@@ -406,11 +406,10 @@ function computeOverviewFromCollections(params: {
   integratorProvider: string;
   hasActiveCertA1: boolean;
   vehicles: RenaveStockVehicle[];
-  people: RenaveDealerPerson[];
   operations: RenaveOperationRecord[];
   ufFeeConfig: RenaveUfFeeConfig;
 }): RenaveDealerOverview {
-  const { vehicles, people, operations, ufFeeConfig } = params;
+  const { vehicles, operations, ufFeeConfig } = params;
   const divergences = buildReconciliationDivergences(vehicles);
   const emAvaliacao = vehicles.filter(
     (v) => v.stockState === 'EM_AVALIACAO' || v.stockState === 'APTIDAO_CONSULTADA',
@@ -494,7 +493,6 @@ function computeOverviewFromCollections(params: {
       },
     ],
     vehicles,
-    people,
     operations,
     divergences,
     ufFeeConfig,
@@ -609,9 +607,8 @@ export async function getRenaveDealerOverviewPg(
   const pilotUf = settings.dealerUf || 'PE';
 
   return withTenantContext(appPool, empresaId, async (client) => {
-    const [vehRes, pplRes, opsRes, feeRes, certRes] = await Promise.all([
+    const [vehRes, opsRes, feeRes, certRes] = await Promise.all([
       client.query(`SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 ORDER BY updated_at DESC`, [empresaId]),
-      client.query(`SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 ORDER BY full_name ASC`, [empresaId]),
       client.query(`SELECT * FROM frotas.renave_operations_queue WHERE empresa_id = $1 ORDER BY occurred_at DESC LIMIT 100`, [empresaId]),
       client.query(`SELECT * FROM frotas.renave_uf_fee_configs WHERE empresa_id = $1 AND uf = $2 LIMIT 1`, [empresaId, pilotUf]),
       client.query(`SELECT count(*)::int AS active_cnt FROM frotas.certificates_a1 WHERE empresa_id = $1 AND status = 'ACTIVE' AND valid_to > NOW()`, [empresaId]),
@@ -638,10 +635,17 @@ export async function getRenaveDealerOverviewPg(
       integratorProvider: settings.renaveIntegratorProvider,
       hasActiveCertA1: Number((certRes.rows[0] as { active_cnt?: number })?.active_cnt ?? 0) > 0,
       vehicles: vehRes.rows.map((r) => mapVehicleRow(r as Record<string, unknown>)),
-      people: pplRes.rows.map((r) => mapPersonRow(r as Record<string, unknown>)),
       operations: opsRes.rows.map((r) => mapOperationRow(r as Record<string, unknown>)),
       ufFeeConfig,
     });
+  });
+}
+
+/** Lista de pessoas da garagem (endpoint proprio; o /overview nao carrega mais pessoas, A-22). */
+export async function listDealerPeoplePg(appPool: PgPoolLike, empresaId: number): Promise<RenaveDealerPerson[]> {
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const res = await client.query(`SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 ORDER BY full_name ASC`, [empresaId]);
+    return res.rows.map((r) => mapPersonRow(r as Record<string, unknown>));
   });
 }
 
@@ -920,6 +924,15 @@ export async function submitRenaveStockEntryPg(
 
     const protocol = `RENAVE-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const stockCode = `EST-${current.uf}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+    // precedencia INFORMADA > NOTA_FISCAL > DERIVADA (dominio): fonte menor nunca sobrescreve a maior
+    const entryDate = resolveGarageDate(
+      { value: current.stockEntryAt, source: current.stockEntryAtSource },
+      informedEntryAt ? { value: informedEntryAt, source: 'INFORMADA' } : { value: new Date().toISOString(), source: 'DERIVADA' },
+    );
+    const readyDate = resolveGarageDate(
+      { value: current.readyForSaleAt, source: current.readyForSaleAtSource },
+      { value: informedReadyAt, source: 'INFORMADA' },
+    );
 
     const vUpd = await client.query(
       `UPDATE frotas.renave_stock_vehicles
@@ -934,13 +947,10 @@ export async function submitRenaveStockEntryPg(
               seller_signed_at = $9,
               renave_stock_code = $10,
               renave_entry_protocol = $11,
-              stock_entry_at = COALESCE($12::timestamptz, stock_entry_at, NOW()),
-              stock_entry_at_source = CASE WHEN $12::timestamptz IS NOT NULL THEN 'INFORMADA'
-                                           WHEN stock_entry_at IS NOT NULL THEN stock_entry_at_source
-                                           ELSE 'DERIVADA' END,
-              ready_for_sale_at = COALESCE($13::timestamptz, ready_for_sale_at),
-              ready_for_sale_at_source = CASE WHEN $13::timestamptz IS NOT NULL THEN 'INFORMADA'
-                                              ELSE ready_for_sale_at_source END,
+              stock_entry_at = $12::timestamptz,
+              stock_entry_at_source = $13,
+              ready_for_sale_at = $14::timestamptz,
+              ready_for_sale_at_source = $15,
               updated_at = NOW()
         WHERE empresa_id = $1 AND id = $2
         RETURNING *`,
@@ -956,8 +966,10 @@ export async function submitRenaveStockEntryPg(
         isOwnVehicle ? null : input.sellerSignedAt || new Date().toISOString(),
         stockCode,
         protocol,
-        informedEntryAt,
-        informedReadyAt,
+        entryDate.value,
+        entryDate.source,
+        readyDate.value,
+        readyDate.value ? readyDate.source : null,
       ],
     );
 
@@ -1061,6 +1073,10 @@ export async function submitRenaveSaleExitPg(
     }
 
     const protocol = `RENAVE-SAI-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const soldDate = resolveGarageDate(
+      { value: current.soldAt, source: current.soldAtSource },
+      informedSoldAt ? { value: informedSoldAt, source: 'INFORMADA' } : { value: new Date().toISOString(), source: 'DERIVADA' },
+    );
     const vUpd = await client.query(
       `UPDATE frotas.renave_stock_vehicles
           SET stock_state = 'VENDIDO_AGUARDANDO_CRV',
@@ -1072,8 +1088,8 @@ export async function submitRenaveSaleExitPg(
               crv_security_code = $8,
               atpv_signed_at = NOW(),
               renave_exit_protocol = $9,
-              sold_at = COALESCE($10::timestamptz, NOW()),
-              sold_at_source = CASE WHEN $10::timestamptz IS NOT NULL THEN 'INFORMADA' ELSE 'DERIVADA' END,
+              sold_at = $10::timestamptz,
+              sold_at_source = $11,
               updated_at = NOW()
         WHERE empresa_id = $1 AND id = $2
         RETURNING *`,
@@ -1087,7 +1103,8 @@ export async function submitRenaveSaleExitPg(
         crvNum,
         crvSec,
         protocol,
-        informedSoldAt,
+        soldDate.value,
+        soldDate.source,
       ],
     );
 
@@ -1398,7 +1415,6 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
         ufConfigured,
         hasActiveCertA1: true,
         vehicles: getList(vehiclesByTenant, tenantId),
-        people: getList(peopleByTenant, tenantId),
         operations: getList(opsByTenant, tenantId),
         ufFeeConfig,
       });
@@ -1554,16 +1570,19 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       v.renaveStockCode = `EST-${v.uf}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
       v.renaveEntryProtocol = protocol;
       v.updatedAt = new Date().toISOString();
-      if (informedEntryAt) {
-        v.stockEntryAt = informedEntryAt;
-        v.stockEntryAtSource = 'INFORMADA';
-      } else if (!v.stockEntryAt) {
-        v.stockEntryAt = v.updatedAt;
-        v.stockEntryAtSource = 'DERIVADA';
-      }
-      if (informedReadyAt) {
-        v.readyForSaleAt = informedReadyAt;
-        v.readyForSaleAtSource = 'INFORMADA';
+      const entryDate = resolveGarageDate(
+        { value: v.stockEntryAt, source: v.stockEntryAtSource },
+        informedEntryAt ? { value: informedEntryAt, source: 'INFORMADA' } : { value: v.updatedAt, source: 'DERIVADA' },
+      );
+      v.stockEntryAt = entryDate.value as string;
+      v.stockEntryAtSource = entryDate.source;
+      const readyDate = resolveGarageDate(
+        { value: v.readyForSaleAt, source: v.readyForSaleAtSource },
+        { value: informedReadyAt, source: 'INFORMADA' },
+      );
+      if (readyDate.value) {
+        v.readyForSaleAt = readyDate.value as string;
+        v.readyForSaleAtSource = readyDate.source;
       }
       const op: RenaveOperationRecord = {
         id: `rop_${crypto.randomUUID().slice(0, 12)}`,
@@ -1614,8 +1633,12 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       v.crvSecurityCode = crvSec;
       v.renaveExitProtocol = protocol;
       v.updatedAt = new Date().toISOString();
-      v.soldAt = informedSoldAt ?? v.updatedAt;
-      v.soldAtSource = informedSoldAt ? 'INFORMADA' : 'DERIVADA';
+      const soldDate = resolveGarageDate(
+        { value: v.soldAt, source: v.soldAtSource },
+        informedSoldAt ? { value: informedSoldAt, source: 'INFORMADA' } : { value: v.updatedAt, source: 'DERIVADA' },
+      );
+      v.soldAt = soldDate.value as string;
+      v.soldAtSource = soldDate.source;
       const op: RenaveOperationRecord = {
         id: `rop_${crypto.randomUUID().slice(0, 12)}`,
         stockVehicleId: v.id,

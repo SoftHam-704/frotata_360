@@ -23,6 +23,7 @@ import {
   type RenaveDealerPanelVehicleApi,
   type RenaveDealerPanelVehiclesPageApi,
 } from '../../lib/apiClient';
+import { MonthlySalesChart } from './MonthlySalesChart';
 import { OrganDonutChart, type OrganSlice } from '../dashboard/DashboardVisuals';
 import { Button, MercosulPlate } from '../ui/Primitives';
 
@@ -814,6 +815,12 @@ export function RenaveDealerDashboardView({
                 <SemDadoLine n={p.vendasMargem.semDado} what="venda sem data, valor de venda ou custo" />
               </>
             ))}
+        </CardShell>
+
+        {/* 5b. Serie mensal de vendas */}
+        <CardShell title="Vendas por mês" block={p?.serieMensal} {...shell}>
+          {p && <MonthlySalesChart months={p.serieMensal.meses} />}
+          {p && <SemDadoLine n={p.serieMensal.semDado} what="venda sem data, valor de venda ou custo" />}
         </CardShell>
 
         {/* 6. Giro do periodo */}

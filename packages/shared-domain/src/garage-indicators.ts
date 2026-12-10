@@ -373,3 +373,96 @@ export function computeDaysSinceSaleWithoutTransfer(
   }
   return { items: items.length ? items : null, semDado };
 }
+
+// ---------------------------------------------------------------------------
+// 9. Precedencia das datas do veiculo (INFORMADA > NOTA_FISCAL > DERIVADA)
+// ---------------------------------------------------------------------------
+export type GarageDateSourceName = 'INFORMADA' | 'NOTA_FISCAL' | 'DERIVADA';
+export interface GarageDateValue { value: GarageDateInput; source?: GarageDateSource }
+export interface GarageResolvedDate { value: GarageDateInput; source: GarageDateSourceName; changed: boolean }
+
+const DATE_SOURCE_RANK: Record<GarageDateSourceName, number> = { DERIVADA: 1, NOTA_FISCAL: 2, INFORMADA: 3 };
+
+function normalizeDateSource(source: GarageDateSource): GarageDateSourceName {
+  return source === 'INFORMADA' || source === 'NOTA_FISCAL' ? source : 'DERIVADA'; // valor sem origem = DERIVADA
+}
+
+/**
+ * Decide qual data vale quando chega um candidato. Fonte de menor precedencia NUNCA sobrescreve
+ * a de maior. Mesma precedencia: so a INFORMADA troca (a DERIVADA e a NOTA_FISCAL nao oscilam).
+ * `changed` = o valor/origem resultante difere do atual.
+ */
+export function resolveGarageDate(current: GarageDateValue | null | undefined, candidate: GarageDateValue): GarageResolvedDate {
+  const curTs = toGarageTimestamp(current?.value);
+  const candTs = toGarageTimestamp(candidate?.value);
+  const curSource = normalizeDateSource(current?.source);
+  const candSource = normalizeDateSource(candidate?.source);
+  if (candTs === null) {
+    return { value: curTs === null ? null : current!.value, source: curSource, changed: false };
+  }
+  if (curTs === null) return { value: candidate.value, source: candSource, changed: true };
+  const curRank = DATE_SOURCE_RANK[curSource];
+  const candRank = DATE_SOURCE_RANK[candSource];
+  const wins = candRank > curRank || (candRank === curRank && candSource === 'INFORMADA');
+  if (!wins) return { value: current!.value, source: curSource, changed: false };
+  return { value: candidate.value, source: candSource, changed: candTs !== curTs || candSource !== curSource };
+}
+
+// ---------------------------------------------------------------------------
+// 10. Serie mensal de vendas (mes CIVIL de Sao Paulo)
+// ---------------------------------------------------------------------------
+export interface GarageMonthlySalesItem {
+  /** Mes civil em America/Sao_Paulo, 'YYYY-MM'. */
+  month: string;
+  /** Veiculos vendidos no mes (com data de venda no periodo), com ou sem dado de valor/custo. */
+  units: number;
+  /** Veiculos do mes com venda, compra e preparacao validos (base dos dois valores abaixo). */
+  unitsWithData: number;
+  /** Soma do valor de venda dos veiculos com dado completo. null = nenhum com dado (nunca 0 inventado). */
+  saleValueCents: number | null;
+  /** Margem bruta somada dos veiculos com dado completo. null = nenhum com dado. */
+  marginCents: number | null;
+}
+export interface GarageMonthlySalesResult { months: GarageMonthlySalesItem[]; semDado: number }
+
+const SP_MONTH_FORMAT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' });
+
+/** 'YYYY-MM' do instante, no fuso America/Sao_Paulo (nunca o fuso do servidor). */
+export function garageCivilMonth(ts: number): string {
+  const parts = SP_MONTH_FORMAT.formatToParts(new Date(ts));
+  const year = parts.find((p) => p.type === 'year')!.value;
+  const month = parts.find((p) => p.type === 'month')!.value;
+  return `${year}-${month}`;
+}
+
+function nextMonth(key: string): string {
+  const [y, m] = key.split('-').map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+}
+
+export function computeMonthlySales(
+  vehicles: GarageVehicleFact[],
+  opts: { period: GaragePeriod },
+): GarageMonthlySalesResult {
+  const { start, end } = requirePeriod(opts?.period);
+  const months = new Map<string, GarageMonthlySalesItem>();
+  const lastKey = garageCivilMonth(end - 1);
+  for (let key = garageCivilMonth(start); ; key = nextMonth(key)) {
+    months.set(key, { month: key, units: 0, unitsWithData: 0, saleValueCents: null, marginCents: null });
+    if (key === lastKey) break;
+  }
+  let semDado = 0;
+  for (const v of vehicles) {
+    if (v.situation !== 'VENDIDO') continue;
+    const soldAt = readSoldAt(v);
+    if (soldAt === null) { semDado++; continue; }
+    if (soldAt < start || soldAt >= end) continue;
+    const item = months.get(garageCivilMonth(soldAt))!;
+    item.units++;
+    if (!isGarageCents(v.saleValueCents) || !isGarageCents(v.acquisitionCostCents) || !isGarageCents(v.preparationCostCents)) { semDado++; continue; }
+    item.unitsWithData++;
+    item.saleValueCents = (item.saleValueCents ?? 0) + v.saleValueCents;
+    item.marginCents = (item.marginCents ?? 0) + (v.saleValueCents - v.acquisitionCostCents - v.preparationCostCents);
+  }
+  return { months: [...months.values()], semDado };
+}

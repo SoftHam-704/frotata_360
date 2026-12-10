@@ -142,6 +142,7 @@ import {
   submitRenaveSaleExitPg,
   submitRenaveStockEntryPg,
   upsertDealerPersonPg,
+  listDealerPeoplePg,
   upsertUfFeeConfigPg,
   type RenaveUfFeeConfig,
 } from './infra/renave-dealer-pg.ts';
@@ -925,6 +926,14 @@ export function createFrotasServer(
                     Boolean(activeSettings.dealerUf),
                   );
               sendJson(res, 200, ov);
+              return;
+            }
+
+            if (method === 'GET' && pathname === '/api/v1/renave-dealer/people') {
+              const people = usePg
+                ? await listDealerPeoplePg(appPool!, pgEmpresaId!)
+                : [...fallbackRenaveDealer.getPeople(tenantId)].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
+              sendJson(res, 200, people);
               return;
             }
 

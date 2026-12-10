@@ -15,11 +15,13 @@ import {
 } from 'lucide-react';
 import {
   fetchRenaveDealerOverviewApi,
+  fetchRenaveDealerPeopleApi,
   fetchRenaveElectronicBookApi,
   submitRenaveEntryApi,
   submitRenaveSaleExitApi,
   updateRenaveUfFeesApi,
   type RenaveDealerOverviewApi,
+  type RenaveDealerPersonApi,
 } from '../../lib/apiClient';
 import {
   CrudField,
@@ -96,6 +98,7 @@ export function GarageEntryView({
   onNavigate?: (target: 'dealer-stock' | 'dealer-sale' | 'dealer-people') => void;
 }) {
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
+  const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -112,8 +115,9 @@ export function GarageEntryView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const ov = await fetchRenaveDealerOverviewApi(authToken);
+      const [ov, list] = await Promise.all([fetchRenaveDealerOverviewApi(authToken), fetchRenaveDealerPeopleApi(authToken)]);
       setData(ov);
+      setPeople(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao carregar veículos para entrada.');
     } finally {
@@ -254,7 +258,7 @@ export function GarageEntryView({
             <CrudField label="Vendedor / Fornecedor">
               <CrudSelect value={sellerPersonId} onChange={(e) => setSellerPersonId(e.target.value)}>
                 <option value="">Selecione o vendedor (PF/PJ)...</option>
-                {(data?.people ?? []).map((p) => (
+                {people.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.fullName} ({p.document})
                   </option>
@@ -356,6 +360,7 @@ export function GarageSaleView({
   onNavigate?: (target: 'dealer-stock' | 'dealer-people' | 'dealer-renave-book') => void;
 }) {
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
+  const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -370,8 +375,9 @@ export function GarageSaleView({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const ov = await fetchRenaveDealerOverviewApi(authToken);
+      const [ov, list] = await Promise.all([fetchRenaveDealerOverviewApi(authToken), fetchRenaveDealerPeopleApi(authToken)]);
       setData(ov);
+      setPeople(list);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao carregar veículos disponíveis.');
     } finally {
@@ -505,7 +511,7 @@ export function GarageSaleView({
           <CrudField label="Comprador (PF / PJ)" required span={2}>
             <CrudSelect value={buyerPersonId} onChange={(e) => setBuyerPersonId(e.target.value)}>
               <option value="">Selecione o comprador cadastrado...</option>
-              {(data?.people ?? []).map((p) => (
+              {people.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.fullName} ({p.document})
                 </option>
