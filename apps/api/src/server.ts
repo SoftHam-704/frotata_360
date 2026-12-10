@@ -792,6 +792,7 @@ export function createFrotasServer(
                     activeSettings.dealerUf || 'PE',
                     activeSettings.dealerCnaePrincipal,
                     activeSettings.renaveIntegratorProvider,
+                    Boolean(activeSettings.dealerUf),
                   );
               sendJson(res, 200, ov);
               return;

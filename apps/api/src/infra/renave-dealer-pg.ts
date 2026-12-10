@@ -1148,7 +1148,7 @@ export function createInMemoryRenaveDealerService() {
   };
 
   return {
-    getOverview(tenantId: string, pilotUf: string, dealerCnaePrincipal: string | null, integratorProvider: string): RenaveDealerOverview {
+    getOverview(tenantId: string, pilotUf: string, dealerCnaePrincipal: string | null, integratorProvider: string, ufConfigured = false): RenaveDealerOverview {
       const uf = pilotUf || 'PE';
       const feeMap = feesByTenant.get(tenantId);
       const ufFeeConfig = feeMap?.get(uf) ?? buildDefaultUfFeeConfig(uf);
@@ -1156,6 +1156,7 @@ export function createInMemoryRenaveDealerService() {
         pilotUf: uf,
         dealerCnaePrincipal,
         integratorProvider,
+        ufConfigured,
         hasActiveCertA1: true,
         vehicles: getList(vehiclesByTenant, tenantId),
         people: getList(peopleByTenant, tenantId),

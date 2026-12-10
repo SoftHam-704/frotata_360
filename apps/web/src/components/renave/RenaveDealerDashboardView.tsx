@@ -400,7 +400,7 @@ export function RenaveDealerDashboardView({
                     Vendas & Pós-Venda (Transferência)
                   </p>
                   <span className="font-data text-[10px] font-bold text-emerald-400 shrink-0 whitespace-nowrap">
-                    RENAVE Auto
+                    RENAVE simulado
                   </span>
                 </div>
                 <p className="mt-2 font-data text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tabular-nums">
@@ -544,12 +544,12 @@ export function RenaveDealerDashboardView({
                           </span>
                           {renaveOk && (
                             <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-data text-[9px] font-bold text-emerald-300">
-                              RENAVE ✓
+                              RENAVE (sim.) ✓
                             </span>
                           )}
                           {renaveAlert && (
                             <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-data text-[9px] font-bold text-amber-300">
-                              RENAVE !
+                              RENAVE (sim.) !
                             </span>
                           )}
                         </div>
