@@ -20,7 +20,7 @@ A opção (a) é sempre a recomendada.
 | D-30 | Dados novos do veículo (migration 011) | Aprovar colunas opcionais de data de entrada, data de pronto para venda, data de venda e preço anunciado, mais o histórico de remarcação | Painel só com o que já existe, sem aging, giro nem período | | aprovada (a) | Direção (2026-12-10) |
 | D-31 | Painel por tipo de loja | Mesmos cards-base para revenda e seminovos de concessionária; tipo declarado no cabeçalho; estoque próprio e consignado em linhas separadas; nenhum card de zero-quilômetro | Um painel distinto por nicho | Painel único, sem declarar o tipo | aprovada (a) | Direção (2026-12-10) |
 | D-32 | Caminho da NF-e. **Fecha a D-10 do v2** | Agora: vincular a nota à operação, importar o XML autorizado e conciliar, **sem emitir**. A emissão fica para a fase G8, condicionada | Emitir já, pelo MeuDFe | Emitir já, direto na ACBr, pelo Frotas 360 | aprovada (a) | Direção (2026-12-10) |
-| D-33 | Provedor de emissão. **Só precisa ser decidida antes da G8** | MeuDFe como serviço fiscal interno da casa, se ele puder expor emissão a partir de outro produto no prazo necessário (B-V4-03). Mantém um único núcleo fiscal, como pedem ADR-001 e ADR-006 | ACBr API direto pelo Frotas 360, reaproveitando o emissor de referência da casa e revisando ADR-001 e ADR-006 | Provedor de mercado | pendente (não bloqueia G0 a G7) | |
+| D-33 | Provedor de emissão. **Só precisa ser decidida antes da G8** | MeuDFe como serviço fiscal interno da casa, se ele puder expor emissão a partir de outro produto no prazo necessário (B-V4-03). Mantém um único núcleo fiscal, como pedem ADR-001 e ADR-006 | ACBr API direto pelo Frotas 360, reaproveitando o emissor de referência da casa e revisando ADR-001 e ADR-006 | Provedor de mercado | aprovada (b) | Direção (2026-12-10): "MeuDFe é referência; usar tudo que puder de lá" (interpretação; confirmar) |
 | D-34 | Tela fiscal de demonstração (`GarageNfeFiscalView`) | Fica no ar com as correções da G1 e o selo "Demonstração — não emite nem valida nota fiscal", até a G7 substituí-la | Sai do menu até a tela real existir | Manter como está | aprovada (a) | Direção (2026-12-10) |
 | D-35 | Aprovação da matriz fiscal | Nenhuma regra nasce aprovada. Aprovação por `ADMIN`, informando nome e registro profissional do contador e a data, com versão, vigência e evento WORM. Operação fiscal sem regra aprovada não segue | Novo papel `CONTADOR`, com login próprio, que aprova | | aprovada (a) | Direção (2026-12-10) |
 | D-36 | Guarda do XML importado | No PostgreSQL, em tabela própria com RLS + FORCE, por cinco anos | Armazenamento de objetos da casa, com o banco guardando só a referência | | aprovada (a) | Direção (2026-12-10) |
@@ -59,7 +59,7 @@ A opção (a) é sempre a recomendada.
 | B-V4-13 | Validação do especialista de revenda | O pacote se declara conteúdo E1 e encanamento E0 | Todas | Usado como método; nenhum parâmetro dele vira código | Médio | Quem faz o gate do pacote (Guardião, direção ou parceiro do ramo)? |
 | B-V4-14 | Expectativa criada pela tela de demonstração | Se já foi mostrada a clientes, retirar itens na G1 exige comunicação | G1 | Não foi mostrada fora da casa | Médio | A tela fiscal ou o painel já foram apresentados a algum cliente? **RESPONDIDA pela direção (2026-12-10): o sistema nunca foi apresentado a ninguém.** A G1 não exige comunicação a clientes |
 | B-V4-15 | Origem da aptidão | Hoje é declaração. Rede de vistoria, DETRAN ou integradora podem fornecer o dado | G1 | Declaração manual com origem, autor e data (D-29) | Baixo | Há previsão de fonte automática? |
-| B-V4-16 | Leitor de XML | O Node não traz um. A regra do v3 veda dependência nova sem decisão | G6 | Uma biblioteca de leitura de XML, com entidades externas desligadas, aprovada junto com a D-32 | Médio | Aprova uma dependência para ler XML? A alternativa é extração própria, mais frágil |
+| B-V4-16 | Leitor de XML | O Node não traz um. A regra do v3 veda dependência nova sem decisão | G6 | Uma biblioteca de leitura de XML, com entidades externas desligadas, aprovada junto com a D-32 | Médio | Aprova uma dependência para ler XML? A alternativa é extração própria, mais frágil **RESOLVIDO (2026-12-10):** `fast-xml-parser` 5.9.3, mesma versão do MeuDFe, leitura reforçada (adendo 02 §4). |
 | B-V4-17 | Tamanho e retenção do XML no banco | Cinco anos de XML por loja | G2 | **PROPOSTA (G2, pendente de confirmação da direção):** limite de 1 MiB por arquivo (restrição `chk_fdx_size` na 011; a SEFAZ limita a mensagem de envio a 500 KB). Estimativa: 20 KB × 100 notas/mês × 60 meses ≈ 120 MB por loja antes da compressão TOAST | Baixo | Confirma 1 MiB e o volume de 100 notas por loja por mês? |
 
 ---
@@ -75,6 +75,29 @@ Parecer: **reprovado para a G2** até D-37 e a estratégia de preenchimento sob 
 - **Papel aplicador atual:** `webadmin`, superusuário com `BYPASSRLS`. Dono das 26 tabelas de `frotas`, do schema `frotas` e de `public.schema_migrations`.
 - **Papéis existentes:** `frotas_app` (sem privilégio), `masterfisher_app` e `masterfisher_migracao` (modelo da casa, de outro produto). **Não existe papel de migração do Frotas 360**: a D-37 o cria.
 - Tudo lido em transação `READ ONLY`, sem impressão de credenciais.
+
+## 2c. Adendo 02 (emissão própria, MeuDFe como referência)
+
+Instrução da direção em 2026-12-10: *"nossa missão é entregar o pacote completo ao cliente; o MeuDFe é só referência; use tudo que puder de lá"*. Detalhe em `war-games/war-game-v4-addendum-02-emissao-propria.md`.
+
+- **D-32 (alterada):** de "vincular, importar e conciliar agora; emitir depois" para **emitir no Frotas 360** (homologação até o "pode"). Importar XML segue existindo.
+- **D-33:** aprovada **(b)**, ACBr direto reaproveitando o MeuDFe. Fica descartado o MeuDFe como serviço (não tem acesso entre sistemas).
+- **G8 promovida** de condicional a compromisso, dividida em G8a (infraestrutura ACBr), G8b (builder e três cenários) e G8c (eventos).
+
+| ID | Decisão | Recomendação | Status |
+|---|---|---|---|
+| D-38 | Onde mora o certificado quando a emissão passa por ACBr | Cofre A1 atual guarda o `.pfx` cifrado; envio à ACBr na hora do cadastro, senha só em memória, nunca gravada | pendente |
+| D-39 | Trava de produção | Ambiente por empresa em tabela, padrão homologação, produção só com `NFE_ALLOW_PRODUCTION` ligada, só ADMIN, confirmação em duas etapas, evento WORM; ignora `ACBR_AMBIENTE` do `.env` | pendente |
+| D-40 | Série da NF-e | Série própria por empresa, configurável (evita a 539 de sistema legado); valor da loja e do contador | pendente |
+| D-41 | Quando a nota é emitida no fluxo da garagem | Operação gera a prévia; transmissão é ato explícito; RENAVE só depois da autorização | pendente |
+
+| ID | O que falta | Fase | Observação |
+|---|---|---|---|
+| CRED-F01 | Credenciais de **homologação** da ACBr com escopo `nfe` | G8a | Pelo cano opaco. Histórico do MeuDFe: 403 em 20/09, depois atribuído à credencial local; NF-e em homologação autorizada em 27/07 |
+| CRED-F02 | Certificado A1 **de teste** de CNPJ credenciado como emissor de NF-e na SEFAZ da UF da loja | G8a | O da M&M no MeuDFe venceu em 05/08/2026 |
+| CRED-F03 | CNPJ de homologação com inscrição estadual ativa | G8a | Emitente de teste |
+| B-V4-18 | Série inicial da NF-e e quem a define | G8a | Contador da loja |
+| B-V4-19 | CNAE `4511-1/01` (varejo de automóveis novos) não está na lista aceita pelo RENAVE segundo o manual do concorrente; cada loja confere o cartão CNPJ | G9 | Herdado da nota do Supervisor no MeuDFe |
 
 ## 3. Achados registrados (não corrigidos neste war game)
 
