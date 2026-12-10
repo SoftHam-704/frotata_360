@@ -6,6 +6,25 @@
 
 ---
 
+## 0. Princípio: o fiscal serve a TODOS os nichos (decisão da direção, 2026-12-10)
+
+O módulo fiscal (documento, importação de XML, matriz, conciliação e, na G8, a emissão) **não é da garagem**. Serve a todo nicho de mercado, hoje e no futuro: revenda de usados, concessionária, frota e transportadora, e os que vierem.
+
+- **Módulo próprio `FISCAL`** no catálogo de nichos, habilitado em todos os nichos. Rotas em `/api/v1/fiscal/`, fora do prefixo `/api/v1/renave-dealer/` (que tem guarda de garagem).
+- **Núcleo neutro:** os arquivos fiscais não citam estoque, pátio, RENAVE nem aptidão. Vocabulário: operação, documento, item, bem.
+- **Adaptadores por nicho:** a garagem liga o fiscal ao estoque por um adaptador separado; cada nicho acrescenta o seu catálogo de operações e as suas regras na matriz. Operação desconhecida não é bloqueada.
+- **Vínculos:** a 011 só tem vínculo composto com veículo e operação da garagem. Para os demais nichos o documento existe sem vínculo até a migration 012 (B-V4-20, vínculo genérico a bens).
+- **A G8 (emissão) herda o princípio:** o emitente é a empresa, qualquer que seja o nicho; o builder não assume veículo. O grupo de veículo (`veicProd`, chassi) só entra quando o item for veículo.
+
+### 0.1 O núcleo é agnóstico de modelo de documento (direção, 2026-12-10)
+
+A transportadora dificilmente emite NF-e: o documento dela é o **CT-e (modelo 57)** e o **MDF-e (modelo 58)**. Por isso o núcleo fiscal não é centrado em NF-e:
+
+- O **modelo** do documento (55, 57, 58; 62 e 67 reconhecidos e fora do escopo atual; 65 fora de escopo definitivo) é campo de primeira classe, lido da chave de 44 posições.
+- Campos comuns a todos (chave, modelo, número, série, data, emitente, protocolo, `cStat`, autorizada) e extratores por modelo; o que não é extraído fica nulo e marcado como extração parcial.
+- Regras específicas de NF-e (troca em duas operações, devolução com referência, quantidade 1 por chassi) só valem para o modelo 55.
+- **G6** reconhece, importa e concilia os três modelos. **Nenhuma emissão de CT-e ou MDF-e** está no plano atual: a G8 emite NF-e (garagem). A emissão de CT-e e MDF-e para a transportadora seria uma fase própria (ver ledger, B-V4-21), e o MeuDFe tem os dois em produção como referência.
+
 ## 1. Decisões registradas (ver ledger-v4, seção 2c)
 
 | ID | Decisão | Situação |

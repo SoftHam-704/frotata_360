@@ -82,6 +82,7 @@ Instrução da direção em 2026-12-10: *"nossa missão é entregar o pacote com
 
 - **D-32 (alterada):** de "vincular, importar e conciliar agora; emitir depois" para **emitir no Frotas 360** (homologação até o "pode"). Importar XML segue existindo.
 - **D-33:** aprovada **(b)**, ACBr direto reaproveitando o MeuDFe. Fica descartado o MeuDFe como serviço (não tem acesso entre sistemas).
+- **Princípio (2026-12-10): o fiscal serve a TODOS os nichos** — módulo próprio `FISCAL`, rotas em `/api/v1/fiscal/`, núcleo neutro (adendo 02 §0).
 - **G8 promovida** de condicional a compromisso, dividida em G8a (infraestrutura ACBr), G8b (builder e três cenários) e G8c (eventos).
 
 | ID | Decisão | Recomendação | Status |
@@ -93,6 +94,8 @@ Instrução da direção em 2026-12-10: *"nossa missão é entregar o pacote com
 
 | ID | O que falta | Fase | Observação |
 |---|---|---|---|
+| B-V4-20 | Vínculo genérico do documento fiscal a bens de outros nichos (ex.: `frotas.vehicles` da transportadora). A 011 só tem FK composta com `renave_stock_vehicles` e `renave_operations_queue` | G7 | Documento sem vínculo para nichos que não sejam garagem; migration 012 com `subject_type`/`subject_id` | Médio | Aprova a 012 quando a transportadora precisar vincular nota a veículo? |
+| B-V4-21 | Emissão de **CT-e (57) e MDF-e (58)** para o nicho transportadora: está dentro do pacote entregue ao cliente? A transportadora dificilmente emite NF-e (direção, 2026-12-10). Hoje o plano emite só NF-e (garagem); a G6 reconhece, importa e concilia os três modelos | Fora do v4 atual | Não está no plano; o MeuDFe tem CT-e e MDF-e em produção (CT-e OS travado por credenciamento) | Alto para o cliente transportadora | Emitir CT-e e MDF-e entra no pacote, e em que prazo? Seria um war game próprio, reaproveitando o MeuDFe |
 | CRED-F01 | Credenciais de **homologação** da ACBr com escopo `nfe` | G8a | Pelo cano opaco. Histórico do MeuDFe: 403 em 20/09, depois atribuído à credencial local; NF-e em homologação autorizada em 27/07 |
 | CRED-F02 | Certificado A1 **de teste** de CNPJ credenciado como emissor de NF-e na SEFAZ da UF da loja | G8a | O da M&M no MeuDFe venceu em 05/08/2026 |
 | CRED-F03 | CNPJ de homologação com inscrição estadual ativa | G8a | Emitente de teste |
@@ -115,15 +118,15 @@ Detalhe e evidência na seção 6 do [RELATORIO-GERENTE-v4.md](RELATORIO-GERENTE
 | A-22 | Lista de pessoas enviada ao painel | G4 — **painel novo (/panel) sem pessoas; PENDENTE**: /overview ainda traz people porque GaragePeopleCrud.tsx e GarageOperationsViews.tsx dependem dele; retirar na G5 junto com a migração dessas telas |
 | A-23 | Livro do art. 330 cortado em 100 operações | G4 — API nova completa; rota antiga (`/electronic-book`) corrigida na G4-fix (2026-12-10): /book, /book/export e /electronic-book devolvem todas as operações, consulta sem LIMIT |
 | A-24 | Duas fontes de prontidão | G4 ; **G5 (2026-12-10): card Regularidade de hoje** usa so `prontidao.resumo` da API (sem nota/escore); `/overview` deixou de alimentar o painel; A-22 segue pendente (telas de pessoas) |
-| A-25 | Regras fiscais pré-aprovadas; aprovação sem gravação | G1 (retira); G6 e G7 (constrói) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
+| A-25 | Regras fiscais pré-aprovadas; aprovação sem gravação | G1 (retira); G6 e G7 (constrói) — **parte da G1 resolvida (2026-12-10)**; **G6 (2026-12-10): API da matriz com rascunho, aprovação só ADMIN com contador e CRC, versionamento, imutável depois de aprovada, revogação com motivo e WORM; sem regra aprovada a resposta é `semRegraAprovada`**; a tela fica na G7 |
 | A-26 | "XSD 4.00 OK" e "Pronto MeuDFe" por clique | G1 — **resolvido na G1 (2026-12-10)** |
-| A-27 | "Conciliado ✓" sem comparação | G1 (rótulo); G6 (conciliação real) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
+| A-27 | "Conciliado ✓" sem comparação | G1 (rótulo); G6 (conciliação real) — **parte da G1 resolvida (2026-12-10)**; **G6 (2026-12-10): `GET /api/v1/fiscal/reconciliation` compara operação x documento x registro declarado, mostra os dois valores da divergência e declara as vias sem dado; a tela fica na G7** |
 | A-28 | CFOP e CST fixos no código da tela | G1 (rótulo de referência); G6 (matriz) — **parte da G1 resolvida (2026-12-10)**; o restante segue na fase indicada |
 | A-29 | IBS e CBS a taxa fixa para qualquer regime | G1 — **resolvido na G1 (2026-12-10)** |
 | A-30 | "Exportação Contábil & SPED" é CSV do estoque | G1 — **resolvido na G1 (2026-12-10)** |
-| A-31 | Chave sem unicidade e sem conferência de emitente, número e data | G2, G3, G6 |
-| A-32 | NF-e em veículo próprio descartada em silêncio | G6 |
-| A-33 | Modo local diverge do PostgreSQL na venda | G4 e G6 |
+| A-31 | Chave sem unicidade e sem conferência de emitente, número e data | G2, G3, G6 — **G6 (2026-12-10): chave genérica (55/57/58) com DV, unicidade por empresa (409), número e série conferidos contra a chave (422), pertinência do emitente/partes por modelo** |
+| A-32 | NF-e em veículo próprio descartada em silêncio | G6 — **G6 (2026-12-10): a entrada devolve `avisos` e o vínculo de nota de entrada a veículo próprio avisa; a nota não é gravada na entrada própria (decisão conservadora)** |
+| A-33 | Modo local diverge do PostgreSQL na venda | G4 e G6 — **G6 (2026-12-10): entrada e venda gravam o documento declarado nos dois modos (PG no mesmo commit, com SAVEPOINT; local por gancho); paridade local x PG provada por pool simulado (sem banco real)** |
 | A-34 | CFOPs divergentes entre fontes internas | G6 (matriz); G9 (devolutiva) |
 | A-35 | Ações rápidas do painel sem tratamento de erro | G1 — **resolvido na G1 (2026-12-10)** |
 

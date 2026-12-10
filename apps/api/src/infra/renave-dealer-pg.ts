@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { getCompanySettingsPg } from './company-settings-pg.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
+import { garageEntryWarnings, recordGarageDocumentTx } from './fiscal-garage-adapter.ts';
 
 export type RenaveStockState =
   | 'EM_AVALIACAO'
@@ -500,7 +501,7 @@ function computeOverviewFromCollections(params: {
   };
 }
 
-function mapPersonRow(r: Record<string, unknown>): RenaveDealerPerson {
+export function mapPersonRow(r: Record<string, unknown>): RenaveDealerPerson {
   return {
     id: String(r.id),
     personType: r.person_type as 'PF' | 'PJ',
@@ -872,7 +873,7 @@ export async function submitRenaveStockEntryPg(
     stockEntryAt?: string | null;
     readyForSaleAt?: string | null;
   },
-): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord }> {
+): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord; avisos?: string[] }> {
   const informedEntryAt = parseInformedInstant(input.stockEntryAt, 'Data de entrada no estoque');
   const informedReadyAt = parseInformedInstant(input.readyForSaleAt, 'Data de pronto para venda');
   const isOwnVehicle = input.entryMode === 'VEICULO_PROPRIO';
@@ -984,6 +985,8 @@ export async function submitRenaveStockEntryPg(
 
     const vehicle = mapVehicleRow(vUpd.rows[0] as Record<string, unknown>);
     const operation = mapOperationRow(opRes.rows[0] as Record<string, unknown>);
+    // G6: nota de entrada declarada so pela chave, no mesmo commit da operacao (modulo fiscal; falha isolada por SAVEPOINT)
+    await recordGarageDocumentTx(client, empresaId, { accessKey: validatedNfeKey, direction: 'ENTRADA', actor: actorUserId, vehicleId: vehicle.id, operationId: operation.id });
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'RENAVE_STOCK_ENTRY_CONFIRMED',
@@ -991,7 +994,8 @@ export async function submitRenaveStockEntryPg(
       entityId: vehicle.id,
       payload: { legalTitle, protocol, stockCode, nfeEntryKey: validatedNfeKey },
     });
-    return { vehicle, operation };
+    const avisos = garageEntryWarnings(isOwnVehicle, input.nfeEntryKey);
+    return avisos.length ? { vehicle, operation, avisos } : { vehicle, operation };
   });
 }
 
@@ -1109,6 +1113,7 @@ export async function submitRenaveSaleExitPg(
 
     const vehicle = mapVehicleRow(vUpd.rows[0] as Record<string, unknown>);
     const operation = mapOperationRow(opRes.rows[0] as Record<string, unknown>);
+    await recordGarageDocumentTx(client, empresaId, { accessKey: validatedNfeKey, direction: 'SAIDA', actor: actorUserId, vehicleId: vehicle.id, operationId: operation.id });
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'RENAVE_SALE_EXIT_CONFIRMED',
@@ -1367,7 +1372,9 @@ export async function setListedPricePg(
 /**
  * Servico em memoria para testes de integracao sem banco Postgres (espelha 100% as regras do PG).
  */
-export function createInMemoryRenaveDealerService() {
+export interface RenaveDocumentDeclaration { tenantId: string; accessKey: string; direction: 'ENTRADA' | 'SAIDA'; actor: string; vehicleId: string; operationId: string }
+/** `onDocument`: gancho do modo local para o modulo fiscal (documento declarado so pela chave). */
+export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: RenaveDocumentDeclaration) => void } = {}) {
   const peopleByTenant = new Map<string, RenaveDealerPerson[]>();
   const vehiclesByTenant = new Map<string, RenaveStockVehicle[]>();
   const opsByTenant = new Map<string, RenaveOperationRecord[]>();
@@ -1579,7 +1586,9 @@ export function createInMemoryRenaveDealerService() {
         updatedAt: v.updatedAt,
       };
       getList(opsByTenant, tenantId).unshift(op);
-      return { vehicle: v, operation: op };
+      if (validatedKey) hooks.onDocument?.({ tenantId, accessKey: validatedKey, direction: 'ENTRADA', actor: actorUserId, vehicleId: v.id, operationId: op.id });
+      const avisos = garageEntryWarnings(isOwn, input.nfeEntryKey);
+      return avisos.length ? { vehicle: v, operation: op, avisos } : { vehicle: v, operation: op };
     },
     submitSaleExit(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveSaleExitPg>[4]) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
@@ -1628,6 +1637,7 @@ export function createInMemoryRenaveDealerService() {
         updatedAt: v.updatedAt,
       };
       getList(opsByTenant, tenantId).unshift(op);
+      hooks.onDocument?.({ tenantId, accessKey: validatedKey, direction: 'SAIDA', actor: actorUserId, vehicleId: v.id, operationId: op.id });
       return { vehicle: v, operation: op };
     },
     confirmCrv(tenantId: string, vehicleId: string) {
@@ -1655,6 +1665,9 @@ export function createInMemoryRenaveDealerService() {
     },
     getVehicles(tenantId: string): RenaveStockVehicle[] {
       return getList(vehiclesByTenant, tenantId);
+    },
+    getPeople(tenantId: string): RenaveDealerPerson[] {
+      return getList(peopleByTenant, tenantId);
     },
     getOperations(tenantId: string): RenaveOperationRecord[] {
       return getList(opsByTenant, tenantId);

@@ -15,6 +15,7 @@ export type AppModuleId =
   | 'FLEET_EXECUTIVE'
   | 'FLEET_CRUDS'
   | 'FLEET_DEMOBILIZATION'
+  | 'FISCAL'
   | 'SYSTEM_COMPLIANCE';
 export type HomeViewId = 'renave-dealer-dashboard' | 'control-tower';
 
@@ -130,6 +131,12 @@ export const APP_MODULES_CATALOG: Record<AppModuleId, ModuleDefinition> = {
     menuViewIds: ['demobilization'],
     apiRoutePrefixes: ['/api/v1/demobilization'],
   },
+  FISCAL: {
+    id: 'FISCAL',
+    label: 'Fiscal (documentos, matriz e conciliacao)',
+    menuViewIds: [],
+    apiRoutePrefixes: ['/api/v1/fiscal'],
+  },
   SYSTEM_COMPLIANCE: {
     id: 'SYSTEM_COMPLIANCE',
     label: 'Sistema & Compliance',
@@ -164,7 +171,7 @@ export const MARKET_NICHES_CATALOG: Record<MarketNicheId, NicheDefinition> = {
     shortLabel: 'Revenda de Usados',
     description:
       'Garagens, lojas multimarcas e revendas de seminovos com gestão de pátio, margem real e escrituração RENAVE automática.',
-    modules: ['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE'],
+    modules: ['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE', 'FISCAL'],
     homeView: 'renave-dealer-dashboard',
     routePrefixes: ['/api/v1/renave-dealer'],
     acceptedPrimaryCnaes: [
@@ -200,7 +207,7 @@ export const MARKET_NICHES_CATALOG: Record<MarketNicheId, NicheDefinition> = {
     shortLabel: 'Concessionária',
     description:
       'Concessionárias autorizadas operando estoque de seminovos com controle de marcas representadas e escrituração RENAVE.',
-    modules: ['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE'],
+    modules: ['GARAGE_SALES', 'GARAGE_RENAVE_DOCS', 'SYSTEM_COMPLIANCE', 'FISCAL'],
     homeView: 'renave-dealer-dashboard',
     routePrefixes: ['/api/v1/renave-dealer'],
     acceptedPrimaryCnaes: [
@@ -239,7 +246,7 @@ export const MARKET_NICHES_CATALOG: Record<MarketNicheId, NicheDefinition> = {
     shortLabel: 'Frota & Transportadora',
     description:
       'Transportadoras e frotas corporativas com Torre de Controle 360°, multas SNE/NIC, escala de motoristas, TCO e alertas.',
-    modules: ['FLEET_EXECUTIVE', 'FLEET_CRUDS', 'FLEET_DEMOBILIZATION', 'SYSTEM_COMPLIANCE'],
+    modules: ['FLEET_EXECUTIVE', 'FLEET_CRUDS', 'FLEET_DEMOBILIZATION', 'SYSTEM_COMPLIANCE', 'FISCAL'],
     homeView: 'control-tower',
     routePrefixes: [
       '/api/v1/control-tower',
@@ -310,7 +317,8 @@ export function nichesFromLegacyProfile(profile: LegacyBusinessProfile): {
 
 export function resolveEnabledModules(niches: readonly MarketNicheId[]): AppModuleId[] {
   const normalized = normalizeNicheList(niches);
-  const set = new Set<AppModuleId>();
+  // Fiscal serve a todos os nichos (inclusive os que vierem): sempre habilitado.
+  const set = new Set<AppModuleId>(['FISCAL']);
   for (const id of normalized) {
     for (const mod of MARKET_NICHES_CATALOG[id].modules) {
       set.add(mod);

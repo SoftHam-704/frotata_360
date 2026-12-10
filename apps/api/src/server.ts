@@ -136,6 +136,8 @@ import {
   getElectronicBookArt330Pg,
   getRenaveDealerOverviewPg,
   RenaveDealerError,
+  mapOperationRow,
+  mapVehicleRow,
   runAptitudeCheckPg,
   submitRenaveSaleExitPg,
   submitRenaveStockEntryPg,
@@ -144,10 +146,28 @@ import {
   type RenaveUfFeeConfig,
 } from './infra/renave-dealer-pg.ts';
 import { createInMemoryPanelSettingsStore, handleRenaveDealerPanelRoute } from './infra/renave-dealer-panel.ts';
+import {
+  createInMemoryFiscalStore,
+  createLocalFiscalRepo,
+  createPgFiscalRepo,
+  handleFiscalRoute,
+  insertDeclaredDocument,
+  type FiscalNichePort,
+} from './infra/fiscal-documents.ts';
+import { createGarageFiscalPort } from './infra/fiscal-garage-adapter.ts';
+import { XML_MAX_BODY_BYTES } from './infra/fiscal-xml-reader.ts';
 
 const fallbackCompanySettings = new Map<string, CompanySettingsRecord>();
 const fallbackCompanyProfiles = new LocalCompanyProfileStore();
-const fallbackRenaveDealer = createInMemoryRenaveDealerService();
+const fallbackFiscalStore = createInMemoryFiscalStore();
+const fallbackRenaveDealer = createInMemoryRenaveDealerService({
+  // G6: nota declarada na entrada/venda da garagem entra no modulo fiscal (modo local)
+  onDocument: (d) => {
+    void insertDeclaredDocument(createLocalFiscalRepo(fallbackFiscalStore, d.tenantId), {
+      accessKey: d.accessKey, direction: d.direction, actor: d.actor, assetId: d.vehicleId, operationId: d.operationId,
+    }).catch(() => undefined);
+  },
+});
 const fallbackPanelSettings = createInMemoryPanelSettingsStore();
 
 const __filename = fileURLToPath(import.meta.url);
@@ -187,22 +207,40 @@ function sendJson(res: ServerResponse, statusCode: number, body: unknown): void 
   res.end(payload);
 }
 
-async function readRawBody(req: IncomingMessage): Promise<string> {
+const DEFAULT_BODY_LIMIT_BYTES = 5 * 1024 * 1024;
+/** Estouro do limite do corpo: erro tipado, respondido como 413 (nao 500). */
+class PayloadTooLargeError extends Error {
+  readonly statusCode = 413;
+  readonly limitBytes: number;
+  constructor(limitBytes: number) {
+    super(`Payload excede o limite de ${limitBytes / 1_048_576} MB.`);
+    this.name = 'PayloadTooLargeError';
+    this.limitBytes = limitBytes;
+  }
+}
+
+async function readRawBody(req: IncomingMessage, limitBytes = DEFAULT_BODY_LIMIT_BYTES): Promise<string> {
   const chunks: Buffer[] = [];
   let totalBytes = 0;
+  let exceeded = false;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
-    if (totalBytes > 5 * 1024 * 1024) {
-      throw new Error('Payload excede o limite de 5 MB.');
+    if (totalBytes > limitBytes) {
+      // para de acumular e DRENA o resto (com teto) para a resposta 413 chegar ao cliente; depois fecha o request
+      exceeded = true;
+      chunks.length = 0;
+      if (totalBytes > limitBytes * 4) { req.destroy(); break; }
+      continue;
     }
-    chunks.push(buf);
+    if (!exceeded) chunks.push(buf);
   }
+  if (exceeded) throw new PayloadTooLargeError(limitBytes);
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage): Promise<T> {
-  const raw = await readRawBody(req);
+async function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, limitBytes = DEFAULT_BODY_LIMIT_BYTES): Promise<T> {
+  const raw = await readRawBody(req, limitBytes);
   if (!raw.trim()) return {} as T;
   return JSON.parse(raw) as T;
 }
@@ -767,6 +805,82 @@ export function createFrotasServer(
             }
             throw err;
           }
+        }
+
+        // Modulo Fiscal (G6): serve a todos os nichos; nucleo neutro, a garagem entra pelo adaptador
+        if (pathname.startsWith('/api/v1/fiscal/')) {
+          const activeSettings =
+            pgEmpresaId !== null && options?.authPools
+              ? await getFullCompanySettingsPg(options.authPools.appPool, pgEmpresaId)
+              : fallbackCompanyProfiles.getFull(tenantId);
+          const modCheck = checkModuleAccess(activeSettings.activeNiches, pathname);
+          if (!modCheck.ok) {
+            sendJson(res, modCheck.statusCode, { error: modCheck.error });
+            return;
+          }
+          const usePg = pgEmpresaId !== null && Boolean(options?.authPools);
+          const appPool = options?.authPools?.appPool;
+          const cleanDoc = (v: unknown) => String(v ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase() || null;
+          let storeDocument = cleanDoc(auth.cnpj);
+          if (!storeDocument && usePg) {
+            try {
+              const r = await withTenantContext(appPool!, pgEmpresaId!, (c) => c.query('SELECT cnpj FROM frotas.empresa WHERE id = $1 LIMIT 1', [pgEmpresaId]));
+              storeDocument = cleanDoc((r.rows[0] as { cnpj?: string } | undefined)?.cnpj);
+            } catch {
+              storeDocument = null;
+            }
+          }
+          // conjunto de CNPJs da empresa (matriz + filiais); no modo local so o do token
+          const storeDocuments = new Set<string>(storeDocument ? [storeDocument] : []);
+          if (usePg && /\/documents\/import-xml$/.test(pathname)) {
+            const le = await withTenantContext(appPool!, pgEmpresaId!, (c) => c.query('SELECT cnpj FROM frotas.legal_entities WHERE empresa_id = $1 LIMIT 200', [pgEmpresaId]));
+            for (const row of le.rows as Array<{ cnpj?: string }>) { const d = cleanDoc(row.cnpj); if (d) storeDocuments.add(d); }
+          }
+          const hasGarage = activeSettings.activeNiches.some((n) => n === 'REVENDA_USADOS' || n === 'CONCESSIONARIA');
+          // colunas explicitas (sem curinga): so o que o adaptador usa, mais as que o mapeador exige
+          const VEH_COLS = 'id, vin_chassi, plate, renavam, brand, model, year_fab, year_model, uf, stock_state, aptitude_status, entry_title, seller_person_id, buyer_person_id, purchase_value_cents, sale_value_cents, nfe_entry_key, nfe_exit_key, stock_entry_at, sold_at, created_at, updated_at';
+          const OP_COLS = 'id, stock_vehicle_id, idempotency_key, operation_type, provider_id, status, operation_value_cents, operator_user_id, occurred_at, updated_at';
+          let port: FiscalNichePort | null = null;
+          if (hasGarage) {
+            const pgq = <T>(sql: string, params: unknown[], map: (r: Record<string, unknown>) => T) =>
+              withTenantContext(appPool!, pgEmpresaId!, async (c) => (await c.query(sql, params)).rows.map((r) => map(r as Record<string, unknown>)));
+            port = createGarageFiscalPort(
+              usePg
+                ? {
+                    vehicles: () => pgq(`SELECT ${VEH_COLS} FROM frotas.renave_stock_vehicles WHERE empresa_id = $1`, [pgEmpresaId], mapVehicleRow),
+                    operations: () => pgq(`SELECT ${OP_COLS} FROM frotas.renave_operations_queue WHERE empresa_id = $1`, [pgEmpresaId], mapOperationRow),
+                    vehicleById: async (id) => (await pgq(`SELECT ${VEH_COLS} FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2`, [pgEmpresaId, id], mapVehicleRow))[0] ?? null,
+                    operationById: async (id) => (await pgq(`SELECT ${OP_COLS} FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND id = $2`, [pgEmpresaId, id], mapOperationRow))[0] ?? null,
+                    peopleDocuments: async (ids) => {
+                      if (!ids.length) return new Map<string, string>();
+                      const rows = await pgq('SELECT id, document FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND id = ANY($2)', [pgEmpresaId, ids], (r) => [String(r.id), String(r.document)] as [string, string]);
+                      return new Map(rows);
+                    },
+                  }
+                : {
+                    vehicles: async () => fallbackRenaveDealer.getVehicles(tenantId),
+                    operations: async () => fallbackRenaveDealer.getOperations(tenantId),
+                    vehicleById: async (id) => fallbackRenaveDealer.getVehicles(tenantId).find((v) => v.id === id) ?? null,
+                    operationById: async (id) => fallbackRenaveDealer.getOperations(tenantId).find((o) => o.id === id) ?? null,
+                    peopleDocuments: async (ids) => new Map(fallbackRenaveDealer.getPeople(tenantId).filter((p) => ids.includes(p.id)).map((p) => [p.id, p.document] as [string, string])),
+                  },
+              { companyId: tenantId, storeDocument },
+            );
+          }
+          const handled = await handleFiscalRoute({
+            method,
+            pathname,
+            query: parsedUrl.searchParams,
+            actor: { id: auth.sub, role: auth.role },
+            storeDocument,
+            storeDocuments: [...storeDocuments],
+            repo: usePg ? createPgFiscalRepo(appPool!, pgEmpresaId!) : createLocalFiscalRepo(fallbackFiscalStore, tenantId),
+            port,
+            // so a importacao em lote tem corpo maior (XML_MAX_BODY_BYTES); o limite global de 5 MB nao muda
+            readBody: () => readJsonBody<Record<string, unknown>>(req, pathname === '/api/v1/fiscal/documents/import-xml' ? XML_MAX_BODY_BYTES : DEFAULT_BODY_LIMIT_BYTES),
+            send: (status, body) => sendJson(res, status, body),
+          });
+          if (handled) return;
         }
 
         // Modulo Garagens & Concessionarias RENAVE (Bloco 1) — protegido por guarda de modulo (N4)
@@ -2254,6 +2368,11 @@ export function createFrotasServer(
 
       sendJson(res, 404, { error: 'Recurso nao encontrado.' });
     } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        res.setHeader('Connection', 'close');
+        sendJson(res, 413, { error: err.message, limiteBytes: err.limitBytes });
+        return;
+      }
       if (err instanceof AuthServiceError) {
         const status = err.code === 'DUPLICATE_USER_NAME' ? 409 : 422;
         sendJson(res, status, { error: err.message, code: err.code });
