@@ -33,7 +33,6 @@ export type GarageNavigateTarget =
   | 'dealer-sale'
   | 'dealer-people'
   | 'dealer-renave-book'
-  | 'dealer-nfe-fiscal'
   | 'renave-dealer-ops'
   | 'certificates-serpro'
   | 'company-settings'

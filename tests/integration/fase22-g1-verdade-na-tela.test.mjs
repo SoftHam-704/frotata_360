@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const dash = readFileSync('apps/web/src/components/renave/RenaveDealerDashboardView.tsx', 'utf8');
-const fiscal = readFileSync('apps/web/src/components/renave/GarageNfeFiscalView.tsx', 'utf8');
 
 test('G1: painel da garagem nao contem conteudo fabricado retirado', () => {
   for (const term of ['splineHistory', '12000', 'Meta Loja', 'runRenaveAptitudeApi', 'ÓTIMO', 'Integrado · Regular']) {
@@ -11,17 +10,10 @@ test('G1: painel da garagem nao contem conteudo fabricado retirado', () => {
   }
 });
 
-test('G1: tela fiscal nao contem aprovacao, validacao ou calculo fabricados', () => {
-  for (const term of [
-    'approvedByAccountant: true',
-    'XSD 4.00 OK',
-    'Pronto MeuDFe',
-    'Pronto p/ MeuDFe',
-    'ibsTestCents',
-    'cbsTestCents',
-    'Conciliado ✓',
-  ]) {
-    assert.equal(fiscal.includes(term), false, `tela fiscal ainda contem: ${term}`);
-  }
-  assert.ok(fiscal.includes('Demonstração — não emite nem valida nota fiscal'));
+test('G1/G7: a tela fiscal de demonstracao da garagem foi aposentada em favor do modulo Fiscal', () => {
+  assert.equal(existsSync('apps/web/src/components/renave/GarageNfeFiscalView.tsx'), false);
+  const app = readFileSync('apps/web/src/App.tsx', 'utf8');
+  assert.equal(app.includes('GarageNfeFiscalView'), false);
+  assert.equal(app.includes('dealer-nfe-fiscal'), false);
+  assert.ok(app.includes("tabId === 'fiscal'"));
 });

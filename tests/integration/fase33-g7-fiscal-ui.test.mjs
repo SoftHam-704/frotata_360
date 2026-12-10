@@ -25,8 +25,8 @@ test('G7: tela Fiscal registrada no App e visivel para todo nicho com FISCAL', (
   // o menu fiscal nao depende de modulo de nicho
   const cat = app.slice(app.indexOf('const fiscalCategory'), app.indexOf('const filteredSystemNavItems'));
   assert.equal(/GARAGE_|FLEET_/.test(cat), false);
-  // a tela da garagem (G1) segue so no menu da garagem
-  assert.ok(app.includes("tabId === 'dealer-nfe-fiscal'"));
+  // a tela de demonstracao da garagem (G1) foi aposentada: so existe o modulo Fiscal
+  assert.equal(app.includes('dealer-nfe-fiscal'), false);
 });
 
 test('G7: cliente de API cobre todas as rotas fiscais da G6', () => {
