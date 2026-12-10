@@ -34,6 +34,7 @@ export type GarageNavigateTarget =
   | 'dealer-sale'
   | 'dealer-people'
   | 'dealer-renave-book'
+  | 'dealer-nfe-fiscal'
   | 'renave-dealer-ops'
   | 'certificates-serpro'
   | 'company-settings'
@@ -571,6 +572,13 @@ export function RenaveDealerDashboardView({
                   className="cursor-pointer rounded-lg border border-sky-500/35 bg-sky-500/10 px-2 py-1 font-data text-[10px] font-bold text-sky-300"
                 >
                   Livro RENAVE · {data?.operations.length ?? 0}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('dealer-nfe-fiscal')}
+                  className="cursor-pointer rounded-lg border border-[#68ACBF]/40 bg-[#047C94]/15 px-2 py-1 font-data text-[10px] font-bold text-[#68ACBF]"
+                >
+                  Fiscal NF-e 55
                 </button>
               </div>
             </div>

@@ -40,6 +40,7 @@ import { AlertAutomationView } from './components/AlertAutomationView';
 import { CompanySettingsView, type SettingsTab } from './components/CompanySettingsView';
 import { RenaveDealerDashboardView } from './components/renave/RenaveDealerDashboardView';
 import { RenaveDealerOperationsView } from './components/renave/RenaveDealerOperationsView';
+import { GarageNfeFiscalView } from './components/renave/GarageNfeFiscalView';
 import {
   RepOneSidebar,
   SIDEBAR_CATEGORY_ICONS,
@@ -102,6 +103,7 @@ type ActiveView =
   | 'dealer-sale'
   | 'dealer-people'
   | 'dealer-renave-book'
+  | 'dealer-nfe-fiscal'
   | 'design-system';
 
 const STORAGE_KEY_THEME = 'softham_frotas360_theme_v1';
@@ -527,6 +529,7 @@ export default function App() {
     'dealer-sale': 'Garagem · Vendas & Fechamento',
     'dealer-people': 'Garagem · Clientes & Parceiros',
     'dealer-renave-book': 'Documentação · RENAVE & Livro Art. 330',
+    'dealer-nfe-fiscal': 'Documentação · Fiscal NF-e 55 & Conciliação',
     'design-system': 'Design System Oficial',
   };
 
@@ -591,6 +594,7 @@ export default function App() {
     'dealer-sale': 'Vendas & Saída',
     'dealer-people': 'Clientes',
     'dealer-renave-book': 'RENAVE & Art. 330',
+    'dealer-nfe-fiscal': 'Fiscal NF-e',
     'design-system': 'Design System',
   };
 
@@ -688,6 +692,11 @@ export default function App() {
         caption: 'Integração · Fila · Taxas UF',
       },
       {
+        id: 'dealer-nfe-fiscal',
+        label: 'Fiscal NF-e & Conciliação',
+        caption: 'NF-e 55 · IBS/CBS · 4 Vias',
+      },
+      {
         id: 'demobilization',
         label: 'Mapa 27 UFs & Regras',
         caption: 'RENAVE Usados vs ATPV-e',
@@ -764,6 +773,7 @@ export default function App() {
     'dealer-sale': <Gauge className="w-4 h-4 shrink-0" aria-hidden="true" />,
     'dealer-people': <Users className="w-4 h-4 shrink-0" aria-hidden="true" />,
     'dealer-renave-book': <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />,
+    'dealer-nfe-fiscal': <FileWarning className="w-4 h-4 shrink-0" aria-hidden="true" />,
   };
 
   const renderNavGroup = (heading: string, items: SidebarNavItem[]) => (
@@ -1344,6 +1354,14 @@ export default function App() {
                             ? 'book'
                             : 'stock'
                   }
+                />
+              )}
+
+              {tabId === 'dealer-nfe-fiscal' && (
+                <GarageNfeFiscalView
+                  authToken={session.accessToken}
+                  companySettings={companySettings}
+                  onNavigate={(target) => openViewTab(target)}
                 />
               )}
 
