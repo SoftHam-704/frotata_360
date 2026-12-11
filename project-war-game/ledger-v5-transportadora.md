@@ -67,16 +67,16 @@ Ver `war-games/war-game-v5-addendum-01-auditoria-e-demonstracao.md`. Decisões r
 
 | ID | Decisão | Status |
 |---|---|---|
-| D-44 (revisada) | Prazo informado ou calculado da notificação, com origem; senão "prazo desconhecido" | pendente de reaprovação |
-| D-45 (revisada) | Sem pontos; por motorista, nº de multas e custo | pendente de reaprovação |
-| D-52 (revisada) | NIC evitada só com aceite do condutor no prazo; SNE só elegível e paga até o vencimento | pendente de reaprovação |
+| D-44 (revisada) | Prazo informado ou calculado da notificação, com origem; senão "prazo desconhecido" | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
+| D-45 (revisada) | Sem pontos; por motorista, nº de multas e custo | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
+| D-52 (revisada) | NIC evitada só com aceite do condutor no prazo; SNE só elegível e paga até o vencimento | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
 | D-54 | Origem de prazos e CRLV (migration 014) e legado marcado | **aprovada** — direção, 2026-12-11 ("aprovo D-54 e D-55") |
 | D-55 | Economias antigas recalculadas e marcadas "não auditada" | **aprovada** — direção, 2026-12-11 ("aprovo D-54 e D-55") |
-| D-56 | Campo "admite indicação" por multa | pendente |
-| D-57 | Webhook e-Frotas com HMAC obrigatório e marcado não integrado | pendente |
-| D-58 | Portão único de envio externo + modo demonstração | pendente |
-| D-59 | Empresa de teste/demonstração híbrida | pendente |
-| D-60 | Trocar a chave do cofre de produção; Toxicológico sai | pendente |
+| D-56 | Campo "admite indicação" por multa | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
+| D-57 | Webhook e-Frotas com HMAC obrigatório e marcado não integrado | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
+| D-58 | Portão único de envio externo + modo demonstração | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
+| D-59 | Empresa de teste/demonstração híbrida | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
+| D-60 | Trocar a chave do cofre de produção; Toxicológico sai | **aprovada** — direção, 2026-12-11 ("Aprovo D-44, D-45 e D-52 revisadas e D-56 a D-60") |
 
 Conferência curta do revisor (2026-12-11): **APTO COM AJUSTES**, 10 ajustes integrados no adendo §6. TE e T10 só rodam com os ajustes 1 a 4.
 
