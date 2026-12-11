@@ -97,3 +97,7 @@ Achados altos A1 (condutor pela atribuição de hoje, não da data da infração
 | D-61 | Migration 015: `frotas_app` perde UPDATE e DELETE em `audited_savings` (só inclusão de fato); `audit_status` passa a ter padrão `NAO_AUDITADA` e só o código grava `AUDITADA` explicitamente | **aprovada** — direção, 2026-12-11 ("aprovo D-61") |
 
 D-59 revista pela direção (2026-12-11): **o CNPJ da SoftHam não será usado na empresa de demonstração** ("não quero meu CNPJ na demonstração"). O ajuste 4 do adendo §6 (CNPJ controlado pela SoftHam) fica sem efeito; alternativa a decidir (D-62).
+
+| ID | Decisão | Status |
+|---|---|---|
+| D-62 | Empresa de demonstração com CNPJ fictício de dígito válido, conferido na base pública da Receita como inexistente antes de gravar; CNPJ mascarado na tela em modo demonstração; razão social claramente fictícia; número registrado neste ledger | **aprovada** — direção, 2026-12-11 ("aprovo D-62") |
