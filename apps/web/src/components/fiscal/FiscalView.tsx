@@ -78,7 +78,7 @@ export function FiscalView({ authToken, userRole, companyName }: FiscalViewProps
       </div>
 
       <div role="tabpanel" id={`fiscal-panel-${tab}`} aria-labelledby={`fiscal-tab-${tab}`}>
-        {tab === 'documents' && <FiscalDocumentsTab authToken={authToken} canWrite={canWrite} />}
+        {tab === 'documents' && <FiscalDocumentsTab authToken={authToken} canWrite={canWrite} isAdmin={isAdmin} />}
         {tab === 'rules' && <FiscalRulesTab authToken={authToken} canWrite={canWrite} isAdmin={isAdmin} />}
         {tab === 'reconciliation' && <FiscalReconciliationTab authToken={authToken} />}
       </div>

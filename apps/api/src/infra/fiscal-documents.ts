@@ -350,7 +350,7 @@ export function createPgFiscalRepo(pool: PgPoolLike, empresaId: number): FiscalR
       const upd = await c.query(`UPDATE frotas.fiscal_documents SET direction = $3 WHERE empresa_id = $1 AND id = $2 RETURNING id`, [empresaId, id, p.direction]);
       if (!upd.rows.length) throw new FiscalError(409, 'Nao foi possivel corrigir a direcao: o documento mudou. Tente novamente.');
       await appendWormEventTx(c, empresaId, { actorUserId: p.actor, action: DIRECTION_AUDIT, entityType: WORM_DOC_ENTITY, entityId: id,
-        payload: { documentId: id, previousDirection: doc.direction, newDirection: p.direction, hasReason: true, reasonLength: p.reason.length } });
+        payload: { documentId: id, previousDirection: doc.direction, newDirection: p.direction, reason: p.reason } });
       const r = await c.query(`SELECT ${DOC_COLS} FROM frotas.fiscal_documents d WHERE d.empresa_id = $1 AND d.id = $2`, [empresaId, id]);
       return docFromRow(r.rows[0] as Record<string, unknown>);
     }),
@@ -543,7 +543,7 @@ export function createLocalFiscalRepo(store: LocalFiscalStore, tenantId: string)
       const d = docs().find((x) => x.id === id);
       if (!d) return null;
       assertDirectionFixAllowed(withXml(d), p.direction, p.storeDocuments);
-      store.worm.push({ tenantId, action: DIRECTION_AUDIT, entityId: id, payload: { documentId: id, previousDirection: d.direction, newDirection: p.direction, hasReason: true, reasonLength: p.reason.length } });
+      store.worm.push({ tenantId, action: DIRECTION_AUDIT, entityId: id, payload: { documentId: id, previousDirection: d.direction, newDirection: p.direction, reason: p.reason } });
       d.direction = p.direction; d.updatedAt = nowIso();
       return withXml(d);
     },
@@ -912,6 +912,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     if (direction !== 'ENTRADA' && direction !== 'SAIDA') throw new FiscalError(422, 'Direcao deve ser ENTRADA ou SAIDA.');
     const reason = str(body.reason);
     if (!reason || reason.length < 10) throw new FiscalError(422, 'Informe o motivo da correcao (minimo 10 caracteres).');
+    if (reason.length > 500) throw new FiscalError(422, 'O motivo deve ter no maximo 500 caracteres.');
     const doc = await repo.setDirection(dirMatch[1], { actor: ctx.actor.id, direction, reason, storeDocuments: [...(ctx.storeDocuments ?? []), ...(ctx.storeDocument ? [ctx.storeDocument] : [])] });
     if (!doc) throw new FiscalError(404, 'Documento fiscal nao encontrado.');
     send(200, { documento: doc });

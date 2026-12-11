@@ -1917,6 +1917,18 @@ export function importFiscalXmlApi(authToken: string, files: Array<{ name: strin
   });
 }
 
+/** Correcao de direcao (so ADMIN): o motivo (10 a 500 caracteres) fica guardado na trilha de auditoria. */
+export function correctFiscalDocumentDirectionApi(
+  authToken: string,
+  id: string,
+  payload: { direction: FiscalDirectionApi; reason: string },
+) {
+  return fiscalRequest<{ documento: FiscalDocumentApi }>(authToken, `/api/v1/fiscal/documents/${encodeURIComponent(id)}/direction`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchFiscalRulesApi(
   authToken: string,
   filters: { status?: FiscalRuleStatusApi; page?: number; pageSize?: number } = {},

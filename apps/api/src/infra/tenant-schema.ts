@@ -260,6 +260,64 @@ function parsePgSsl(raw?: string): { rejectUnauthorized: false } | undefined {
 }
 
 /**
+ * LEITURA SEMPRE NO PRIMARIO (mesma decisao do RepGo/Smallrep, backend/src/lib/pgpool.ts, medida em 2026-08-14).
+ * O banco da SaveInCloud e um par primario + replica atras de um Pgpool-II com load_balance_mode ligado (peso 50/50).
+ * O no de leitura e sorteado por sessao: uma conexao que nasce apontada para a replica le dado atrasado — ou, sem o
+ * app.empresa_id, ZERO linhas sob RLS — sem erro nenhum. A dica do Pgpool abaixo, como PRIMEIRA coisa do texto,
+ * manda a consulta ao primario; para o Postgres ela e so um comentario. Vale para TODA consulta, dentro ou fora de
+ * transacao. Custo aceito: o app nao escala leitura na replica.
+ */
+export const PGPOOL_PRIMARY_HINT = '/*NO LOAD BALANCE*/ ';
+
+export function withPrimaryHint(sql: string): string {
+  return sql.startsWith(PGPOOL_PRIMARY_HINT) ? sql : PGPOOL_PRIMARY_HINT + sql;
+}
+
+function hintQueryArgs(args: unknown[]): unknown[] {
+  const [first, ...rest] = args;
+  if (typeof first === 'string') return [withPrimaryHint(first), ...rest];
+  if (first && typeof first === 'object' && typeof (first as { text?: unknown }).text === 'string') {
+    const cfg = first as { text: string };
+    return [{ ...cfg, text: withPrimaryHint(cfg.text) }, ...rest];
+  }
+  return args;
+}
+
+type RawPgClient = { query: (...a: unknown[]) => Promise<unknown>; release: (...a: unknown[]) => void };
+type RawPgPool = {
+  query: (...a: unknown[]) => Promise<unknown>;
+  connect: () => Promise<RawPgClient>;
+  end?: () => Promise<void>;
+  on?: (...a: unknown[]) => unknown;
+};
+
+/** Embrulha um Pool do 'pg' para que todas as consultas (do pool e dos clientes do pool) levem a dica do primario. */
+export function pinPoolToPrimary<P extends PgPoolLike>(pool: P): P {
+  const raw = pool as unknown as RawPgPool;
+  const wrapped = {
+    query: (...a: unknown[]) => raw.query(...hintQueryArgs(a)),
+    connect: async () => {
+      const client = await raw.connect();
+      return new Proxy(client, {
+        get(target, prop, receiver) {
+          if (prop === 'query') return (...a: unknown[]) => target.query(...hintQueryArgs(a));
+          const v = Reflect.get(target, prop, receiver);
+          return typeof v === 'function' ? v.bind(target) : v;
+        },
+      });
+    },
+  };
+  return new Proxy(raw, {
+    get(target, prop, receiver) {
+      if (prop === 'query') return wrapped.query;
+      if (prop === 'connect') return wrapped.connect;
+      const v = Reflect.get(target, prop, receiver);
+      return typeof v === 'function' ? v.bind(target) : v;
+    },
+  }) as unknown as P;
+}
+
+/**
  * Carrega dinamicamente o Pool real do pacote 'pg' a partir de DATABASE_URL ou DB_* do .env.
  */
 export async function createPgPoolFromEnv(
@@ -269,15 +327,15 @@ export async function createPgPoolFromEnv(
     Pool: new (cfg: Record<string, unknown>) => PgPoolLike;
   };
   if (connectionString) {
-    return new pgModule.Pool({
+    return pinPoolToPrimary(new pgModule.Pool({
       connectionString,
       max: Number(process.env.DATABASE_POOL_MAX ?? 20),
-    });
+    }));
   }
   if (!process.env.DB_HOST || !process.env.DB_NAME || !process.env.DB_USER) {
     throw new Error('Configure DATABASE_URL ou DB_HOST/DB_NAME/DB_USER no .env.');
   }
-  return new pgModule.Pool({
+  return pinPoolToPrimary(new pgModule.Pool({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT ?? 5432),
     database: process.env.DB_NAME,
@@ -285,7 +343,7 @@ export async function createPgPoolFromEnv(
     password: process.env.DB_PASSWORD,
     ssl: parsePgSsl(process.env.DB_SSL),
     max: Number(process.env.DATABASE_POOL_MAX ?? 20),
-  });
+  }));
 }
 
 /**
@@ -301,7 +359,7 @@ export async function createAppPgPoolFromEnv(): Promise<PgPoolLike> {
   if (!process.env.DB_HOST || !process.env.DB_NAME || !user) {
     throw new Error('Configure DB_HOST, DB_NAME e APP_DB_USER/APP_DB_PASSWORD no .env.');
   }
-  return new pgModule.Pool({
+  return pinPoolToPrimary(new pgModule.Pool({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT ?? 5432),
     database: process.env.DB_NAME,
@@ -309,7 +367,7 @@ export async function createAppPgPoolFromEnv(): Promise<PgPoolLike> {
     password,
     ssl: parsePgSsl(process.env.DB_SSL),
     max: Number(process.env.DATABASE_POOL_MAX ?? 20),
-  });
+  }));
 }
 
 /**
@@ -328,7 +386,7 @@ export async function createMasterPgPoolFromEnv(): Promise<PgPoolLike> {
       'Configure MASTER_DB_HOST, MASTER_DB_DATABASE e MASTER_DB_USER/MASTER_DB_PASSWORD no .env.',
     );
   }
-  return new pgModule.Pool({
+  return pinPoolToPrimary(new pgModule.Pool({
     host: process.env.MASTER_DB_HOST,
     port: Number(process.env.MASTER_DB_PORT ?? 5432),
     database: process.env.MASTER_DB_DATABASE,
@@ -336,5 +394,5 @@ export async function createMasterPgPoolFromEnv(): Promise<PgPoolLike> {
     password: process.env.MASTER_DB_PASSWORD,
     ssl: parsePgSsl(process.env.MASTER_DB_SSL),
     max: Number(process.env.MASTER_DB_POOL_MAX ?? 10),
-  });
+  }));
 }

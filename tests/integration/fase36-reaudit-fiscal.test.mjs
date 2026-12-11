@@ -44,8 +44,9 @@ test('A1: nota de emitente terceiro nao pode ser SAIDA (422, nada gravado); ENTR
 
 test('A1: sem documento da empresa configurado nao ha validacao', async () => {
   const { repo } = mkLocal();
-  for (const over of [{ storeDocument: null, storeDocuments: [] }, { storeDocument: null, storeDocuments: undefined }, { storeDocument: null }]) {
-    const r = await post(repo, { accessKey: key('55', 1100 + Math.floor(Math.random() * 800), OTHER), direction: 'SAIDA' }, over);
+  // numeros fixos e distintos: o sorteio anterior colidia de vez em quando (mesma chave => 409)
+  for (const [i, over] of [{ storeDocument: null, storeDocuments: [] }, { storeDocument: null, storeDocuments: undefined }, { storeDocument: null }].entries()) {
+    const r = await post(repo, { accessKey: key('55', 1100 + i, OTHER), direction: 'SAIDA' }, over);
     assert.equal(r.status, 201, JSON.stringify(r.body));
   }
 });
@@ -111,8 +112,8 @@ test('A3 (local): corrige, audita sem dado pessoal; mesma direcao 422; XML/vincu
   const ev = store.worm.filter((w) => w.action === 'FISCAL_DOCUMENT_DIRECTION_CORRECTED');
   assert.equal(ev.length, 1);
   assert.equal(ev[0].entityId, id);
-  assert.deepEqual(ev[0].payload, { documentId: id, previousDirection: 'SAIDA', newDirection: 'ENTRADA', hasReason: true, reasonLength: MOTIVO.length });
-  assert.ok(!JSON.stringify(ev[0].payload).includes(MOTIVO), 'texto do motivo fora da trilha');
+  assert.deepEqual(ev[0].payload, { documentId: id, previousDirection: 'SAIDA', newDirection: 'ENTRADA', reason: MOTIVO });
+  assert.equal(ev[0].payload.reason, MOTIVO, 'motivo aparado na trilha');
   // mesma direcao = 422 e sem novo evento
   assert.equal((await fix(repo, id, { direction: 'ENTRADA', reason: MOTIVO })).status, 422);
   assert.equal(store.worm.length, 1);
@@ -182,7 +183,7 @@ test('A3 (PG simulado): FOR UPDATE, depois set_config da correcao, UPDATE da dir
   assert.match(log[iLock].text, /empresa_id = \$1 AND d\.id = \$2/);
   const audit = log[iWorm].p;
   assert.equal(audit[2], 'FISCAL_DOCUMENT_DIRECTION_CORRECTED');
-  assert.ok(!audit[5].includes(MOTIVO));
+  assert.equal(JSON.parse(audit[5]).reason, MOTIVO);
   assert.equal(JSON.parse(audit[5]).previousDirection, 'SAIDA');
 });
 

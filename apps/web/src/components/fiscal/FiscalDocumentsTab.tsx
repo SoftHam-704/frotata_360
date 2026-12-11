@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Copy, FileUp, RefreshCw } from 'lucide-react';
 import {
+  correctFiscalDocumentDirectionApi,
   createFiscalDocumentApi,
   fetchFiscalDocumentsApi,
   importFiscalXmlApi,
@@ -28,6 +29,7 @@ import {
   FIELD_CLASS,
   Field,
   LoadingBlock,
+  Modal,
   Notice,
   Panel,
   Pill,
@@ -41,6 +43,8 @@ const XML_MAX_FILES = 20;
 const XML_MAX_FILE_BYTES = 1 << 20;
 const XML_MAX_BATCH_BYTES = 25 << 20;
 const PAGE_SIZE = 25;
+const REASON_MIN = 10;
+const REASON_MAX = 500;
 
 const DV_LABELS: Record<string, string> = {
   OK: 'Dígito verificador conferido',
@@ -105,17 +109,101 @@ function AssetLink({ doc }: { doc: FiscalDocumentApi }) {
   return <span className="text-[var(--text-muted)]">Sem vínculo</span>;
 }
 
+// Corrigivel: digitada, sem XML e sem nenhum vinculo (a API confere de novo e recusa com 409)
+function canCorrectDirection(d: FiscalDocumentApi): boolean {
+  return d.origin === 'DIGITADA' && !d.hasXml && !d.linkedAssetId && !d.linkedOperationId && !d.assetKind && !d.assetId;
+}
+
+function DocActions({ doc, isAdmin, onCorrect }: { doc: FiscalDocumentApi; isAdmin: boolean; onCorrect: (d: FiscalDocumentApi) => void }) {
+  if (!isAdmin || !canCorrectDirection(doc)) return null;
+  return (
+    <Button variant="secondary" size="sm" onClick={() => onCorrect(doc)}>
+      Corrigir direção
+    </Button>
+  );
+}
+
+function DirectionModal({
+  authToken,
+  doc,
+  onClose,
+  onDone,
+}: {
+  authToken: string;
+  doc: FiscalDocumentApi;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const next: FiscalDirectionApi = doc.direction === 'ENTRADA' ? 'SAIDA' : 'ENTRADA';
+  const label = (v: FiscalDirectionApi) => (v === 'ENTRADA' ? 'Entrada' : 'Saída');
+  const size = reason.trim().length;
+  const valid = size >= REASON_MIN && size <= REASON_MAX;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await correctFiscalDocumentDirectionApi(authToken, doc.id, { direction: next, reason: reason.trim() });
+      onDone();
+    } catch (err) {
+      setError(fiscalErrorMessage(err, 'Não foi possível corrigir a direção.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Corrigir direção do documento" onClose={onClose}>
+      <p className="text-xs text-[var(--text-secondary)] break-all">{groupAccessKey(doc.accessKey)}</p>
+      <dl className="mt-2 grid grid-cols-2 gap-3 text-xs">
+        <div><dt className="text-[11px] text-[var(--text-muted)]">Direção atual</dt><dd>{label(doc.direction)}</dd></div>
+        <div><dt className="text-[11px] text-[var(--text-muted)]">Nova direção</dt><dd>{label(next)}</dd></div>
+      </dl>
+      <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3" noValidate>
+        <Field label="Motivo da correção" htmlFor="direction-reason" hint={`${size}/${REASON_MAX} caracteres (mínimo ${REASON_MIN})`}>
+          <textarea
+            id="direction-reason"
+            rows={3}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            aria-describedby="direction-reason-warning"
+            className={`${FIELD_CLASS} h-auto py-2`}
+          />
+        </Field>
+        <p id="direction-reason-warning" className="text-xs text-[var(--text-secondary)]">
+          O motivo fica guardado na trilha de auditoria. Não escreva nomes, CPF ou CNPJ.
+        </p>
+        <div aria-live="polite">{error && <Notice tone="error">{error}</Notice>}</div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" size="sm" disabled={busy || !valid}>
+            {busy ? 'Corrigindo...' : 'Corrigir direção'}
+          </Button>
+          <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={busy}>
+            Cancelar
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
 /* ------------------------------------------------------------------------- */
 /* Lista                                                                     */
 /* ------------------------------------------------------------------------- */
 
-function DocumentsList({ authToken, reloadKey }: { authToken: string; reloadKey: number }) {
+function DocumentsList({ authToken, reloadKey, isAdmin, onChanged }: { authToken: string; reloadKey: number; isAdmin: boolean; onChanged: () => void }) {
   const [model, setModel] = useState('');
   const [direction, setDirection] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState<FiscalPagedApi<FiscalDocumentApi> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [correcting, setCorrecting] = useState<FiscalDocumentApi | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -226,6 +314,7 @@ function DocumentsList({ authToken, reloadKey }: { authToken: string; reloadKey:
                   <div className="col-span-2"><dt className="text-[11px] text-[var(--text-muted)]">Vínculo de ativo</dt><dd><AssetLink doc={d} /></dd></div>
                 </dl>
                 <DocStatus doc={d} />
+                <DocActions doc={d} isAdmin={isAdmin} onCorrect={setCorrecting} />
               </li>
             ))}
           </ul>
@@ -242,6 +331,7 @@ function DocumentsList({ authToken, reloadKey }: { authToken: string; reloadKey:
                   <th scope="col" className={`${TH_CLASS} text-right`}>Valor</th>
                   <th scope="col" className={TH_CLASS}>Situação</th>
                   <th scope="col" className={TH_CLASS}>Vínculo de ativo</th>
+                  {isAdmin && <th scope="col" className={TH_CLASS}>Ações</th>}
                 </tr>
               </thead>
               <tbody>
@@ -263,6 +353,11 @@ function DocumentsList({ authToken, reloadKey }: { authToken: string; reloadKey:
                     <td className={TD_CLASS}>
                       <AssetLink doc={d} />
                     </td>
+                    {isAdmin && (
+                      <td className={TD_CLASS}>
+                        <DocActions doc={d} isAdmin={isAdmin} onCorrect={setCorrecting} />
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -288,6 +383,17 @@ function DocumentsList({ authToken, reloadKey }: { authToken: string; reloadKey:
             </div>
           </div>
         </>
+      )}
+      {correcting && (
+        <DirectionModal
+          authToken={authToken}
+          doc={correcting}
+          onClose={() => setCorrecting(null)}
+          onDone={() => {
+            setCorrecting(null);
+            onChanged();
+          }}
+        />
       )}
     </Panel>
   );
@@ -599,12 +705,12 @@ function ImportXml({ authToken, onImported }: { authToken: string; onImported: (
 
 /* ------------------------------------------------------------------------- */
 
-export function FiscalDocumentsTab({ authToken, canWrite }: { authToken: string; canWrite: boolean }) {
+export function FiscalDocumentsTab({ authToken, canWrite, isAdmin }: { authToken: string; canWrite: boolean; isAdmin: boolean }) {
   const [reloadKey, setReloadKey] = useState(0);
   const bump = useCallback(() => setReloadKey((k) => k + 1), []);
   return (
     <div className="space-y-4 min-w-0">
-      <DocumentsList authToken={authToken} reloadKey={reloadKey} />
+      <DocumentsList authToken={authToken} reloadKey={reloadKey} isAdmin={isAdmin} onChanged={bump} />
       {canWrite ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <RegisterByKey authToken={authToken} onSaved={bump} />
