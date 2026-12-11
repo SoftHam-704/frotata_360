@@ -83,3 +83,7 @@ Conferência curta do revisor (2026-12-11): **APTO COM AJUSTES**, 10 ajustes int
 ## 7. TF — Fontes jurídicas (2026-12-11)
 
 Ver `specs/TF-fontes-juridicas.md` (Planalto e gov.br). Resumo: NIC = 2× a multa originária, que é mantida (exposição total 3×); indicação em 30 dias corridos da notificação (data impressa na NA); SNE 40% exige adesão antes da NA, renúncia a defesa e pagamento até o vencimento; pontos 7/5/4/3; art. 230 V é do proprietário (não cabe indicação). Divergências no código: roi-engine L84 usa 1×; prazos padrão 48 h e 7 d contados do cadastro; leve = 4 pontos (lei: 3). Sem fonte primária, para o jurídico confirmar: tabela proprietário × condutor (Res. 985/2022), data de vigência do §8, contagem dos 30 dias com o SNE.
+
+## 8. Migration 014 aplicada (2026-12-11)
+
+Aplicada no `renave` com o "pode aplicar" da direção. Verificado com `frotas_app`: empresa 135 com 1 prazo de indicação e 4 prazos SNE `LEGADO_PADRAO`, `sne_eligible` legado nulo (valor antigo em `sne_eligible_legacy`), 1 economia `NAO_AUDITADA`; FORCE nas 3 tabelas; outra empresa vê 0 multas. Pendentes: 0. Código que depende da 014 (commit `351c377`) ainda não publicado (vai no T5).
