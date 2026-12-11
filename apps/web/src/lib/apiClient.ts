@@ -334,6 +334,110 @@ export interface CompanyUserApiItem {
   createdAt: string;
 }
 
+// --- Torre de Controle (T2/T3): o servidor calcula; o front so formata. Dinheiro do periodReport em CENTAVOS. ---
+
+export type TowerPeriodKey = '30d' | '90d' | 'year';
+
+export interface TowerBlockPeriod {
+  tipo: 'janela' | 'instantaneo';
+  rotulo?: string;
+  /** Dia civil de Sao Paulo (AAAA-MM-DD), extremos inclusivos. */
+  from?: string;
+  to?: string;
+  dias?: number;
+  /** Instante ISO (so em tipo instantaneo). */
+  em?: string;
+  fuso?: string;
+  criterio?: string;
+}
+
+export interface TowerBlockBase {
+  fonte: string;
+  formula: string;
+  periodo: TowerBlockPeriod;
+  semDado: number;
+}
+
+export interface TowerHealthComponent {
+  /** Itens em dia. */
+  numerator: number;
+  /** Itens com dado (em dia + fora de dia). */
+  denominator: number;
+  /** Itens sem dado, fora da conta. */
+  semDado: number;
+  /** numerator/denominator em %, null quando denominator = 0 (nunca 0 por falta de dado). */
+  percent: number | null;
+}
+
+export interface TowerHealthComponents {
+  crlvEmDia: TowerHealthComponent;
+  cnhEmDia: TowerHealthComponent;
+  indicacoesNoPrazo: TowerHealthComponent;
+}
+
+export interface TowerDeadlineBucket {
+  count: number;
+  ids: string[];
+}
+
+export interface TowerSeriesPoint {
+  mes: string;
+  rotulo: string;
+  multas: number;
+  valorOriginalCents: number;
+  economiaSneCents: number;
+  economiaNicCents: number;
+  exposicaoNicCents: number;
+  exposicaoNicSemDado: number;
+}
+
+export interface TowerPeriodReport {
+  periodo: TowerBlockPeriod;
+  blocos: {
+    multas: TowerBlockBase & { total: number; valorOriginalCents: number; semCondutor: number };
+    riscoNic: TowerBlockBase & {
+      exposicaoNicCents: number;
+      multasComRisco: number;
+      multasNaoCabe: number;
+      multasSemDadoIds: string[];
+    };
+    economia: TowerBlockBase & {
+      sneCents: number;
+      nicCents: number;
+      totalCents: number;
+      naoAuditadasCount: number;
+      naoAuditadasCents: number;
+    };
+    prazos: TowerBlockBase & {
+      desconhecido: TowerDeadlineBucket;
+      aConfirmar: TowerDeadlineBucket;
+      vencido: TowerDeadlineBucket;
+      urgente: TowerDeadlineBucket;
+      noPrazo: TowerDeadlineBucket;
+    };
+    rankingMotoristas: TowerBlockBase & {
+      itens: Array<{ driverId: string; nome: string | null; multas: number; custoCents: number }>;
+      semCondutor: { multas: number; custoCents: number };
+    };
+    rankingPlacas: TowerBlockBase & {
+      itens: Array<{
+        plate: string;
+        multas: number;
+        custoCents: number;
+        nicExposicaoCents: number;
+        nicSemDado: number;
+      }>;
+    };
+    serieMensal: TowerBlockBase & { itens: TowerSeriesPoint[] };
+    saude: TowerBlockBase & { componentes: TowerHealthComponents };
+  };
+}
+
+/** Alerta de conformidade: sem data = null (sem dado), nunca um numero inventado. */
+export type TowerComplianceAlert = Omit<ComplianceAlert, 'daysRemaining'> & {
+  daysRemaining: number | null;
+};
+
 export interface ControlTowerOverviewResponse {
   company: {
     empresaId: number;
@@ -341,13 +445,16 @@ export interface ControlTowerOverviewResponse {
     cnpj: string;
     activeVehicles: number;
     activeDrivers: number;
-    serproAgreement: string;
-    ecnpjExpiryDays: number;
+    /** Convenio SERPRO nao e lido de nenhuma fonte: null = sem dado. */
+    serproAgreement: string | null;
+    /** Sem certificado A1 ativo = null (sem dado). */
+    ecnpjExpiryDays: number | null;
   };
   vehicles: ControlTowerVehicle[];
   drivers: ControlTowerDriver[];
   infractions: InfractionItem[];
-  complianceAlerts: ComplianceAlert[];
+  complianceAlerts: TowerComplianceAlert[];
+  /** Legado (todas as multas, sem periodo): a Torre usa so para filial/modelo; os numeros vem de periodReport. */
   driverRankings: DriverCostRank[];
   plateRankings: PlateCostRank[];
   kpis: {
@@ -358,9 +465,17 @@ export interface ControlTowerOverviewResponse {
     openRiskCount: number;
     critical72hCount: number;
     nearestSeconds: number;
-    healthScore: number;
+    /** Indice unico removido (D-46): sempre null. Nunca virar 0. */
+    healthScore: number | null;
+    nicSemDadoCount?: number;
+    prazoDesconhecidoCount?: number;
+    prazoAConfirmarCount?: number;
+    vencidoCount?: number;
+    economiaNaoAuditadaCount?: number;
   };
+  healthComponents?: TowerHealthComponents;
   monthlyHistory: MonthlyEconomyPoint[];
+  periodReport: TowerPeriodReport;
   auditCount: number;
 }
 
@@ -386,8 +501,12 @@ async function authedJson<T>(
 
 export function fetchControlTowerOverviewApi(
   authToken: string,
+  period: TowerPeriodKey = '30d',
 ): Promise<ControlTowerOverviewResponse> {
-  return authedJson<ControlTowerOverviewResponse>('/api/v1/control-tower/overview', authToken);
+  return authedJson<ControlTowerOverviewResponse>(
+    `/api/v1/control-tower/overview?period=${encodeURIComponent(period)}`,
+    authToken,
+  );
 }
 
 export function createVehicleApi(
@@ -488,7 +607,11 @@ export function contestFineIndicationApi(
 }
 
 export function dispatchFineBatchApi(authToken: string, fineIds: string[]) {
-  return authedJson<{ dispatchedCount: number }>('/api/v1/fines/dispatch-batch', authToken, {
+  return authedJson<{
+    dispatchedCount: number;
+    blockedCount?: number;
+    blocked?: Array<{ fineId: string; code: string; reason: string }>;
+  }>('/api/v1/fines/dispatch-batch', authToken, {
     method: 'POST',
     body: JSON.stringify({ fineIds }),
   });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRightLeft,
@@ -80,6 +80,7 @@ import {
   type CompanyUserApiItem,
   type ControlTowerOverviewResponse,
   type LoginByNameResponse,
+  type TowerPeriodKey,
 } from './lib/apiClient';
 
 type ActiveView =
@@ -208,6 +209,11 @@ export default function App() {
   const [overviewError, setOverviewError] = useState('');
   const [selectedInfractionId, setSelectedInfractionId] = useState<string>('');
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
+  // Periodo da Torre: o servidor recalcula tudo (T3); o padrao da tela e 90d.
+  const [towerPeriod, setTowerPeriod] = useState<TowerPeriodKey>('90d');
+  const [towerPeriodLoading, setTowerPeriodLoading] = useState(false);
+  const towerPeriodRef = useRef<TowerPeriodKey>('90d');
+  const towerPeriodRequestRef = useRef(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [irisOpen, setIrisOpen] = useState(false);
   const [dismissedProfileBanner, setDismissedProfileBanner] = useState(false);
@@ -244,7 +250,7 @@ export default function App() {
       }
 
       if (shouldLoadFleet) {
-        const ov = await fetchControlTowerOverviewApi(token);
+        const ov = await fetchControlTowerOverviewApi(token, towerPeriodRef.current);
         setOverview(ov);
         setSelectedInfractionId((prev) =>
           ov.infractions.some((i) => i.id === prev) ? prev : ov.infractions[0]?.id ?? '',
@@ -355,12 +361,41 @@ export default function App() {
       setLastPublicLink(`${window.location.origin}${res.publicPath}`);
     }
     await reloadAll(session.accessToken);
+    // A Torre mostra o que o servidor respondeu (entregue ou nao), sem afirmar "enviado" por conta propria.
+    return { whatsappDelivered: res.whatsappDelivered, deliveryReason: res.deliveryReason };
   };
 
   const handleBatchSendWhatsAppLinks = async (infractionIds: string[]) => {
     if (!session?.accessToken || infractionIds.length === 0) return;
-    await dispatchFineBatchApi(session.accessToken, infractionIds);
+    const res = await dispatchFineBatchApi(session.accessToken, infractionIds);
     await reloadAll(session.accessToken);
+    return { dispatchedCount: res.dispatchedCount, blockedCount: res.blockedCount };
+  };
+
+  // Troca de periodo: busca de novo no servidor (sem fator local) e so troca a tela quando a resposta chega.
+  const handleTowerPeriodChange = async (next: TowerPeriodKey) => {
+    if (!session?.accessToken || next === towerPeriodRef.current) return;
+    const previous = towerPeriodRef.current;
+    const requestId = towerPeriodRequestRef.current + 1;
+    towerPeriodRequestRef.current = requestId;
+    towerPeriodRef.current = next;
+    setTowerPeriod(next);
+    setTowerPeriodLoading(true);
+    try {
+      const ov = await fetchControlTowerOverviewApi(session.accessToken, next);
+      if (towerPeriodRequestRef.current !== requestId) return;
+      setOverview(ov);
+      setElapsedSeconds(0);
+    } catch (err) {
+      if (towerPeriodRequestRef.current !== requestId) return;
+      towerPeriodRef.current = previous;
+      setTowerPeriod(previous);
+      setOverviewError(
+        err instanceof Error ? err.message : 'Falha ao carregar o período da Torre de Controle.',
+      );
+    } finally {
+      if (towerPeriodRequestRef.current === requestId) setTowerPeriodLoading(false);
+    }
   };
 
   const openViewTab = useCallback((view: ActiveView) => {
@@ -1142,8 +1177,10 @@ export default function App() {
                     complianceAlerts={overview.complianceAlerts}
                     driverRankings={overview.driverRankings}
                     plateRankings={overview.plateRankings}
-                    monthlyHistory={overview.monthlyHistory}
-                    kpis={overview.kpis}
+                    periodReport={overview.periodReport}
+                    period={towerPeriod}
+                    periodLoading={towerPeriodLoading}
+                    onPeriodChange={(next) => void handleTowerPeriodChange(next)}
                     elapsedSeconds={elapsedSeconds}
                     onSendWhatsAppLink={handleSendWhatsAppLink}
                     onBatchSendWhatsAppLinks={handleBatchSendWhatsAppLinks}

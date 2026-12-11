@@ -63,6 +63,8 @@ export interface InfractionItem {
   driverId?: string | null;
   semCondutor?: boolean;
   admiteIndicacao?: boolean | null;
+  /** RISCO = soma na exposicao NIC; NAO_CABE = nao admite indicacao; SEM_DADO = cabimento desconhecido (nunca somado como 0). */
+  nicRiskStatus?: 'RISCO' | 'NAO_CABE' | 'SEM_DADO';
   sneEligible?: boolean | null;
   notificationDate?: string | null;
   nominationDeadline?: {
