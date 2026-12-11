@@ -1,6 +1,6 @@
-// Gera os icones do app instalavel (PWA) a partir do icone oficial quadrado (1254x1254, logotipo/Icone Neon com F Turquesa em Espiral.png,
+// Gera os icones do app instalavel (PWA) a partir do icone oficial quadrado (512x512, logotipo/Icone Neon 512_png.png,
 // copiado para apps/web/public/frotas360-icon-source.png). So REDUZ (media de area, alfa pre-multiplicado). Sem dependencias.
-// any: fundo transparente preservado. maskable e apple-touch: fundo cheio #0C1114 e icone a 82% (zona segura de 80% do maskable).
+// icon-512.png e a propria fonte (copiada, sem reamostrar). any: fundo transparente preservado. maskable e apple-touch: fundo cheio #0C1114 e icone a 82% (zona segura de 80% do maskable).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -101,7 +101,7 @@ function render(src, size, scale, bg) {
 const src = decode(fs.readFileSync(SRC));
 if (src.w !== src.h) throw new Error('fonte precisa ser quadrada');
 const jobs = [
-  ['icon-512.png', 512, 1, null], ['icon-192.png', 192, 1, null],
+  ['icon-192.png', 192, 1, null],
   ['icon-maskable-512.png', 512, 0.82, BG], ['icon-maskable-192.png', 192, 0.82, BG], ['apple-touch-icon.png', 180, 0.86, BG],
 ];
 for (const [name, size, scale, bg] of jobs) { fs.writeFileSync(path.join(dir, name), render(src, size, scale, bg)); console.log('gerado', name, size + 'x' + size); }
