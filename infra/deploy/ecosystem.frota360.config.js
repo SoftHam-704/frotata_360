@@ -14,7 +14,10 @@ module.exports = {
       script: 'start.mjs',
       // Se o Node global do servidor for anterior a 22.18, aponte para um Node proprio deste processo
       // (NAO atualize o Node global: ele serve os outros apps). Ex.: '/home/jelastic/node-22.18/bin/node'
-      interpreter: 'node',
+      // Node proprio deste processo (o global do servidor e 22.11; o app precisa de 22.18+). Instalado em 11/12/2026,
+      // com SHA-256 oficial conferido. Atualizar = baixar outra versao ao lado e trocar so esta linha.
+      interpreter: '/home/jelastic/ROOT/frota360-runtime/node-v22.19.0-linux-x64/bin/node',
+      node_args: '--experimental-strip-types --no-warnings', // o servidor esta no Node 22.11
       env: {
         NODE_ENV: 'production',
         API_HOST: '0.0.0.0', // o Nginx esta em outro no: nao pode ser 127.0.0.1
