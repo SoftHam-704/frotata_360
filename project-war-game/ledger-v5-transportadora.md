@@ -35,18 +35,18 @@
 
 | ID | Decisão | Opções | Recomendação | Status |
 |---|---|---|---|---|
-| D-42 | Base do bloco 1 | (a) partir da Torre real (mesma linhagem do protótipo, já ligada à API) e trazer do protótipo só o que agregar; (b) substituir pela do Google como na garagem | **(a)** — o desenho já é o aprovado; trocar arrisca regressão sem ganho | pendente |
-| D-43 | Regra única do NIC | (a) 2× a multa originária (CTB 257 §8º vigente) numa função do domínio, usada por API, Zero-App e ROI; remover o `zero-app-nic.ts` morto; (b) manter como está (1× no domínio, 2× na API) | **(a)** | pendente |
-| D-44 | Prazos de indicação e SNE | (a) nunca valor padrão: prazo só da notificação (e-Frotas/SERPRO) ou informado com origem; sem prazo = "prazo desconhecido", fora das faixas 12/24/72 h e dos alertas; (b) manter 48 h / 5 d / 7 d como padrão | **(a)** — prazo inventado gera urgência e alerta falsos | pendente |
-| D-45 | Pontos de CNH | (a) mostrar como "pontos das multas desta frota nos últimos 12 meses", sem chamar de prontuário, sem faixa de cor própria (só os limites legais do art. 261, se conferidos na fonte); (b) remover o card; (c) manter 20/10 | **(a)** | pendente |
-| D-46 | Índice de saúde da frota | (a) mostrar os componentes reais (CRLV em dia, CNH em dia, indicações no prazo), cada um com numerador/denominador, sem número único nem meta; (b) manter o índice 40/35/25 declarado no "?" | **(a)** — mesma doutrina da garagem: sem score nem meta inventada | pendente |
-| D-47 | Período 30d/90d/ano | (a) o servidor calcula KPIs, ranking e série para o período real; (b) manter só rótulo | **(a)** | pendente |
-| D-48 | Números fixos da Torre | (a) todos passam a vir da API ou saem (incl. "Toxicológico" até existir dado); (b) manter os que "parecem razoáveis" | **(a)** | pendente |
-| D-49 | Simulador "Fluxo Zero-App (390px)" | (a) só em desenvolvimento; produção usa o fluxo real `/m/:token`; (b) manter rotulado como demonstração | **(a)** | pendente |
-| D-50 | Mapa (bloco 2): geocodificação | (a) no servidor, uma vez por AIT, guardando lat/lng (migration 014), chave de servidor restrita por IP e cota diária; nome "Local da autuação" (não "Prova GPS"); (b) no navegador a cada abertura | **(a)** — custo previsível e sem promessa jurídica | pendente |
-| D-51 | Bloco 3 (CT-e/MDF-e) | (a) condicional a `CRED-F02/F03`, com war game próprio (adendo), só homologação; (b) incluir já no v5 | **(a)** | pendente |
-| D-52 | Economia auditada | (a) manter o critério atual (SNE só `PAID_SNE` nos 7 dias finais; NIC evitada na indicação = 2× original) e mostrar fonte/fórmula; não creditar indicação como SNE; (b) critério do protótipo (credita toda indicação como SNE) | **(a)** | pendente |
-| D-53 | Empresa de homologação de frota | (a) criar uma empresa de teste de frota (porteiro pelo Hamilton + `onboard-tenant`) e semear dados fictícios, só para verificação; (b) verificar só em memória; (c) usar a 135 como HÍBRIDO | **(a)** — (c) mistura garagem em produção | pendente |
+| D-42 | Base do bloco 1 | (a) partir da Torre real (mesma linhagem do protótipo, já ligada à API) e trazer do protótipo só o que agregar; (b) substituir pela do Google como na garagem | **(a)** — o desenho já é o aprovado; trocar arrisca regressão sem ganho | **aprovada (a)** — direção, 2026-12-11 |
+| D-43 | Regra única do NIC | (a) 2× a multa originária (CTB 257 §8º vigente) numa função do domínio, usada por API, Zero-App e ROI; remover o `zero-app-nic.ts` morto; (b) manter como está (1× no domínio, 2× na API) | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-44 | Prazos de indicação e SNE | (a) nunca valor padrão: prazo só da notificação (e-Frotas/SERPRO) ou informado com origem; sem prazo = "prazo desconhecido", fora das faixas 12/24/72 h e dos alertas; (b) manter 48 h / 5 d / 7 d como padrão | **(a)** — prazo inventado gera urgência e alerta falsos | **aprovada (a)** — direção, 2026-12-11 |
+| D-45 | Pontos de CNH | (a) mostrar como "pontos das multas desta frota nos últimos 12 meses", sem chamar de prontuário, sem faixa de cor própria (só os limites legais do art. 261, se conferidos na fonte); (b) remover o card; (c) manter 20/10 | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-46 | Índice de saúde da frota | (a) mostrar os componentes reais (CRLV em dia, CNH em dia, indicações no prazo), cada um com numerador/denominador, sem número único nem meta; (b) manter o índice 40/35/25 declarado no "?" | **(a)** — mesma doutrina da garagem: sem score nem meta inventada | **aprovada (a)** — direção, 2026-12-11 |
+| D-47 | Período 30d/90d/ano | (a) o servidor calcula KPIs, ranking e série para o período real; (b) manter só rótulo | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-48 | Números fixos da Torre | (a) todos passam a vir da API ou saem (incl. "Toxicológico" até existir dado); (b) manter os que "parecem razoáveis" | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-49 | Simulador "Fluxo Zero-App (390px)" | (a) só em desenvolvimento; produção usa o fluxo real `/m/:token`; (b) manter rotulado como demonstração | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-50 | Mapa (bloco 2): geocodificação | (a) no servidor, uma vez por AIT, guardando lat/lng (migration 014), chave de servidor restrita por IP e cota diária; nome "Local da autuação" (não "Prova GPS"); (b) no navegador a cada abertura | **(a)** — custo previsível e sem promessa jurídica | **aprovada (a)** — direção, 2026-12-11 |
+| D-51 | Bloco 3 (CT-e/MDF-e) | (a) condicional a `CRED-F02/F03`, com war game próprio (adendo), só homologação; (b) incluir já no v5 | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-52 | Economia auditada | (a) manter o critério atual (SNE só `PAID_SNE` nos 7 dias finais; NIC evitada na indicação = 2× original) e mostrar fonte/fórmula; não creditar indicação como SNE; (b) critério do protótipo (credita toda indicação como SNE) | **(a)** | **aprovada (a)** — direção, 2026-12-11 |
+| D-53 | Empresa de homologação de frota | (a) criar uma empresa de teste de frota (porteiro pelo Hamilton + `onboard-tenant`) e semear dados fictícios, só para verificação; (b) verificar só em memória; (c) usar a 135 como HÍBRIDO | **(a)** — (c) mistura garagem em produção | **aprovada (a)** — direção, 2026-12-11 |
 
 ## 4. Herdados de versões anteriores (continuam abertos)
 
@@ -59,3 +59,4 @@
 | Versão | Data | O que mudou | Motivo |
 |---|---|---|---|
 | v5 | 2026-12-11 | Plano inicial: T0–T9, R-92 a R-111, D-42 a D-53 | Pedido da direção: "vamos para a transportadora" |
+| v5 | 2026-12-11 | D-42 a D-53 aprovadas conforme (a): "Aprovo D-42 a D-53 conforme recomendação (a)". D-53 ainda depende da ação do Hamilton no porteiro | Gate humano |
