@@ -12,6 +12,10 @@ import type {
   UserRecord,
   VehicleRecord,
 } from '../domain/types.ts';
+import {
+  evaluateNicAvoidedCredit,
+  evaluateSneCredit,
+} from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { computeAuditHash, hashPassword } from './security.ts';
 
 function addDaysIso(daysFromNow: number): string {
@@ -408,8 +412,14 @@ export class FrotasStore {
     );
     if (!driver) throw new Error('Condutor nao encontrado para este tenant.');
 
-    const wasPending = fine.driverIdentificationPending;
-    const withinDeadline = new Date(fine.driverIdDeadlineIso).getTime() >= Date.now();
+    // D-52 (a): o clique do gestor registra a indicacao mas NAO credita economia (so o aceite do proprio condutor, no
+    // prazo de fonte e com admiteIndicacao = true credita, em public-zero-app-pg.ts). Regra = funcao unica do dominio.
+    const nicCredit = evaluateNicAvoidedCredit({
+      originalCents: fine.originalAmountCents,
+      admiteIndicacao: fine.admiteIndicacao,
+      nominationDeadline: { at: fine.driverIdDeadlineIso, source: fine.driverIdDeadlineSource ?? null },
+      acceptance: { by: 'GESTOR', atMs: Date.now() },
+    });
 
     fine.nominatedDriverId = driver.id;
     fine.nominatedDriverName = driver.name;
@@ -419,13 +429,13 @@ export class FrotasStore {
     }
 
     let savingsRecorded: AuditedSavingsRecord | null = null;
-    if (wasPending && withinDeadline) {
+    if (nicCredit.creditavel) {
       savingsRecorded = {
         id: `sav_${crypto.randomBytes(4).toString('hex')}`,
         tenantId: params.tenantId,
         fineId: fine.id,
         type: 'NIC_AVOIDED_BY_NOMINATION',
-        avoidedCostCents: fine.originalAmountCents,
+        avoidedCostCents: nicCredit.valorCents,
         reason: `Condutor ${driver.name} indicado antes do prazo (${fine.driverIdDeadlineIso.slice(0, 10)}), evitando multa NIC (CTB art. 257 par. 8o).`,
         recordedAtIso: new Date().toISOString(),
       };
@@ -437,6 +447,7 @@ export class FrotasStore {
       driverId: driver.id,
       driverName: driver.name,
       nicAvoidedCents: savingsRecorded?.avoidedCostCents ?? 0,
+      economyCreditReason: nicCredit.motivo,
     });
     this.persist();
     return { fine, savingsRecorded };
@@ -459,21 +470,27 @@ export class FrotasStore {
     const deadlineMs = new Date(fine.sneDeadlineIso).getTime();
     const daysRemaining = Math.ceil((deadlineMs - nowMs) / (24 * 60 * 60 * 1000));
     const eligibleNow = fine.sneDiscount40Eligible && deadlineMs >= nowMs;
+    const sneCredit = evaluateSneCredit({
+      originalCents: fine.originalAmountCents,
+      sneEligible: fine.sneDiscount40Eligible,
+      sneDeadline: { at: fine.sneDeadlineIso, source: fine.sneDeadlineSource ?? null },
+      paidWithDiscountAtMs: eligibleNow ? nowMs : null,
+    });
 
     const discountCents = eligibleNow ? Math.round(fine.originalAmountCents * 0.4) : 0;
     fine.paidAmountCents = fine.originalAmountCents - discountCents;
     fine.paidAtIso = new Date().toISOString();
     fine.status = eligibleNow ? 'PAID_SNE' : 'PAID_FULL';
 
-    // So registra economia medida pelo app quando o pagamento ocorreu em janela critica monitorada (<= 7 dias)
+    // D-52 (a): so credita com elegibilidade confirmada, prazo de fonte e pagamento com desconto ate o vencimento
     let savingsRecorded: AuditedSavingsRecord | null = null;
-    if (eligibleNow && daysRemaining <= 7) {
+    if (sneCredit.creditavel) {
       savingsRecorded = {
         id: `sav_${crypto.randomBytes(4).toString('hex')}`,
         tenantId: params.tenantId,
         fineId: fine.id,
         type: 'SNE_DEADLINE_RESCUED',
-        avoidedCostCents: discountCents,
+        avoidedCostCents: sneCredit.valorCents,
         reason: `Pagamento SNE liquidado com ${daysRemaining} dia(s) restante(s) apos alerta de janela critica.`,
         recordedAtIso: new Date().toISOString(),
       };
@@ -486,6 +503,7 @@ export class FrotasStore {
       paidAmountCents: fine.paidAmountCents,
       sneDiscountAppliedCents: discountCents,
       creditedToAppAlertCents: savingsRecorded?.avoidedCostCents ?? 0,
+      economyCreditReason: sneCredit.motivo,
     });
     this.persist();
     return { fine, savingsRecorded };

@@ -73,7 +73,9 @@ function createFakeAlertPool() {
               plate: 'HRN0F12',
               ait_number: 'PRF-2026-9999',
               driver_id_deadline: new Date(now + 24 * 3_600_000).toISOString(),
+              driver_id_deadline_source: 'INFORMADO', // T2: so prazo com origem de fonte gera contagem de horas
               sne_deadline: new Date(now + 5 * 86_400_000).toISOString(),
+              sne_deadline_source: 'INFORMADO',
               driver_id_pending: true,
               status: 'OPEN',
             },

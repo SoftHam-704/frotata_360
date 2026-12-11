@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { deadlineStatus } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
+import { toDeadline } from './control-tower-domain.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 import { isEvolutionConfigured, sendWhatsappTextPg } from './whatsapp-evolution.ts';
 
@@ -225,6 +227,9 @@ export async function runAlertSweepForTenantPg(
   sentWhatsappCount: number;
   queuedCount: number;
   candidates: AlertCandidate[];
+  /** A8: multas pendentes de indicacao sem prazo de fonte; ficam visiveis, nunca somem em silencio. */
+  finesPrazoDesconhecido: number;
+  finesPrazoAConfirmar: number;
 }> {
   const nowMs = options?.nowMs ?? Date.now();
   const dryRun = Boolean(options?.dryRun);
@@ -256,11 +261,14 @@ export async function runAlertSweepForTenantPg(
           plate: string;
           ait_number: string;
           driver_id_deadline: string | null;
+          driver_id_deadline_source: string | null;
           sne_deadline: string | null;
+          sne_deadline_source: string | null;
           driver_id_pending: boolean;
           status: string;
         }>(
-          `SELECT id, plate, ait_number, driver_id_deadline, sne_deadline, driver_id_pending, status
+          `SELECT id, plate, ait_number, driver_id_deadline, driver_id_deadline_source,
+                  sne_deadline, sne_deadline_source, driver_id_pending, status
              FROM frotas.traffic_fines
             WHERE status IN ('OPEN', 'DRIVER_NOMINATED')`,
         ),
@@ -357,8 +365,18 @@ export async function runAlertSweepForTenantPg(
     }
 
     // 4. Multas — Prazo NIC 72h e SNE 7d
+    const finesSemPrazo: string[] = [];
+    const finesPrazoAConfirmar: string[] = [];
     for (const f of fineRes.rows) {
-      if (f.driver_id_pending && f.driver_id_deadline) {
+      // A8/R-118: prazo nulo ou sem origem nunca some em silencio; LEGADO_PADRAO nao gera contagem de horas
+      if (f.driver_id_pending) {
+        const st = deadlineStatus(toDeadline(f.driver_id_deadline, f.driver_id_deadline_source), nowMs).state;
+        if (st === 'DESCONHECIDO') finesSemPrazo.push(f.id);
+        else if (st === 'A_CONFIRMAR') finesPrazoAConfirmar.push(f.id);
+      }
+      const nicSourceOk = f.driver_id_deadline_source === 'NOTIFICACAO' || f.driver_id_deadline_source === 'INFORMADO';
+      const sneSourceOk = f.sne_deadline_source === 'NOTIFICACAO' || f.sne_deadline_source === 'INFORMADO';
+      if (f.driver_id_pending && f.driver_id_deadline && nicSourceOk) {
         const hours = Math.ceil((new Date(f.driver_id_deadline).getTime() - nowMs) / 3_600_000);
         if (hours <= nicUrgentHours) {
           const dedupKey = `NIC_72H:${f.id}:${hours <= 0 ? 'EXPIRED' : 'URGENT'}`;
@@ -375,7 +393,7 @@ export async function runAlertSweepForTenantPg(
           }
         }
       }
-      if (f.sne_deadline) {
+      if (f.sne_deadline && sneSourceOk) {
         const days = Math.ceil((new Date(f.sne_deadline).getTime() - nowMs) / 86_400_000);
         if (days >= 0 && days <= 7) {
           const dedupKey = `SNE_7D:${f.id}:7D`;
@@ -413,7 +431,7 @@ export async function runAlertSweepForTenantPg(
       }
     }
 
-    return { candidates, canalConectado };
+    return { candidates, canalConectado, finesSemPrazo, finesPrazoAConfirmar };
   });
 
   if (dryRun) {
@@ -424,6 +442,8 @@ export async function runAlertSweepForTenantPg(
       sentWhatsappCount: 0,
       queuedCount: 0,
       candidates: scan.candidates,
+      finesPrazoDesconhecido: scan.finesSemPrazo.length,
+      finesPrazoAConfirmar: scan.finesPrazoAConfirmar.length,
     };
   }
 
@@ -503,6 +523,8 @@ export async function runAlertSweepForTenantPg(
         newDispatchesCount,
         sentWhatsappCount,
         queuedCount,
+        finesPrazoDesconhecido: scan.finesSemPrazo.length,
+        finesPrazoAConfirmar: scan.finesPrazoAConfirmar.length,
       },
     });
   });
@@ -514,6 +536,8 @@ export async function runAlertSweepForTenantPg(
     sentWhatsappCount,
     queuedCount,
     candidates: scan.candidates,
+    finesPrazoDesconhecido: scan.finesSemPrazo.length,
+    finesPrazoAConfirmar: scan.finesPrazoAConfirmar.length,
   };
 }
 

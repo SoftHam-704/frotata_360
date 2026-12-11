@@ -79,6 +79,11 @@ export interface TrafficFineRecord {
   driverIdDeadlineIso: string;
   originalAmountCents: number;
   sneDiscount40Eligible: boolean;
+  /** D-56: cabe indicacao de condutor? ausente/null = sem dado (fora do risco de NIC). */
+  admiteIndicacao?: boolean | null;
+  /** Origem dos prazos (D-44 c). Ausente = sem origem: nao credita economia (legado em memoria). */
+  sneDeadlineSource?: 'NOTIFICACAO' | 'INFORMADO' | 'LEGADO_PADRAO' | null;
+  driverIdDeadlineSource?: 'NOTIFICACAO' | 'INFORMADO' | 'LEGADO_PADRAO' | null;
   driverIdentificationPending: boolean;
   nominatedDriverId: string | null;
   nominatedDriverName: string | null;

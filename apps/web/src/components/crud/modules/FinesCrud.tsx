@@ -17,7 +17,6 @@ import {
   CrudFormSection,
   CrudInput,
   CrudSelect,
-  CrudSwitch,
   CrudTextarea,
   maskMercosulPlate,
 } from '../CrudFormSection';
@@ -39,29 +38,84 @@ const FLOW_STATUSES: FineFlowStatus[] = [
   'Em Contestação',
 ];
 
+type TriState = 'sim' | 'nao' | 'nao_sei';
+type DeadlineMode = 'none' | 'informado' | 'notificacao';
+
 interface FineDraft {
   id: string;
   aitNumber: string;
   plate: string;
   organ: string;
   ctbCode: string;
+  /** datetime-local no fuso de Sao Paulo (AAAA-MM-DDTHH:mm). */
   dateTime: string;
   infractionShort: string;
   description: string;
   location: string;
   originalValue: string;
-  sneEligible: boolean;
+  /** "Sim / Nao / Nao sei": sem dado nao e "sim". */
+  sneEligible: TriState;
+  /** Origem do prazo de indicacao: sem prazo, prazo informado (da NA) ou calculado da data de notificacao. */
+  deadlineMode: DeadlineMode;
   nicDeadline: string;
+  notificationDate: string;
+  admiteIndicacao: TriState;
   indicatedDriver: string;
   status: FineFlowStatus;
   createdAt: string;
 }
 
-function computeDaysLeft(isoDate: string): number {
-  if (!isoDate) return 0;
-  const ref = new Date('2026-12-09T12:00:00');
-  const target = new Date(`${isoDate}T12:00:00`);
-  return Math.round((target.getTime() - ref.getTime()) / (1000 * 60 * 60 * 24));
+/** Linha da lista: dado real do servidor; prazo ausente nunca vira numero. */
+interface FineRow extends Omit<FineRecord, 'nicDaysLeft' | 'sneEligible'> {
+  nicDaysLeft: number | null;
+  sneEligible: boolean | null;
+  deadlineState: NonNullable<InfractionItem['nominationDeadline']>['state'];
+  deadlineLabel: string;
+  deadlineSource: NonNullable<InfractionItem['nominationDeadline']>['source'];
+  admiteIndicacao: boolean | null;
+  notificationDate: string;
+  infractionDateIso: string;
+}
+
+const SP_TZ = 'America/Sao_Paulo';
+
+function civilDayOf(iso: string): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: SP_TZ }).format(new Date(iso));
+}
+
+/** Dias civis (Sao Paulo) de hoje ate o dia informado; null sem data valida (nunca um numero padrao). */
+function daysLeftFromToday(day: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const today = civilDayOf(new Date().toISOString());
+  return Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+}
+
+/** ISO -> valor de <input type="datetime-local"> no horario de Sao Paulo. */
+function isoToLocalInput(iso: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: SP_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(iso));
+  const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+}
+
+/** datetime-local (horario de Sao Paulo, UTC-3 fixo) -> ISO 8601 com offset. */
+function localInputToIso(value: string): string | undefined {
+  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? `${value}:00-03:00` : undefined;
+}
+
+function triToBool(v: TriState): boolean | null {
+  return v === 'sim' ? true : v === 'nao' ? false : null;
+}
+
+function boolToTri(v: boolean | null | undefined): TriState {
+  return v === true ? 'sim' : v === false ? 'nao' : 'nao_sei';
 }
 
 function formatBrDate(isoDate: string): string {
@@ -83,40 +137,48 @@ function getStatusTone(status: FineFlowStatus): StatusPillTone {
   }
 }
 
-function createEmptyFineDraft(nextIndex: number): FineDraft {
+/** Rascunho vazio: nenhum valor pre-preenchido (prazo, valor, enquadramento, data e elegibilidade ficam sem dado). */
+function createEmptyFineDraft(): FineDraft {
   return {
-    id: `AIT-${String(nextIndex).padStart(3, '0')}`,
+    id: '',
     aitNumber: '',
     plate: '',
-    organ: 'PRF',
-    ctbCode: 'Art. 218, II',
-    dateTime: '09/12/2026 08:30',
+    organ: '',
+    ctbCode: '',
+    dateTime: '',
     infractionShort: '',
     description: '',
     location: '',
-    originalValue: '195.23',
-    sneEligible: true,
-    nicDeadline: '2026-12-18',
+    originalValue: '',
+    sneEligible: 'nao_sei',
+    deadlineMode: 'none',
+    nicDeadline: '',
+    notificationDate: '',
+    admiteIndicacao: 'nao_sei',
     indicatedDriver: '',
     status: 'Aguardando Condutor',
     createdAt: 'Pendente de gravação',
   };
 }
 
-function toDraft(record: FineRecord): FineDraft {
+function toDraft(record: FineRow): FineDraft {
   return {
     id: record.id,
     aitNumber: record.aitNumber,
     plate: record.plate,
     organ: record.organ,
     ctbCode: record.ctbCode,
-    dateTime: record.dateTime,
+    dateTime: record.infractionDateIso ? isoToLocalInput(record.infractionDateIso) : '',
     infractionShort: record.infractionShort,
     description: record.description,
     location: record.location,
     originalValue: record.originalValue.toFixed(2),
-    sneEligible: record.sneEligible,
+    sneEligible: boolToTri(record.sneEligible),
+    // prazo existente = informado (a origem LEGADO/NOTIFICACAO so muda se o gestor mexer no campo)
+    deadlineMode: record.nicDeadline ? 'informado' : record.notificationDate ? 'notificacao' : 'none',
     nicDeadline: record.nicDeadline,
+    notificationDate: record.notificationDate,
+    admiteIndicacao: boolToTri(record.admiteIndicacao),
     indicatedDriver: record.indicatedDriver,
     status: record.status,
     createdAt: record.createdAt,
@@ -134,6 +196,11 @@ export interface FinesCrudProps {
     description: string;
     originalAmountCents: number;
     driverId?: string | null;
+    infractionDateIso?: string;
+    notificationDate?: string | null;
+    driverIdDeadlineIso?: string | null;
+    sneEligible?: boolean | null;
+    admiteIndicacao?: boolean | null;
   }) => Promise<void>;
   onUpdate: (
     id: string,
@@ -144,8 +211,11 @@ export interface FinesCrudProps {
       infractionCode?: string;
       description: string;
       originalAmountCents: number;
-      sneEligible?: boolean;
-      driverIdDeadlineIso?: string;
+      infractionDateIso?: string;
+      notificationDate?: string | null;
+      driverIdDeadlineIso?: string | null;
+      sneEligible?: boolean | null;
+      admiteIndicacao?: boolean | null;
       driverId?: string | null;
       status?: string;
     },
@@ -173,27 +243,33 @@ export function FinesCrud({
   onUpdate,
   onDelete,
 }: FinesCrudProps) {
-  const records: FineRecord[] = useMemo(() => {
+  const records: FineRow[] = useMemo(() => {
     return infractions.map((inf) => {
-      const daysLeft = Math.max(0, Math.ceil(inf.initialSecondsRemaining / 86400));
-      const deadlineDate = new Date(Date.now() + inf.initialSecondsRemaining * 1000)
-        .toISOString()
-        .slice(0, 10);
+      const dl = inf.nominationDeadline;
+      // dado real do servidor; sem prazo de fonte nao ha dia nem contagem
+      const deadlineDay = dl?.at && dl.source ? civilDayOf(dl.at) : '';
+      const sourceKnown = dl?.state === 'URGENTE' || dl?.state === 'NO_PRAZO' || dl?.state === 'VENCIDO';
       return {
         id: inf.id,
         aitNumber: inf.aitNumber,
         plate: inf.plate,
-        organ: inf.organ.split('·')[0].trim() || 'PRF',
+        organ: inf.organ.split('·')[0].trim(),
         ctbCode: inf.ctbArticle,
         dateTime: inf.dateTime,
         infractionShort: inf.description.slice(0, 44),
         description: inf.description,
         location: inf.location,
         originalValue: inf.originalValue,
-        sneEligible: inf.sne40Value < inf.originalValue,
-        nicDeadline: deadlineDate,
-        nicDaysLeft: daysLeft,
-        indicatedDriver: inf.driverName,
+        sneEligible: inf.sneEligible ?? null,
+        nicDeadline: deadlineDay,
+        nicDaysLeft: sourceKnown && deadlineDay ? daysLeftFromToday(deadlineDay) : null,
+        deadlineState: dl?.state ?? 'DESCONHECIDO',
+        deadlineLabel: dl?.label ?? 'prazo desconhecido',
+        deadlineSource: dl?.source ?? null,
+        admiteIndicacao: inf.admiteIndicacao ?? null,
+        notificationDate: inf.notificationDate ?? '',
+        infractionDateIso: inf.infractionDateIso ?? '',
+        indicatedDriver: inf.semCondutor ? '' : inf.driverName,
         status: mapUiStatusToFineFlow(inf.status),
         createdAt: inf.dateTime,
       };
@@ -203,7 +279,7 @@ export function FinesCrud({
   const [activeTab, setActiveTab] = useState<CrudTabId>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<FineDraft>(() =>
-    createEmptyFineDraft(infractions.length + 1),
+    createEmptyFineDraft(),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<CrudToast | null>(null);
@@ -244,38 +320,44 @@ export function FinesCrud({
     return Number.isFinite(n) && n >= 0 ? n : 0;
   }, [draft.originalValue]);
 
-  const sneFinalValue = draft.sneEligible ? parsedBaseValue * 0.6 : parsedBaseValue;
-  const sneSavingsValue = draft.sneEligible ? parsedBaseValue * 0.4 : 0;
-  const draftNicDaysLeft = computeDaysLeft(draft.nicDeadline);
+  const sneKnownEligible = draft.sneEligible === 'sim';
+  const sneFinalValue = sneKnownEligible ? parsedBaseValue * 0.6 : parsedBaseValue;
+  const sneSavingsValue = sneKnownEligible ? parsedBaseValue * 0.4 : 0;
+  const draftNicDaysLeft =
+    draft.deadlineMode === 'informado' && draft.nicDeadline ? daysLeftFromToday(draft.nicDeadline) : null;
 
-  const urgentCount = records.filter(
-    (r) => r.nicDaysLeft <= 3 && r.status !== 'Indicação Confirmada'
+  const openRows = records.filter((r) => r.status !== 'Indicação Confirmada');
+  // urgente = prazo de fonte a 72 h ou menos; vencido, desconhecido e a confirmar sao contados a parte
+  const urgentCount = openRows.filter((r) => r.deadlineState === 'URGENTE').length;
+  const expiredCount = openRows.filter((r) => r.deadlineState === 'VENCIDO').length;
+  const unknownCount = openRows.filter(
+    (r) => r.deadlineState === 'DESCONHECIDO' || r.deadlineState === 'A_CONFIRMAR',
   ).length;
   const totalBaseAmount = records.reduce((acc, r) => acc + r.originalValue, 0);
-  const subtitleSummary = `${records.length} AITs · ${urgentCount} prazos NIC ≤72h · ${formatBRL(
+  const subtitleSummary = `${records.length} AITs · ${urgentCount} prazos NIC ≤72h · ${expiredCount} vencidos · ${unknownCount} sem prazo confirmado · ${formatBRL(
     totalBaseAmount
   )} em gestão`;
 
   const handleCreateNew = () => {
     setEditingId(null);
-    setDraft(createEmptyFineDraft(records.length + 1));
+    setDraft(createEmptyFineDraft());
     setErrors({});
     setActiveTab('form');
   };
 
-  const handleEditRow = (row: FineRecord) => {
+  const handleEditRow = (row: FineRow) => {
     setEditingId(row.id);
     setDraft(toDraft(row));
     setErrors({});
     setActiveTab('form');
   };
 
-  const handleDeleteRow = async (row: FineRecord) => {
+  const handleDeleteRow = async (row: FineRow) => {
     try {
       await onDelete(row.id);
       if (editingId === row.id) {
         setEditingId(null);
-        setDraft(createEmptyFineDraft(records.length));
+        setDraft(createEmptyFineDraft());
       }
       showToast('critical', `AIT ${row.aitNumber} (placa ${row.plate}) removido do SaveInCloud.`);
     } catch (err) {
@@ -294,8 +376,17 @@ export function FinesCrud({
     if (parsedBaseValue <= 0) {
       nextErrors.originalValue = 'Informe o valor original da multa em reais (R$).';
     }
-    if (!draft.nicDeadline) {
-      nextErrors.nicDeadline = 'Informe o prazo limite legal para indicação de condutor.';
+    if (draft.deadlineMode === 'informado' && !draft.nicDeadline) {
+      nextErrors.nicDeadline = 'Informe o prazo da NA ou escolha outra origem do prazo.';
+    }
+    if (draft.deadlineMode === 'notificacao' && !draft.notificationDate) {
+      nextErrors.notificationDate = 'Informe a data da notificação ou escolha outra origem do prazo.';
+    }
+    if (!draft.organ) {
+      nextErrors.organ = 'Selecione o órgão autuador.';
+    }
+    if (!localInputToIso(draft.dateTime)) {
+      nextErrors.dateTime = 'Informe a data e a hora da infração.';
     }
     if (!draft.infractionShort.trim() && !draft.description.trim()) {
       nextErrors.infractionShort = 'Informe o resumo ou descrição da infração.';
@@ -314,7 +405,13 @@ export function FinesCrud({
     const description =
       draft.description.trim() ||
       draft.infractionShort.trim() ||
-      'Auto de infração sincronizado via SERPRO e-Frotas.';
+      'Auto de infração (descrição não informada).';
+    // Origem do prazo (D-44 c): "informado" = data da NA; "notificacao" = o servidor calcula do dia da notificacao;
+    // "none" = prazo desconhecido. Nunca um prazo padrao.
+    const deadlineFields = {
+      notificationDate: draft.deadlineMode === 'none' ? null : draft.notificationDate || null,
+      driverIdDeadlineIso: draft.deadlineMode === 'informado' ? draft.nicDeadline : null,
+    };
 
     try {
       if (editingId) {
@@ -322,11 +419,13 @@ export function FinesCrud({
           plate: draft.plate.toUpperCase(),
           aitNumber: draft.aitNumber.trim().toUpperCase(),
           issuingAgency: draft.organ,
-          infractionCode: draft.ctbCode.trim() || '745-50',
+          infractionCode: draft.ctbCode.trim() || undefined,
           description,
           originalAmountCents: amountCents,
-          sneEligible: draft.sneEligible,
-          driverIdDeadlineIso: draft.nicDeadline,
+          infractionDateIso: localInputToIso(draft.dateTime),
+          sneEligible: triToBool(draft.sneEligible),
+          admiteIndicacao: triToBool(draft.admiteIndicacao),
+          ...deadlineFields,
           driverId: matchedDriver?.id ?? null,
           status: mapFineFlowToDbStatus(draft.status),
         });
@@ -338,14 +437,18 @@ export function FinesCrud({
           plate: draft.plate.toUpperCase(),
           aitNumber: draft.aitNumber.trim().toUpperCase(),
           issuingAgency: draft.organ,
-          infractionCode: draft.ctbCode.trim() || '745-50',
+          infractionCode: draft.ctbCode.trim() || undefined,
           description,
           originalAmountCents: amountCents,
+          infractionDateIso: localInputToIso(draft.dateTime),
+          sneEligible: triToBool(draft.sneEligible),
+          admiteIndicacao: triToBool(draft.admiteIndicacao),
+          ...deadlineFields,
           driverId: matchedDriver?.id ?? null,
         });
         if (mode === 'save-and-new') {
           showToast('regular', `Auto ${draft.aitNumber.trim().toUpperCase()} gravado. Pronto para novo AIT.`);
-          setDraft(createEmptyFineDraft(records.length + 2));
+          setDraft(createEmptyFineDraft());
           setErrors({});
         } else {
           showToast('regular', `Auto ${draft.aitNumber.trim().toUpperCase()} gravado em renave.frotas.`);
@@ -357,7 +460,7 @@ export function FinesCrud({
     }
   };
 
-  const columns: CrudColumn<FineRecord>[] = useMemo(
+  const columns: CrudColumn<FineRow>[] = useMemo(
     () => [
       {
         key: 'aitNumber',
@@ -437,17 +540,21 @@ export function FinesCrud({
         width: 122,
         minWidth: 104,
         align: 'right',
-        sortValue: (r) => (r.sneEligible ? r.originalValue * 0.6 : r.originalValue),
+        sortValue: (r) => (r.sneEligible === true ? r.originalValue * 0.6 : r.originalValue),
         exportValue: (r) =>
-          r.sneEligible ? (r.originalValue * 0.6).toFixed(2) : 'Não elegível',
+          r.sneEligible === true
+            ? (r.originalValue * 0.6).toFixed(2)
+            : r.sneEligible === false
+            ? 'Não elegível'
+            : 'Sem dado',
         render: (r) =>
-          r.sneEligible ? (
+          r.sneEligible === true ? (
             <span className="font-data font-bold text-[var(--status-regular)]">
               {formatBRL(r.originalValue * 0.6)}
             </span>
           ) : (
             <span className="font-data text-[11px] text-[var(--text-muted)]">
-              Inelegível
+              {r.sneEligible === false ? 'Inelegível' : 'Sem dado'}
             </span>
           ),
       },
@@ -456,15 +563,26 @@ export function FinesCrud({
         header: 'Prazo NIC',
         width: 118,
         minWidth: 100,
-        sortValue: (r) => r.nicDaysLeft,
-        exportValue: (r) => `${formatBrDate(r.nicDeadline)} (${r.nicDaysLeft}d)`,
+        sortValue: (r) => r.nicDaysLeft ?? Number.POSITIVE_INFINITY,
+        exportValue: (r) =>
+          r.nicDaysLeft === null ? r.deadlineLabel : `${formatBrDate(r.nicDeadline)} (${r.nicDaysLeft}d)`,
         render: (r) => {
           const isConfirmed = r.status === 'Indicação Confirmada';
+          if (r.deadlineState === 'DESCONHECIDO' || r.deadlineState === 'A_CONFIRMAR') {
+            return (
+              <div className="min-w-0">
+                <p className="font-data text-xs text-[var(--status-warning)] font-bold">{r.deadlineLabel}</p>
+                <p className="font-data text-[10px] text-[var(--text-muted)]">
+                  {isConfirmed ? 'NIC protegido' : 'informe a origem do prazo'}
+                </p>
+              </div>
+            );
+          }
           const toneClass = isConfirmed
             ? 'text-[var(--text-muted)]'
-            : r.nicDaysLeft <= 2
+            : r.deadlineState === 'VENCIDO'
             ? 'text-[var(--status-critical)] font-bold'
-            : r.nicDaysLeft <= 7
+            : r.deadlineState === 'URGENTE'
             ? 'text-[var(--status-warning)] font-bold'
             : 'text-[var(--text-secondary)]';
           return (
@@ -475,9 +593,9 @@ export function FinesCrud({
               <p className="font-data text-[10px] text-[var(--text-muted)]">
                 {isConfirmed
                   ? 'NIC protegido'
-                  : r.nicDaysLeft < 0
-                  ? `Expirado (${Math.abs(r.nicDaysLeft)}d)`
-                  : `Restam ${r.nicDaysLeft}d`}
+                  : r.deadlineState === 'VENCIDO'
+                  ? `Vencido (${Math.abs(r.nicDaysLeft ?? 0)}d)`
+                  : `Restam ${r.nicDaysLeft ?? 0}d`}
               </p>
             </div>
           );
@@ -543,7 +661,7 @@ export function FinesCrud({
       editingSubtitle={
         editingId
           ? `ID ${draft.id} · Registrado em ${draft.createdAt} · Monitoramento SNE 40% & NIC`
-          : `ID previsto ${draft.id} · Cálculo automático de desconto SNE 40% em tempo real`
+          : 'ID gerado ao gravar · Cálculo automático de desconto SNE 40% em tempo real'
       }
       onCreateNew={handleCreateNew}
       onEditRow={handleEditRow}
@@ -606,13 +724,14 @@ export function FinesCrud({
               />
             </CrudField>
 
-            <CrudField label="Órgão Autuador" htmlFor="fine-organ" required>
+            <CrudField label="Órgão Autuador" htmlFor="fine-organ" required error={errors.organ}>
               <CrudSelect
                 id="fine-organ"
                 mono
                 value={draft.organ}
                 onChange={(e) => setDraft((d) => ({ ...d, organ: e.target.value }))}
               >
+                <option value="">Selecione o órgão</option>
                 {ORGANS.map((org) => (
                   <option key={org} value={org}>
                     {org}
@@ -631,13 +750,14 @@ export function FinesCrud({
               />
             </CrudField>
 
-            <CrudField label="Data / Hora da Infração" htmlFor="fine-datetime">
+            <CrudField label="Data / Hora da Infração" htmlFor="fine-datetime" required error={errors.dateTime}>
               <CrudInput
                 id="fine-datetime"
                 mono
+                type="datetime-local"
                 value={draft.dateTime}
                 onChange={(e) => setDraft((d) => ({ ...d, dateTime: e.target.value }))}
-                placeholder="DD/MM/AAAA HH:MM"
+                hasError={Boolean(errors.dateTime)}
               />
             </CrudField>
           </CrudFormSection>
@@ -648,8 +768,8 @@ export function FinesCrud({
             icon={<BadgeDollarSign className="w-3.5 h-3.5" />}
             rightBadge={
               <StatusPill
-                tone={draft.sneEligible ? 'regular' : 'neutral'}
-                label={draft.sneEligible ? 'SNE 40% Ativo' : 'Sem SNE'}
+                tone={sneKnownEligible ? 'regular' : 'neutral'}
+                label={sneKnownEligible ? 'SNE 40% Ativo' : draft.sneEligible === 'nao' ? 'Sem SNE' : 'SNE sem dado'}
                 showIcon={false}
               />
             }
@@ -671,20 +791,26 @@ export function FinesCrud({
                 onChange={(e) =>
                   setDraft((d) => ({ ...d, originalValue: e.target.value }))
                 }
-                placeholder="195.23"
+                placeholder="Valor da NA"
                 hasError={Boolean(errors.originalValue)}
               />
             </CrudField>
 
-            <CrudField label="Adesão SERPRO SNE (40%)" span={2}>
-              <CrudSwitch
+            <CrudField
+              label="Elegível ao SNE (40%)?"
+              htmlFor="fine-sne"
+              span={2}
+              hint="Art. 284 §1º CTB: depende de adesão ao SNE antes da NA e de pagamento no prazo. Sem informação, fica como 'Não sei' e o desconto não é creditado."
+            >
+              <CrudSelect
                 id="fine-sne"
-                checked={draft.sneEligible}
-                onChange={(checked) => setDraft((d) => ({ ...d, sneEligible: checked }))}
-                activeLabel="Elegível ao desconto SNE 40% (Art. 284 §1º CTB)"
-                inactiveLabel="Não elegível ao SNE (pagamento integral ou em recurso)"
-                description="O valor final com desconto é recalculado automaticamente em tempo real."
-              />
+                value={draft.sneEligible}
+                onChange={(e) => setDraft((d) => ({ ...d, sneEligible: e.target.value as TriState }))}
+              >
+                <option value="nao_sei">Não sei</option>
+                <option value="sim">Sim</option>
+                <option value="nao">Não</option>
+              </CrudSelect>
             </CrudField>
 
             {/* Real-time SNE 40% calculation readout */}
@@ -695,7 +821,7 @@ export function FinesCrud({
                 </p>
                 <p
                   className={`mt-1 font-data text-lg font-bold ${
-                    draft.sneEligible
+                    sneKnownEligible
                       ? 'text-[var(--status-regular)]'
                       : 'text-[var(--text-primary)]'
                   }`}
@@ -708,7 +834,7 @@ export function FinesCrud({
                   Desconto SNE (40%)
                 </p>
                 <p className="mt-1 font-data text-lg font-bold text-[#047C94] dark:text-[#68ACBF]">
-                  {draft.sneEligible ? `- ${formatBRL(sneSavingsValue)}` : 'R$ 0,00'}
+                  {sneKnownEligible ? `- ${formatBRL(sneSavingsValue)}` : 'Sem dado'}
                 </p>
               </div>
             </div>
@@ -721,14 +847,20 @@ export function FinesCrud({
             rightBadge={
               <span
                 className={`font-data text-[10px] font-bold px-2 py-0.5 rounded border ${
-                  draftNicDaysLeft <= 3
+                  draftNicDaysLeft === null
+                    ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]'
+                    : draftNicDaysLeft < 0
                     ? 'bg-[var(--status-critical-bg)] text-[var(--status-critical)] border-[var(--status-critical-border)]'
-                    : draftNicDaysLeft <= 7
+                    : draftNicDaysLeft <= 3
                     ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)] border-[var(--status-warning-border)]'
                     : 'bg-[var(--status-regular-bg)] text-[var(--status-regular)] border-[var(--status-regular-border)]'
                 }`}
               >
-                {draftNicDaysLeft < 0
+                {draftNicDaysLeft === null
+                  ? draft.deadlineMode === 'notificacao'
+                    ? 'Prazo calculado ao gravar'
+                    : 'Prazo desconhecido'
+                  : draftNicDaysLeft < 0
                   ? `Vencido (${Math.abs(draftNicDaysLeft)}d)`
                   : `Faltam ${draftNicDaysLeft}d`}
               </span>
@@ -751,22 +883,73 @@ export function FinesCrud({
             </CrudField>
 
             <CrudField
-              label="Prazo Limite NIC"
-              htmlFor="fine-nic"
-              required
-              error={errors.nicDeadline}
+              label="Cabe indicação de condutor (NIC)?"
+              htmlFor="fine-admite"
+              hint="Vem da notificação. Infração do proprietário (ex.: art. 230 V) não admite indicação. Sem informação, a multa fica fora do risco NIC, com aviso."
             >
-              <CrudInput
-                id="fine-nic"
-                type="date"
-                mono
-                value={draft.nicDeadline}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, nicDeadline: e.target.value }))
-                }
-                hasError={Boolean(errors.nicDeadline)}
-              />
+              <CrudSelect
+                id="fine-admite"
+                value={draft.admiteIndicacao}
+                onChange={(e) => setDraft((d) => ({ ...d, admiteIndicacao: e.target.value as TriState }))}
+              >
+                <option value="nao_sei">Não sei</option>
+                <option value="sim">Sim</option>
+                <option value="nao">Não</option>
+              </CrudSelect>
             </CrudField>
+
+            <CrudField
+              label="Origem do prazo de indicação"
+              htmlFor="fine-deadline-mode"
+              hint="Nenhum prazo é assumido: sem origem, o prazo fica 'desconhecido' e o link do condutor não é enviado."
+            >
+              <CrudSelect
+                id="fine-deadline-mode"
+                value={draft.deadlineMode}
+                onChange={(e) => setDraft((d) => ({ ...d, deadlineMode: e.target.value as DeadlineMode }))}
+              >
+                <option value="none">Sem prazo (desconhecido)</option>
+                <option value="informado">Prazo informado na NA</option>
+                <option value="notificacao">Calcular da data de notificação</option>
+              </CrudSelect>
+            </CrudField>
+
+            {draft.deadlineMode !== 'none' && (
+              <CrudField
+                label="Data da notificação"
+                htmlFor="fine-notification"
+                required={draft.deadlineMode === 'notificacao'}
+                error={errors.notificationDate}
+                hint={draft.deadlineMode === 'notificacao' ? 'O servidor calcula o prazo legal a partir desta data.' : undefined}
+              >
+                <CrudInput
+                  id="fine-notification"
+                  type="date"
+                  mono
+                  value={draft.notificationDate}
+                  onChange={(e) => setDraft((d) => ({ ...d, notificationDate: e.target.value }))}
+                  hasError={Boolean(errors.notificationDate)}
+                />
+              </CrudField>
+            )}
+
+            {draft.deadlineMode === 'informado' && (
+              <CrudField
+                label="Prazo limite NIC (data da NA)"
+                htmlFor="fine-nic"
+                required
+                error={errors.nicDeadline}
+              >
+                <CrudInput
+                  id="fine-nic"
+                  type="date"
+                  mono
+                  value={draft.nicDeadline}
+                  onChange={(e) => setDraft((d) => ({ ...d, nicDeadline: e.target.value }))}
+                  hasError={Boolean(errors.nicDeadline)}
+                />
+              </CrudField>
+            )}
 
             <CrudField label="Status Fluxo Zero-App" htmlFor="fine-status" required>
               <CrudSelect
@@ -793,12 +976,20 @@ export function FinesCrud({
                 aria-hidden="true"
               />
               <span>
-                Sem indicação até o prazo legal, o CNPJ sofre multa NIC dobrada (Art. 257 §8º
-                CTB) estimada em{' '}
-                <strong className="font-data text-[var(--text-primary)]">
-                  {formatBRL(parsedBaseValue * 2)}
-                </strong>
-                .
+                {draft.admiteIndicacao === 'sim' ? (
+                  <>
+                    Sem indicação até o prazo legal, o CNPJ sofre multa NIC de 2× a multa originária
+                    (Art. 257 §8º CTB), estimada em{' '}
+                    <strong className="font-data text-[var(--text-primary)]">
+                      {formatBRL(parsedBaseValue * 2)}
+                    </strong>
+                    , além da multa originária.
+                  </>
+                ) : draft.admiteIndicacao === 'nao' ? (
+                  'Esta multa não admite indicação de condutor: não há risco de NIC.'
+                ) : (
+                  'Sem a informação de cabimento, esta multa fica fora do risco de NIC (contada como "sem dado").'
+                )}
               </span>
             </div>
           </CrudFormSection>

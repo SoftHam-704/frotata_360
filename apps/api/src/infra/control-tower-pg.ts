@@ -1,5 +1,15 @@
 import crypto from 'node:crypto';
-import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
+import {
+  civilDaySP,
+  deadlineStatus,
+  evaluateNicAvoidedCredit,
+  informedDeadline,
+  nicExposureCents,
+  nicRiskForFine,
+  nominationDeadlineFromNotification,
+  sneAmountToPayCents,
+  toCivilDaySP,
+} from '../../../../packages/shared-domain/src/fine-rules.ts';
 import {
   UF_CAPABILITIES_2026,
   type BrazilianUf,
@@ -10,6 +20,18 @@ import {
   normalizeRenavam,
 } from '../../../../packages/shared-domain/src/value-objects/br-identifiers.ts';
 import { computeTenantAuditLockKey } from './audit-worm.ts';
+import {
+  buildPeriodReport,
+  civilDaysUntil,
+  deadlineView,
+  formatDateSP,
+  formatDateTimeSP,
+  formatTimeSP,
+  resolveTowerPeriod,
+  toDeadline,
+  type FineFact,
+  type SavingFact,
+} from './control-tower-domain.ts';
 import { computeAuditHash } from './security.ts';
 import {
   withTenantContext,
@@ -29,47 +51,19 @@ function maskCpf(cpf: string): string {
   return `***.***.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
 }
 
-function formatDateBr(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  return `${dd}/${mm}/${yyyy}`;
-}
-
-function formatDateTimeBr(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  const dd = String(d.getDate()).padStart(2, '0');
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const yyyy = d.getFullYear();
-  const hh = String(d.getHours()).padStart(2, '0');
-  const min = String(d.getMinutes()).padStart(2, '0');
-  return `${dd}/${mm}/${yyyy} · ${hh}:${min}`;
-}
-
-function formatTimeHm(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
-function daysUntil(iso: string | null | undefined): number {
-  if (!iso) return 365;
-  const diffMs = new Date(iso).getTime() - Date.now();
-  return Math.ceil(diffMs / (24 * 60 * 60 * 1000));
-}
-
 function mapSourceLabel(
   source: string | null | undefined,
 ): 'Via MDF-e · MeuDFe' | 'Via Viagem · TyresControl' | 'Escala Local' {
   if (source === 'MEUDFE') return 'Via MDF-e · MeuDFe';
   if (source === 'TYRESCONTROL') return 'Via Viagem · TyresControl';
   return 'Escala Local';
+}
+
+/** Data de documento (CRLV/CNH): 'YYYY-MM-DD' vale ate o fim do dia civil SP (M1); ISO com hora vale como instante. */
+function documentExpiryIso(input: string): string {
+  const d = informedDeadline(input);
+  if (d.at === null) throw new Error(`Data invalida: ${input}`);
+  return d.at;
 }
 
 /**
@@ -127,293 +121,389 @@ export async function appendWormEventTx(
   );
 }
 
-export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: number) {
+/** Fluxo bloqueado por regra (nao e erro de servidor): a API responde 409 com o codigo. */
+export class FineFlowBlockedError extends Error {
+  readonly statusCode = 409;
+  readonly code: 'SEM_CONDUTOR' | 'PRAZO_DESCONHECIDO' | 'PRAZO_A_CONFIRMAR' | 'PRAZO_VENCIDO';
+  constructor(code: FineFlowBlockedError['code'], message: string) {
+    super(message);
+    this.name = 'FineFlowBlockedError';
+    this.code = code;
+  }
+}
+
+interface VehicleRow {
+  id: string;
+  legal_entity_id: string;
+  plate: string;
+  renavam: string;
+  uf: string;
+  model_name: string | null;
+  crlv_expires_at: string | null;
+  crlv_expires_at_source: string | null;
+  has_active_gravame: boolean;
+  status: string;
+  created_at: string;
+}
+interface DriverRow {
+  id: string;
+  name: string;
+  cpf: string;
+  cnh_number: string;
+  cnh_category: string;
+  cnh_expires_at: string;
+  phone_whatsapp: string | null;
+  status: string;
+  created_at: string;
+}
+interface AssignmentRow {
+  vehicle_id: string;
+  driver_id: string;
+  source: string;
+}
+interface FineRow {
+  id: string;
+  vehicle_id: string | null;
+  plate: string;
+  ait_number: string;
+  issuing_agency: string;
+  infraction_code: string | null;
+  description: string;
+  infraction_date: string;
+  sne_deadline: string | null;
+  sne_deadline_source: string | null;
+  driver_id_deadline: string | null;
+  driver_id_deadline_source: string | null;
+  notification_date: string | null;
+  original_amount_cents: string | number;
+  sne_eligible: boolean | null;
+  admite_indicacao: boolean | null;
+  driver_id_pending: boolean;
+  nominated_driver_id: string | null;
+  status: string;
+  created_at: string;
+}
+interface TermRow {
+  id: string;
+  fine_id: string;
+  driver_id: string;
+  decision: string;
+  contest_reason: string | null;
+  signed_at_ntp: string | null;
+  created_at: string;
+}
+interface SavingRow {
+  fine_id: string;
+  event_type: string;
+  avoided_cost_cents: string | number;
+  occurred_at: string;
+  audit_status: string;
+}
+
+const VEHICLE_COLS =
+  'id, legal_entity_id, plate, renavam, uf, model_name, crlv_expires_at, crlv_expires_at_source, has_active_gravame, status, created_at';
+const DRIVER_COLS = 'id, name, cpf, cnh_number, cnh_category, cnh_expires_at, phone_whatsapp, status, created_at';
+const FINE_COLS = `id, vehicle_id, plate, ait_number, issuing_agency, infraction_code, description,
+                infraction_date, sne_deadline, sne_deadline_source, driver_id_deadline, driver_id_deadline_source,
+                notification_date::text AS notification_date, original_amount_cents,
+                sne_eligible, admite_indicacao, driver_id_pending, nominated_driver_id, status, created_at`;
+
+function queryVehicles(client: PgClientLike) {
+  return client.query<VehicleRow>(`SELECT ${VEHICLE_COLS} FROM frotas.vehicles ORDER BY created_at DESC`);
+}
+function queryDrivers(client: PgClientLike) {
+  return client.query<DriverRow>(`SELECT ${DRIVER_COLS} FROM frotas.drivers ORDER BY name ASC`);
+}
+function queryAssignments(client: PgClientLike) {
+  return client.query<AssignmentRow>(
+    `SELECT vehicle_id, driver_id, source
+       FROM frotas.vehicle_driver_assignments
+      WHERE ended_at IS NULL
+      ORDER BY started_at DESC`,
+  );
+}
+function queryFines(client: PgClientLike) {
+  return client.query<FineRow>(`SELECT ${FINE_COLS} FROM frotas.traffic_fines ORDER BY created_at DESC`);
+}
+function queryTerms(client: PgClientLike) {
+  return client.query<TermRow>(
+    `SELECT id, fine_id, driver_id, decision, contest_reason, signed_at_ntp, created_at
+       FROM frotas.driver_nomination_terms
+      ORDER BY created_at DESC`,
+  );
+}
+function querySavings(client: PgClientLike) {
+  return client.query<SavingRow>(
+    `SELECT fine_id, event_type, avoided_cost_cents, occurred_at, audit_status
+       FROM frotas.audited_savings
+      ORDER BY occurred_at DESC`,
+  );
+}
+
+/** Validade do CRLV que vale como dado: so a informada (ou da notificacao). LEGADO_PADRAO e nulo = sem dado. */
+function crlvEffectiveDate(v: Pick<VehicleRow, 'crlv_expires_at' | 'crlv_expires_at_source'>): string | null {
+  return v.crlv_expires_at && (v.crlv_expires_at_source === 'INFORMADO' || v.crlv_expires_at_source === 'NOTIFICACAO')
+    ? v.crlv_expires_at
+    : null;
+}
+
+function mapVehicleRows(vehicles: VehicleRow[], assignments: AssignmentRow[], drivers: DriverRow[]) {
+  const driverById = new Map(drivers.map((d) => [d.id, d]));
+  const assignmentByVehicle = new Map<string, AssignmentRow>();
+  for (const a of assignments) if (!assignmentByVehicle.has(a.vehicle_id)) assignmentByVehicle.set(a.vehicle_id, a);
+  return vehicles.map((v) => {
+    const assign = assignmentByVehicle.get(v.id);
+    const primaryDrv = assign ? driverById.get(assign.driver_id) : undefined;
+    return {
+      id: v.id,
+      legalEntityId: v.legal_entity_id,
+      plate: v.plate,
+      renavam: v.renavam,
+      uf: v.uf,
+      modelName: v.model_name ?? '',
+      crlvExpiresAt: v.crlv_expires_at,
+      crlvExpiresAtSource: v.crlv_expires_at_source ?? null,
+      hasActiveGravame: v.has_active_gravame,
+      status: v.status,
+      primaryDriver: primaryDrv?.name ?? '',
+      createdAt: formatDateTimeSP(v.created_at),
+    };
+  });
+}
+
+/** M2: nenhuma lista devolve CPF inteiro; so mascara e ultimos 4 digitos. */
+function mapDriverRows(drivers: DriverRow[], assignments: AssignmentRow[], vehicles: VehicleRow[]) {
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  return drivers.map((d) => {
+    const assignRow = assignments.find((a) => a.driver_id === d.id);
+    const assignedVeh = assignRow ? vehicleById.get(assignRow.vehicle_id) : undefined;
+    return {
+      id: d.id,
+      name: d.name,
+      cpfMasked: maskCpf(d.cpf),
+      cpfLast4: d.cpf.replace(/\D/g, '').slice(-4),
+      cnhNumber: d.cnh_number,
+      cnhCategory: d.cnh_category,
+      cnhExpiresAt: d.cnh_expires_at,
+      phoneWhatsapp: d.phone_whatsapp ?? '',
+      defaultVehiclePlate: assignedVeh?.plate ?? '',
+      status: d.status,
+      createdAt: formatDateTimeSP(d.created_at),
+    };
+  });
+}
+
+interface InfractionContext {
+  nowMs: number;
+  companyName: string;
+  companyCnpj: string;
+  vehicles: VehicleRow[];
+  drivers: DriverRow[];
+  assignments: AssignmentRow[];
+  terms: TermRow[];
+}
+
+function mapInfractionRows(fines: FineRow[], ctx: InfractionContext) {
+  const { nowMs } = ctx;
+  const vehicleById = new Map(ctx.vehicles.map((v) => [v.id, v]));
+  const vehicleByPlate = new Map(ctx.vehicles.map((v) => [v.plate.toUpperCase(), v]));
+  const driverById = new Map(ctx.drivers.map((d) => [d.id, d]));
+  const assignmentByVehicle = new Map<string, AssignmentRow>();
+  for (const a of ctx.assignments) if (!assignmentByVehicle.has(a.vehicle_id)) assignmentByVehicle.set(a.vehicle_id, a);
+  const latestTermByFine = new Map<string, TermRow>();
+  for (const t of ctx.terms) if (!latestTermByFine.has(t.fine_id)) latestTermByFine.set(t.fine_id, t);
+
+  return fines.map((f) => {
+    const vehicle =
+      (f.vehicle_id ? vehicleById.get(f.vehicle_id) : undefined) ?? vehicleByPlate.get(f.plate.toUpperCase());
+    const assignment = vehicle ? assignmentByVehicle.get(vehicle.id) : undefined;
+    const latestTerm = latestTermByFine.get(f.id);
+    // C2: sem condutor = sem condutor. Nunca "o primeiro motorista da empresa".
+    const driverId = f.nominated_driver_id ?? latestTerm?.driver_id ?? assignment?.driver_id ?? null;
+    const driver = driverId ? driverById.get(driverId) : undefined;
+
+    const originalCents = Number(f.original_amount_cents ?? 0);
+    const nicRisk = nicRiskForFine({ originalCents, admiteIndicacao: f.admite_indicacao });
+    const nominationDeadline = deadlineView(f.driver_id_deadline, f.driver_id_deadline_source, nowMs);
+    const sneDeadline = deadlineView(f.sne_deadline, f.sne_deadline_source, nowMs);
+    const secondsRemaining =
+      (nominationDeadline.state === 'URGENTE' || nominationDeadline.state === 'NO_PRAZO') && nominationDeadline.at
+        ? Math.max(0, Math.floor((Date.parse(nominationDeadline.at) - nowMs) / 1000))
+        : 0;
+
+    let uiStatus: 'pending_driver' | 'link_sent' | 'driver_confirmed' | 'contested' = 'pending_driver';
+    if (f.status === 'DRIVER_NOMINATED' || f.status === 'PAID_SNE' || f.status === 'PAID_FULL') {
+      uiStatus = 'driver_confirmed';
+    } else if (f.status === 'DRIVER_CONTESTED' || latestTerm?.decision === 'CONTESTED') {
+      uiStatus = 'contested';
+    } else if (latestTerm?.decision === 'PENDING') {
+      uiStatus = 'link_sent';
+    }
+
+    const crlvDate = vehicle ? crlvEffectiveDate(vehicle) : null;
+    const crlvDays = civilDaysUntil(crlvDate, nowMs);
+    const crlvStatus: 'regular' | 'warning' | 'critical' =
+      crlvDays === null ? 'warning' : crlvDays < 0 ? 'critical' : crlvDays <= 30 ? 'warning' : 'regular';
+
+    const cpfDigits = driver ? driver.cpf.replace(/\D/g, '').padStart(11, '0') : '';
+
+    return {
+      id: f.id,
+      aitNumber: f.ait_number,
+      organ: f.issuing_agency,
+      plate: f.plate,
+      vehicleModel: vehicle?.model_name ?? 'Sem dado',
+      // fleetCode e filial nao existem no cadastro: sem derivacao nem fallback (os codigos antigos eram inventados)
+      fleetCode: 'Sem dado',
+      filial: vehicle ? `Unidade / ${vehicle.uf}` : 'Sem dado',
+      driverId,
+      semCondutor: driverId === null || !driver,
+      driverName: driver?.name ?? 'Sem condutor',
+      suggestionSource: assignment ? mapSourceLabel(assignment.source) : 'Sem dado',
+      driverPhone: driver?.phone_whatsapp ?? 'Não informado',
+      driverCpfMasked: driver ? maskCpf(cpfDigits) : '',
+      driverCpfLast4: cpfDigits.slice(-4),
+      cnhCategory: driver?.cnh_category ?? 'Sem dado',
+      dateTime: formatDateTimeSP(f.infraction_date),
+      infractionDateIso: new Date(f.infraction_date).toISOString(),
+      location: `${f.issuing_agency} · ${vehicle?.uf ?? 'UF sem dado'}`,
+      ctbArticle: f.infraction_code ? `Cód. ${f.infraction_code} · CTB` : 'Autuação CTB',
+      description: f.description,
+      // D-45 (b): gravidade e pontos nao saem do valor da multa (nao ha tabela de codigos com fonte)
+      severity: null,
+      points: null,
+      originalValue: originalCents / 100,
+      sne40Value: sneAmountToPayCents(originalCents) / 100,
+      nicMultiplier: nicExposureCents(1), // 2x, funcao unica do dominio (CTB 257 par. 8o)
+      nicRiskValue: nicRisk.status === 'RISCO' ? nicRisk.nicCents / 100 : 0,
+      nicRiskStatus: nicRisk.status,
+      admiteIndicacao: f.admite_indicacao,
+      sneEligible: f.sne_eligible,
+      notificationDate: f.notification_date,
+      nominationDeadline,
+      sneDeadline,
+      initialSecondsRemaining: secondsRemaining,
+      status: uiStatus,
+      linkSentAt: latestTerm ? formatTimeSP(latestTerm.created_at) : undefined,
+      confirmedAt:
+        uiStatus === 'driver_confirmed'
+          ? formatDateTimeSP(latestTerm?.signed_at_ntp ?? f.created_at)
+          : undefined,
+      contestReason: latestTerm?.contest_reason ?? undefined,
+      crlv: {
+        plate: f.plate,
+        model: vehicle?.model_name ?? 'Sem dado',
+        fleetCode: 'Sem dado',
+        renavam: vehicle?.renavam ?? 'Sem dado',
+        chassi: 'Sem dado',
+        exerciseYear: null,
+        uf: vehicle?.uf ?? 'Sem dado',
+        ownerName: ctx.companyName,
+        ownerCnpj: ctx.companyCnpj,
+        category: 'Sem dado',
+        fuel: 'Sem dado',
+        status: crlvStatus,
+        expiresAt: crlvDate ? formatDateSP(crlvDate) : vehicle?.crlv_expires_at ? 'A confirmar' : 'Sem dado',
+        securityCode: 'Sem dado',
+      },
+    };
+  });
+}
+
+export interface OverviewOptions {
+  period?: string | null | undefined;
+  from?: string | null | undefined;
+  to?: string | null | undefined;
+  nowMs?: number | undefined;
+}
+
+export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: number, options?: OverviewOptions) {
+  const nowMs = options?.nowMs ?? Date.now();
+  const period = resolveTowerPeriod({ period: options?.period, from: options?.from, to: options?.to }, nowMs);
+
   return withTenantContext(pool, empresaId, async (client) => {
-    const [
-      empresaRes,
-      vehiclesRes,
-      driversRes,
-      assignmentsRes,
-      finesRes,
-      termsRes,
-      savingsRes,
-      certsRes,
-      auditCountRes,
-    ] = await Promise.all([
-      client.query<{ id: number; cnpj: string; razao_social: string }>(
-        'SELECT id, cnpj, razao_social FROM frotas.empresa LIMIT 1',
-      ),
-      client.query<{
-        id: string;
-        legal_entity_id: string;
-        plate: string;
-        renavam: string;
-        uf: string;
-        model_name: string | null;
-        crlv_expires_at: string | null;
-        has_active_gravame: boolean;
-        status: string;
-        created_at: string;
-      }>(
-        `SELECT id, legal_entity_id, plate, renavam, uf, model_name, crlv_expires_at, has_active_gravame, status, created_at
-           FROM frotas.vehicles
-          ORDER BY created_at DESC`,
-      ),
-      client.query<{
-        id: string;
-        name: string;
-        cpf: string;
-        cnh_number: string;
-        cnh_category: string;
-        cnh_expires_at: string;
-        phone_whatsapp: string | null;
-        status: string;
-        created_at: string;
-      }>(
-        `SELECT id, name, cpf, cnh_number, cnh_category, cnh_expires_at, phone_whatsapp, status, created_at
-           FROM frotas.drivers
-          ORDER BY name ASC`,
-      ),
-      client.query<{
-        vehicle_id: string;
-        driver_id: string;
-        source: string;
-      }>(
-        `SELECT vehicle_id, driver_id, source
-           FROM frotas.vehicle_driver_assignments
-          WHERE ended_at IS NULL
-          ORDER BY started_at DESC`,
-      ),
-      client.query<{
-        id: string;
-        vehicle_id: string | null;
-        plate: string;
-        ait_number: string;
-        issuing_agency: string;
-        infraction_code: string | null;
-        description: string;
-        infraction_date: string;
-        sne_deadline: string | null;
-        driver_id_deadline: string | null;
-        original_amount_cents: string | number;
-        sne_eligible: boolean;
-        driver_id_pending: boolean;
-        nominated_driver_id: string | null;
-        status: string;
-        created_at: string;
-      }>(
-        `SELECT id, vehicle_id, plate, ait_number, issuing_agency, infraction_code, description,
-                infraction_date, sne_deadline, driver_id_deadline, original_amount_cents,
-                sne_eligible, driver_id_pending, nominated_driver_id, status, created_at
-           FROM frotas.traffic_fines
-          ORDER BY created_at DESC`,
-      ),
-      client.query<{
-        id: string;
-        fine_id: string;
-        driver_id: string;
-        decision: string;
-        contest_reason: string | null;
-        signed_at_ntp: string | null;
-        created_at: string;
-      }>(
-        `SELECT id, fine_id, driver_id, decision, contest_reason, signed_at_ntp, created_at
-           FROM frotas.driver_nomination_terms
-          ORDER BY created_at DESC`,
-      ),
-      client.query<{
-        fine_id: string;
-        event_type: string;
-        avoided_cost_cents: string | number;
-        occurred_at: string;
-      }>(
-        `SELECT fine_id, event_type, avoided_cost_cents, occurred_at
-           FROM frotas.audited_savings
-          ORDER BY occurred_at DESC`,
-      ),
-      client.query<{
-        id: string;
-        subject_cnpj: string;
-        valid_to: string;
-        status: string;
-      }>(
-        `SELECT id, subject_cnpj, valid_to, status
-           FROM frotas.certificates_a1
-          ORDER BY valid_to DESC`,
-      ),
-      client.query<{ total: number }>('SELECT count(*)::int AS total FROM frotas.audit_events'),
-    ]);
+    const [empresaRes, vehiclesRes, driversRes, assignmentsRes, finesRes, termsRes, savingsRes, certsRes, auditCountRes] =
+      await Promise.all([
+        client.query<{ id: number; cnpj: string; razao_social: string }>(
+          'SELECT id, cnpj, razao_social FROM frotas.empresa LIMIT 1',
+        ),
+        queryVehicles(client),
+        queryDrivers(client),
+        queryAssignments(client),
+        queryFines(client),
+        queryTerms(client),
+        querySavings(client),
+        client.query<{ id: string; subject_cnpj: string; valid_to: string; status: string }>(
+          `SELECT id, subject_cnpj, valid_to, status
+             FROM frotas.certificates_a1
+            ORDER BY valid_to DESC`,
+        ),
+        client.query<{ total: number }>('SELECT count(*)::int AS total FROM frotas.audit_events'),
+      ]);
 
     const empresa = empresaRes.rows[0];
     const companyName = empresa?.razao_social ?? `Empresa ${empresaId}`;
-    const companyCnpjRaw = empresa?.cnpj ?? '00000000000000';
-    const companyCnpj = formatCnpjDisplay(companyCnpjRaw);
-
-    const vehicleById = new Map(vehiclesRes.rows.map((v) => [v.id, v]));
-    const vehicleByPlate = new Map(vehiclesRes.rows.map((v) => [v.plate.toUpperCase(), v]));
-    const driverById = new Map(driversRes.rows.map((d) => [d.id, d]));
-
-    const assignmentByVehicle = new Map<string, { driver_id: string; source: string }>();
-    for (const a of assignmentsRes.rows) {
-      if (!assignmentByVehicle.has(a.vehicle_id)) {
-        assignmentByVehicle.set(a.vehicle_id, a);
-      }
-    }
-
-    const latestTermByFine = new Map<
-      string,
-      {
-        id: string;
-        driver_id: string;
-        decision: string;
-        contest_reason: string | null;
-        signed_at_ntp: string | null;
-        created_at: string;
-      }
-    >();
-    for (const term of termsRes.rows) {
-      if (!latestTermByFine.has(term.fine_id)) {
-        latestTermByFine.set(term.fine_id, term);
-      }
-    }
+    const companyCnpj = empresa?.cnpj ? formatCnpjDisplay(empresa.cnpj) : 'Sem dado';
 
     const activeCert = certsRes.rows.find((c) => c.status === 'ACTIVE');
-    const ecnpjExpiryDays = activeCert ? daysUntil(activeCert.valid_to) : 0;
+    // e-CNPJ: dias reais do certificado; sem certificado = sem dado (null), nunca 0
+    const ecnpjExpiryDays = activeCert ? civilDaysUntil(activeCert.valid_to, nowMs) : null;
 
-    // Map traffic_fines -> InfractionItem[]
-    const nowMs = Date.now();
-    const infractions = finesRes.rows.map((f) => {
-      const vehicle =
-        (f.vehicle_id ? vehicleById.get(f.vehicle_id) : undefined) ??
-        vehicleByPlate.get(f.plate.toUpperCase());
-      const assignment = vehicle ? assignmentByVehicle.get(vehicle.id) : undefined;
-      const latestTerm = latestTermByFine.get(f.id);
-      const driverId = f.nominated_driver_id ?? latestTerm?.driver_id ?? assignment?.driver_id ?? null;
-      const driver = driverId ? driverById.get(driverId) : driversRes.rows[0];
-
-      const originalCents = Number(f.original_amount_cents ?? 0);
-      const originalValue = originalCents / 100;
-      const sne40Value = Math.round(originalCents * 0.6) / 100;
-      const nicMultiplier = nicExposureCents(1); // 2x, derivado da funcao unica do dominio (CTB 257 par. 8o)
-      const nicRiskValue = nicExposureCents(originalCents) / 100;
-
-      const deadlineMs = f.driver_id_deadline
-        ? new Date(f.driver_id_deadline).getTime()
-        : nowMs + 48 * 3600 * 1000;
-      const initialSecondsRemaining = Math.max(0, Math.floor((deadlineMs - nowMs) / 1000));
-
-      let uiStatus: 'pending_driver' | 'link_sent' | 'driver_confirmed' | 'contested' =
-        'pending_driver';
-      if (f.status === 'DRIVER_NOMINATED' || f.status === 'PAID_SNE' || f.status === 'PAID_FULL') {
-        uiStatus = 'driver_confirmed';
-      } else if (f.status === 'DRIVER_CONTESTED' || latestTerm?.decision === 'CONTESTED') {
-        uiStatus = 'contested';
-      } else if (latestTerm?.decision === 'PENDING') {
-        uiStatus = 'link_sent';
-      }
-
-      const crlvDays = daysUntil(vehicle?.crlv_expires_at);
-      const crlvStatus: 'regular' | 'warning' | 'critical' =
-        crlvDays < 0 ? 'critical' : crlvDays <= 30 ? 'warning' : 'regular';
-
-      const cpfDigits = (driver?.cpf ?? '00000000000').replace(/\D/g, '').padStart(11, '0');
-
-      return {
-        id: f.id,
-        aitNumber: f.ait_number,
-        organ: f.issuing_agency,
-        plate: f.plate,
-        vehicleModel: vehicle?.model_name ?? 'Veículo da frota',
-        fleetCode: vehicle ? `FROTA-${vehicle.plate.slice(-3)}` : 'FROTA-000',
-        filial: vehicle ? `Unidade / ${vehicle.uf}` : 'Matriz / SP',
-        driverName: driver?.name ?? 'Condutor não vinculado',
-        suggestionSource: mapSourceLabel(assignment?.source),
-        driverPhone: driver?.phone_whatsapp ?? 'Não informado',
-        driverCpfMasked: maskCpf(cpfDigits),
-        driverCpfLast4: cpfDigits.slice(-4),
-        cnhCategory: driver?.cnh_category ?? 'B',
-        dateTime: formatDateTimeBr(f.infraction_date),
-        location: `${f.issuing_agency} · ${vehicle?.uf ?? 'BR'}`,
-        ctbArticle: f.infraction_code ? `Cód. ${f.infraction_code} · CTB` : 'Autuação CTB',
-        description: f.description,
-        severity: (originalCents >= 29347
-          ? 'Gravissima'
-          : originalCents >= 19523
-            ? 'Grave'
-            : originalCents >= 13016
-              ? 'Media'
-              : 'Leve') as 'Gravissima' | 'Grave' | 'Media' | 'Leve',
-        points: originalCents >= 29347 ? 7 : originalCents >= 19523 ? 5 : 4,
-        originalValue,
-        sne40Value,
-        nicMultiplier,
-        nicRiskValue,
-        initialSecondsRemaining,
-        status: uiStatus,
-        linkSentAt: latestTerm ? formatTimeHm(latestTerm.created_at) : undefined,
-        confirmedAt:
-          uiStatus === 'driver_confirmed'
-            ? formatDateTimeBr(latestTerm?.signed_at_ntp ?? f.created_at)
-            : undefined,
-        protocolNumber:
-          uiStatus === 'driver_confirmed'
-            ? `SERPRO-IND-${f.id.slice(-6).toUpperCase()}`
-            : undefined,
-        contestReason: latestTerm?.contest_reason ?? undefined,
-        crlv: {
-          plate: f.plate,
-          model: vehicle?.model_name ?? 'Veículo da frota',
-          fleetCode: vehicle ? `FROTA-${vehicle.plate.slice(-3)}` : 'FROTA-000',
-          renavam: vehicle?.renavam ?? '00000000000',
-          chassi: 'CONSULTA-SERPRO-E-FROTAS',
-          exerciseYear: new Date().getFullYear(),
-          uf: vehicle?.uf ?? 'SP',
-          ownerName: companyName,
-          ownerCnpj: companyCnpj,
-          category: 'Frota Circulante',
-          fuel: 'Diesel S10',
-          status: crlvStatus,
-          expiresAt: formatDateBr(vehicle?.crlv_expires_at),
-          securityCode: vehicle?.renavam ?? '00000000000',
-        },
-      };
+    const infractions = mapInfractionRows(finesRes.rows, {
+      nowMs,
+      companyName,
+      companyCnpj,
+      vehicles: vehiclesRes.rows,
+      drivers: driversRes.rows,
+      assignments: assignmentsRes.rows,
+      terms: termsRes.rows,
     });
+    const infractionById = new Map(infractions.map((i) => [i.id, i]));
+    const vehicleRows = mapVehicleRows(vehiclesRes.rows, assignmentsRes.rows, driversRes.rows);
+    const driverRows = mapDriverRows(driversRes.rows, assignmentsRes.rows, vehiclesRes.rows);
 
-    // Compliance alerts from real CRLV-e, CNH, and e-CNPJ A1
+    // Alertas de conformidade: CRLV, CNH, e-CNPJ A1. Sem data = alerta "sem dado", nunca silencio nem +365 dias.
     const complianceAlerts: Array<{
       id: string;
       type: 'e-CNPJ A1' | 'CRLV-e' | 'CNH';
       subject: string;
       identifier: string;
-      daysRemaining: number;
+      daysRemaining: number | null;
       status: 'regular' | 'warning' | 'critical';
       detail: string;
       actionLabel: 'Renovar / Baixar' | 'Avisar';
     }> = [];
 
     for (const v of vehiclesRes.rows) {
-      if (!v.crlv_expires_at) continue;
-      const d = daysUntil(v.crlv_expires_at);
-      if (d <= 30) {
+      const date = crlvEffectiveDate(v);
+      const d = civilDaysUntil(date, nowMs);
+      const base = {
+        id: `crlv-${v.id}`,
+        type: 'CRLV-e' as const,
+        subject: `Placa ${v.plate} · ${v.model_name ?? 'Veículo'}`,
+        identifier: `RENAVAM ${v.renavam}`,
+        actionLabel: 'Renovar / Baixar' as const,
+      };
+      if (d === null) {
         complianceAlerts.push({
-          id: `crlv-${v.id}`,
-          type: 'CRLV-e',
-          subject: `Placa ${v.plate} · ${v.model_name ?? 'Veículo'}`,
-          identifier: `RENAVAM ${v.renavam}`,
+          ...base,
+          daysRemaining: null,
+          status: 'warning',
+          detail: v.crlv_expires_at ? 'Validade do CRLV-e a confirmar (valor padrão antigo, sem origem)' : 'Validade do CRLV-e sem dado',
+        });
+      } else if (d <= 30) {
+        complianceAlerts.push({
+          ...base,
           daysRemaining: d,
           status: d < 0 ? 'critical' : 'warning',
-          detail:
-            d < 0
-              ? 'Licenciamento vencido — risco Art. 230 V CTB'
-              : `CRLV-e vence em ${d} dias (${formatDateBr(v.crlv_expires_at)})`,
-          actionLabel: 'Renovar / Baixar',
+          detail: d < 0 ? 'Licenciamento vencido — risco Art. 230 V CTB' : `CRLV-e vence em ${d} dias (${formatDateSP(date)})`,
         });
       }
     }
 
     for (const drv of driversRes.rows) {
-      const d = daysUntil(drv.cnh_expires_at);
-      if (d <= 30) {
+      const d = civilDaysUntil(drv.cnh_expires_at, nowMs);
+      if (d !== null && d <= 30) {
         complianceAlerts.push({
           id: `cnh-${drv.id}`,
           type: 'CNH',
@@ -421,16 +511,13 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
           identifier: `CNH ${drv.cnh_number} · Cat. ${drv.cnh_category}`,
           daysRemaining: d,
           status: d < 0 ? 'critical' : 'warning',
-          detail:
-            d < 0
-              ? 'CNH vencida — bloqueio preventivo de condução'
-              : `CNH vence em ${d} dias (${formatDateBr(drv.cnh_expires_at)})`,
+          detail: d < 0 ? 'CNH vencida — bloqueio preventivo de condução' : `CNH vence em ${d} dias (${formatDateSP(drv.cnh_expires_at)})`,
           actionLabel: 'Avisar',
         });
       }
     }
 
-    if (activeCert) {
+    if (activeCert && ecnpjExpiryDays !== null) {
       complianceAlerts.push({
         id: `cert-${activeCert.id}`,
         type: 'e-CNPJ A1',
@@ -441,7 +528,7 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         detail:
           ecnpjExpiryDays < 0
             ? 'Certificado vencido — operações bloqueadas (Art. 30)'
-            : 'Procuração eletrônica SENATRAN Art. 30 ativa',
+            : `Certificado A1 válido até ${formatDateSP(activeCert.valid_to)}`,
         actionLabel: 'Renovar / Baixar',
       });
     } else {
@@ -450,45 +537,37 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         type: 'e-CNPJ A1',
         subject: `Certificado A1 · ${companyName}`,
         identifier: companyCnpj,
-        daysRemaining: 0,
+        daysRemaining: null,
         status: 'warning',
         detail: 'Nenhum e-CNPJ A1 importado no cofre (necessário para SERPRO e-Frotas)',
         actionLabel: 'Renovar / Baixar',
       });
     }
 
-    // Honest ROI KPIs strictly from audited_savings + open fines
-    const auditedSneCents = savingsRes.rows
-      .filter((s) => s.event_type === 'SNE_DEADLINE_RESCUED')
-      .reduce((acc, s) => acc + Number(s.avoided_cost_cents ?? 0), 0);
-    const auditedNicCents = savingsRes.rows
-      .filter((s) => s.event_type === 'NIC_AVOIDED_BY_NOMINATION')
-      .reduce((acc, s) => acc + Number(s.avoided_cost_cents ?? 0), 0);
-    const totalAuditedEconomyCents = auditedSneCents + auditedNicCents;
+    // Economia: so o que esta AUDITADA entra nos totais; as antigas ficam "nao auditadas" (D-55), sem apagar
+    const savingsAudited = savingsRes.rows.filter((s) => s.audit_status === 'AUDITADA');
+    const sumCents = (rows: SavingRow[], type: string) =>
+      rows.filter((s) => s.event_type === type).reduce((acc, s) => acc + Number(s.avoided_cost_cents ?? 0), 0);
+    const auditedSneCents = sumCents(savingsAudited, 'SNE_DEADLINE_RESCUED');
+    const auditedNicCents = sumCents(savingsAudited, 'NIC_AVOIDED_BY_NOMINATION');
+    const notAuditedSavings = savingsRes.rows.filter((s) => s.audit_status !== 'AUDITADA');
+    const savingByFineAudited = new Map<string, { sne: number; nic: number }>();
+    for (const s of savingsAudited) {
+      const e = savingByFineAudited.get(s.fine_id) ?? { sne: 0, nic: 0 };
+      if (s.event_type === 'SNE_DEADLINE_RESCUED') e.sne += Number(s.avoided_cost_cents ?? 0) / 100;
+      else if (s.event_type === 'NIC_AVOIDED_BY_NOMINATION') e.nic += Number(s.avoided_cost_cents ?? 0) / 100;
+      savingByFineAudited.set(s.fine_id, e);
+    }
 
-    const openRiskItems = infractions.filter(
-      (i) => i.status === 'pending_driver' || i.status === 'link_sent',
-    );
+    const openRiskItems = infractions.filter((i) => i.status === 'pending_driver' || i.status === 'link_sent');
     const monitoredNicRisk = openRiskItems.reduce((acc, i) => acc + i.nicRiskValue, 0);
-    const critical72hItems = openRiskItems.filter(
-      (i) => i.initialSecondsRemaining <= 72 * 3600,
-    );
+    const nicSemDadoCount = openRiskItems.filter((i) => i.nicRiskStatus === 'SEM_DADO').length;
+    const urgentItems = openRiskItems.filter((i) => i.nominationDeadline.state === 'URGENTE');
     const nearestSeconds =
-      critical72hItems.length > 0
-        ? Math.min(...critical72hItems.map((i) => i.initialSecondsRemaining))
-        : 0;
+      urgentItems.length > 0 ? Math.min(...urgentItems.map((i) => i.initialSecondsRemaining)) : 0;
+    const countState = (state: string) => openRiskItems.filter((i) => i.nominationDeadline.state === state).length;
 
-    const validCrlvCount = vehiclesRes.rows.filter((v) => daysUntil(v.crlv_expires_at) >= 0).length;
-    const validCnhCount = driversRes.rows.filter((d) => daysUntil(d.cnh_expires_at) >= 0).length;
-    const crlvRatio = vehiclesRes.rows.length > 0 ? validCrlvCount / vehiclesRes.rows.length : 1;
-    const cnhRatio = driversRes.rows.length > 0 ? validCnhCount / driversRes.rows.length : 1;
-    const confirmedRatio =
-      infractions.length > 0
-        ? infractions.filter((i) => i.status === 'driver_confirmed').length / infractions.length
-        : 1;
-    const healthScore = Math.round(crlvRatio * 40 + cnhRatio * 35 + confirmedRatio * 25);
-
-    // Rankings aggregated from live infractions
+    // Rankings (legado, todas as multas): por condutor real, sem "reserva"; NIC so de quem admite indicacao
     const driverRankMap = new Map<
       string,
       {
@@ -496,7 +575,7 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         name: string;
         filial: string;
         cnhCategory: string;
-        cnhPoints: number;
+        cnhPoints: null;
         infractionsCount: number;
         totalCost: number;
         sneSaved: number;
@@ -505,7 +584,6 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         status: 'regular' | 'warning' | 'critical';
       }
     >();
-
     const plateRankMap = new Map<
       string,
       {
@@ -516,36 +594,37 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         infractionsCount: number;
         totalCost: number;
         nicAvoided: number;
+        nicSemDado: number;
         crlvStatus: 'regular' | 'warning' | 'critical';
         crlvDue: string;
       }
     >();
 
     for (const inf of infractions) {
-      const dKey = inf.driverName;
+      const dKey = inf.driverId ?? 'sem-condutor';
       const dPrev = driverRankMap.get(dKey) ?? {
         id: `drv-${dKey}`,
         name: inf.driverName,
         filial: inf.filial,
         cnhCategory: inf.cnhCategory,
-        cnhPoints: 0,
+        cnhPoints: null,
         infractionsCount: 0,
         totalCost: 0,
         sneSaved: 0,
-        onTimeRate: 100,
+        onTimeRate: 0,
         confirmedCount: 0,
-        status: 'regular' as const,
+        status: 'regular' as 'regular' | 'warning' | 'critical',
       };
       dPrev.infractionsCount += 1;
-      dPrev.cnhPoints += inf.points;
       dPrev.totalCost += inf.originalValue;
-      if (inf.status === 'driver_confirmed') {
-        dPrev.confirmedCount += 1;
-        dPrev.sneSaved += inf.originalValue - inf.sne40Value;
-      }
+      if (inf.status === 'driver_confirmed') dPrev.confirmedCount += 1;
+      dPrev.sneSaved += savingByFineAudited.get(inf.id)?.sne ?? 0;
       dPrev.onTimeRate = Math.round((dPrev.confirmedCount / dPrev.infractionsCount) * 100);
-      dPrev.status =
-        dPrev.cnhPoints >= 20 ? 'critical' : dPrev.cnhPoints >= 10 ? 'warning' : 'regular';
+      // situacao pelos prazos reais (nao por pontos): vencido = critico, urgente = atencao
+      if (inf.status !== 'driver_confirmed') {
+        if (inf.nominationDeadline.state === 'VENCIDO') dPrev.status = 'critical';
+        else if (inf.nominationDeadline.state === 'URGENTE' && dPrev.status !== 'critical') dPrev.status = 'warning';
+      }
       driverRankMap.set(dKey, dPrev);
 
       const pKey = inf.plate;
@@ -557,48 +636,74 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         infractionsCount: 0,
         totalCost: 0,
         nicAvoided: 0,
+        nicSemDado: 0,
         crlvStatus: inf.crlv.status,
         crlvDue: inf.crlv.expiresAt,
       };
       pPrev.infractionsCount += 1;
       pPrev.totalCost += inf.originalValue;
-      if (inf.status === 'driver_confirmed') {
-        pPrev.nicAvoided += inf.nicRiskValue;
-      }
+      pPrev.nicAvoided += savingByFineAudited.get(inf.id)?.nic ?? 0;
+      if ((inf.status === 'pending_driver' || inf.status === 'link_sent') && inf.nicRiskStatus === 'SEM_DADO') pPrev.nicSemDado += 1;
       plateRankMap.set(pKey, pPrev);
     }
 
-    const monthLabels = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    const nowDate = new Date();
-    const monthlyHistory = Array.from({ length: 6 }, (_, idx) => {
-      const ref = new Date(nowDate.getFullYear(), nowDate.getMonth() - (5 - idx), 1);
-      const y = ref.getFullYear();
-      const m = ref.getMonth();
-      const sneSaved = savingsRes.rows
-        .filter((s) => {
-          const d = new Date(s.occurred_at);
-          return s.event_type === 'SNE_DEADLINE_RESCUED' && d.getFullYear() === y && d.getMonth() === m;
-        })
-        .reduce((acc, s) => acc + Number(s.avoided_cost_cents ?? 0) / 100, 0);
-      const nicAvoided = savingsRes.rows
-        .filter((s) => {
-          const d = new Date(s.occurred_at);
-          return s.event_type === 'NIC_AVOIDED_BY_NOMINATION' && d.getFullYear() === y && d.getMonth() === m;
-        })
-        .reduce((acc, s) => acc + Number(s.avoided_cost_cents ?? 0) / 100, 0);
-      const nicExposure = finesRes.rows
-        .filter((f) => {
-          const d = new Date(f.infraction_date);
-          return f.driver_id_pending && d.getFullYear() === y && d.getMonth() === m;
-        })
-        .reduce((acc, f) => acc + (Number(f.original_amount_cents ?? 0) * 2) / 100, 0);
+    // Contrato do periodo (D-47): do servidor, a partir das linhas
+    const fineFacts: FineFact[] = finesRes.rows.map((f) => {
+      const inf = infractionById.get(f.id);
       return {
-        month: monthLabels[m],
-        sneSaved,
-        nicAvoided,
-        nicExposure,
+        id: f.id,
+        plate: f.plate,
+        aitNumber: f.ait_number,
+        infractionDate: f.infraction_date,
+        originalCents: Number(f.original_amount_cents ?? 0),
+        status: f.status,
+        driverIdPending: f.driver_id_pending,
+        admiteIndicacao: f.admite_indicacao,
+        sneEligible: f.sne_eligible,
+        driverIdDeadline: toDeadline(f.driver_id_deadline, f.driver_id_deadline_source),
+        sneDeadline: toDeadline(f.sne_deadline, f.sne_deadline_source),
+        driverId: inf?.driverId ?? null,
       };
     });
+    const savingFacts: SavingFact[] = savingsRes.rows.map((s) => ({
+      fineId: s.fine_id,
+      eventType: s.event_type,
+      avoidedCents: Number(s.avoided_cost_cents ?? 0),
+      occurredAt: s.occurred_at,
+      auditStatus: s.audit_status,
+    }));
+    const reportInput = {
+      nowMs,
+      fines: fineFacts,
+      savings: savingFacts,
+      drivers: driversRes.rows.map((d) => ({ id: d.id, name: d.name, cnhExpiresAt: d.cnh_expires_at })),
+      vehicles: vehiclesRes.rows.map((v) => ({ id: v.id, plate: v.plate, crlvExpiresAt: crlvEffectiveDate(v) })),
+    };
+    const periodReport = buildPeriodReport({ ...reportInput, period });
+
+    // monthlyHistory (campo antigo): 6 meses civis SP reais, mesma fonte da serie nova
+    const todaySp = civilDaySP(nowMs);
+    const monthStart = (() => {
+      const y = Number(todaySp.slice(0, 4));
+      const m = Number(todaySp.slice(5, 7));
+      const total = y * 12 + (m - 1) - 5;
+      return `${String(Math.floor(total / 12)).padStart(4, '0')}-${String((total % 12) + 1).padStart(2, '0')}-01`;
+    })();
+    const sixMonths = buildPeriodReport({
+      ...reportInput,
+      period: { from: monthStart, to: todaySp, days: 0, rotulo: 'personalizado' },
+    }).blocos.serieMensal.itens as Array<{
+      rotulo: string;
+      economiaSneCents: number;
+      economiaNicCents: number;
+      exposicaoNicCents: number;
+    }>;
+    const monthlyHistory = sixMonths.map((s) => ({
+      month: s.rotulo.slice(0, 3),
+      sneSaved: s.economiaSneCents / 100,
+      nicAvoided: s.economiaNicCents / 100,
+      nicExposure: s.exposicaoNicCents / 100,
+    }));
 
     return {
       company: {
@@ -607,44 +712,12 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         cnpj: companyCnpj,
         activeVehicles: vehiclesRes.rows.filter((v) => v.status === 'ACTIVE').length,
         activeDrivers: driversRes.rows.filter((d) => d.status === 'ACTIVE').length,
-        serproAgreement: 'SERPRO e-Frotas · SNE Ativo',
+        // convenio SERPRO nao e lido de nenhuma fonte: sem dado (era texto fixo "SNE Ativo")
+        serproAgreement: null,
         ecnpjExpiryDays,
       },
-      vehicles: vehiclesRes.rows.map((v) => {
-        const assign = assignmentByVehicle.get(v.id);
-        const primaryDrv = assign ? driverById.get(assign.driver_id) : undefined;
-        return {
-          id: v.id,
-          legalEntityId: v.legal_entity_id,
-          plate: v.plate,
-          renavam: v.renavam,
-          uf: v.uf,
-          modelName: v.model_name ?? '',
-          crlvExpiresAt: v.crlv_expires_at,
-          hasActiveGravame: v.has_active_gravame,
-          status: v.status,
-          primaryDriver: primaryDrv?.name ?? '',
-          createdAt: formatDateTimeBr(v.created_at),
-        };
-      }),
-      drivers: driversRes.rows.map((d) => {
-        const assignRow = assignmentsRes.rows.find((a) => a.driver_id === d.id);
-        const assignedVeh = assignRow ? vehicleById.get(assignRow.vehicle_id) : undefined;
-        return {
-          id: d.id,
-          name: d.name,
-          cpf: d.cpf,
-          cpfMasked: maskCpf(d.cpf),
-          cpfLast4: d.cpf.replace(/\D/g, '').slice(-4),
-          cnhNumber: d.cnh_number,
-          cnhCategory: d.cnh_category,
-          cnhExpiresAt: d.cnh_expires_at,
-          phoneWhatsapp: d.phone_whatsapp ?? '',
-          defaultVehiclePlate: assignedVeh?.plate ?? '',
-          status: d.status,
-          createdAt: formatDateTimeBr(d.created_at),
-        };
-      }),
+      vehicles: vehicleRows,
+      drivers: driverRows,
       infractions,
       complianceAlerts,
       driverRankings: [...driverRankMap.values()].sort((a, b) => b.totalCost - a.totalCost),
@@ -652,16 +725,73 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
       kpis: {
         auditedSne: auditedSneCents / 100,
         auditedNic: auditedNicCents / 100,
-        totalAuditedEconomy: totalAuditedEconomyCents / 100,
+        totalAuditedEconomy: (auditedSneCents + auditedNicCents) / 100,
         monitoredNicRisk,
         openRiskCount: openRiskItems.length,
-        critical72hCount: critical72hItems.length,
+        critical72hCount: urgentItems.length,
         nearestSeconds,
-        healthScore,
+        // indice unico inventado (40/35/25) removido: ver healthComponents
+        healthScore: null,
+        nicSemDadoCount,
+        prazoDesconhecidoCount: countState('DESCONHECIDO'),
+        prazoAConfirmarCount: countState('A_CONFIRMAR'),
+        vencidoCount: countState('VENCIDO'),
+        economiaNaoAuditadaCount: notAuditedSavings.length,
       },
+      healthComponents: periodReport.blocos.saude.componentes,
       monthlyHistory,
+      // contrato novo (aditivo): periodo real, fonte/formula/periodo por bloco
+      periodReport,
       auditCount: Number(auditCountRes.rows[0]?.total ?? 0),
     };
+  });
+}
+
+/** M2: lista de veiculos sem recalcular o overview inteiro. */
+export async function listVehiclesPg(pool: PgPoolLike, empresaId: number) {
+  return withTenantContext(pool, empresaId, async (client) => {
+    const [vehicles, assignments, drivers] = await Promise.all([
+      queryVehicles(client),
+      queryAssignments(client),
+      queryDrivers(client),
+    ]);
+    return mapVehicleRows(vehicles.rows, assignments.rows, drivers.rows);
+  });
+}
+
+/** M2: motoristas com CPF mascarado, sem recalcular o overview inteiro. */
+export async function listDriversPg(pool: PgPoolLike, empresaId: number) {
+  return withTenantContext(pool, empresaId, async (client) => {
+    const [drivers, assignments, vehicles] = await Promise.all([
+      queryDrivers(client),
+      queryAssignments(client),
+      queryVehicles(client),
+    ]);
+    return mapDriverRows(drivers.rows, assignments.rows, vehicles.rows);
+  });
+}
+
+/** M2: multas (infractions) sem recalcular KPIs, rankings e serie. */
+export async function listFinesPg(pool: PgPoolLike, empresaId: number, nowMs = Date.now()) {
+  return withTenantContext(pool, empresaId, async (client) => {
+    const [empresa, fines, vehicles, drivers, assignments, terms] = await Promise.all([
+      client.query<{ cnpj: string; razao_social: string }>('SELECT cnpj, razao_social FROM frotas.empresa LIMIT 1'),
+      queryFines(client),
+      queryVehicles(client),
+      queryDrivers(client),
+      queryAssignments(client),
+      queryTerms(client),
+    ]);
+    const e = empresa.rows[0];
+    return mapInfractionRows(fines.rows, {
+      nowMs,
+      companyName: e?.razao_social ?? `Empresa ${empresaId}`,
+      companyCnpj: e?.cnpj ? formatCnpjDisplay(e.cnpj) : 'Sem dado',
+      vehicles: vehicles.rows,
+      drivers: drivers.rows,
+      assignments: assignments.rows,
+      terms: terms.rows,
+    });
   });
 }
 
@@ -698,15 +828,14 @@ export async function createVehiclePg(
       }
     }
 
-    const crlvIso = input.crlvExpiresAt
-      ? new Date(input.crlvExpiresAt).toISOString()
-      : new Date(Date.now() + 365 * 86400000).toISOString();
+    // Sem data de CRLV informada: grava nulo e origem nula ("sem dado"); nunca agora + 365 dias
+    const crlvIso = input.crlvExpiresAt ? documentExpiryIso(input.crlvExpiresAt) : null;
 
     await client.query(
       `INSERT INTO frotas.vehicles (
          id, empresa_id, legal_entity_id, plate, renavam, uf, model_name,
-         crlv_expires_at, has_active_gravame, status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'ACTIVE')`,
+         crlv_expires_at, crlv_expires_at_source, has_active_gravame, status
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'ACTIVE')`,
       [
         id,
         empresaId,
@@ -714,8 +843,9 @@ export async function createVehiclePg(
         plate,
         renavam,
         input.uf,
-        input.modelName?.trim() || 'Veículo da frota',
+        input.modelName?.trim() || null,
         crlvIso,
+        crlvIso ? 'INFORMADO' : null,
         Boolean(input.hasActiveGravame),
       ],
     );
@@ -734,8 +864,9 @@ export async function createVehiclePg(
       plate,
       renavam,
       uf: input.uf,
-      modelName: input.modelName?.trim() || 'Veículo da frota',
+      modelName: input.modelName?.trim() || '',
       crlvExpiresAt: crlvIso,
+      crlvExpiresAtSource: crlvIso ? 'INFORMADO' : null,
       hasActiveGravame: Boolean(input.hasActiveGravame),
       status: 'ACTIVE',
     };
@@ -761,7 +892,7 @@ export async function createDriverPg(
     throw new Error('Campos obrigatorios: name, cpf, cnhNumber e cnhExpiresAt.');
   }
   const id = `drv_${crypto.randomUUID().slice(0, 12)}`;
-  const cnhExpiresIso = new Date(input.cnhExpiresAt).toISOString();
+  const cnhExpiresIso = documentExpiryIso(input.cnhExpiresAt);
   const cnhCategory = (input.cnhCategory ?? 'B').toUpperCase().slice(0, 5);
   const phone = (input.phoneWhatsapp ?? '').replace(/\D/g, '') || null;
 
@@ -795,6 +926,42 @@ export async function createDriverPg(
   });
 }
 
+/**
+ * Prazos de uma multa a gravar (D-44 c): prazo INFORMADO vence; senao, com data de notificacao, prazo legal calculado
+ * (NOTIFICACAO); senao nulo e origem nula ("prazo desconhecido"). Nunca prazo padrao.
+ */
+export function resolveFineDeadlines(input: {
+  notificationDate?: string | null | undefined;
+  driverIdDeadlineIso?: string | null | undefined;
+  sneDeadlineIso?: string | null | undefined;
+}) {
+  const notificationDay =
+    input.notificationDate === null || input.notificationDate === undefined || input.notificationDate === ''
+      ? null
+      : /^\d{4}-\d{2}-\d{2}$/.test(input.notificationDate)
+        ? toCivilDaySP(input.notificationDate)
+        : null;
+  if (input.notificationDate && notificationDay === null) {
+    throw new Error('Data de notificacao invalida: use AAAA-MM-DD (dia civil de Sao Paulo).');
+  }
+  const informed = input.driverIdDeadlineIso ? informedDeadline(input.driverIdDeadlineIso) : null;
+  if (input.driverIdDeadlineIso && informed?.at === null) {
+    throw new Error('Prazo de indicacao invalido.');
+  }
+  const nomination =
+    informed && informed.at !== null
+      ? informed
+      : notificationDay !== null
+        ? nominationDeadlineFromNotification(notificationDay)
+        : { at: null, source: null };
+  const sneInformed = input.sneDeadlineIso ? informedDeadline(input.sneDeadlineIso) : null;
+  if (input.sneDeadlineIso && sneInformed?.at === null) {
+    throw new Error('Prazo SNE invalido.');
+  }
+  const sne = sneInformed && sneInformed.at !== null ? sneInformed : { at: null, source: null };
+  return { notificationDay, nomination, sne };
+}
+
 export async function createFinePg(
   pool: PgPoolLike,
   empresaId: number,
@@ -808,8 +975,11 @@ export async function createFinePg(
     originalAmountCents: number;
     driverId?: string | null | undefined;
     infractionDateIso?: string | undefined;
+    notificationDate?: string | null | undefined;
     sneDeadlineIso?: string | undefined;
     driverIdDeadlineIso?: string | undefined;
+    sneEligible?: boolean | null | undefined;
+    admiteIndicacao?: boolean | null | undefined;
   },
 ) {
   const plate = normalizePlate(input.plate);
@@ -817,18 +987,20 @@ export async function createFinePg(
   if (!aitNumber || !input.description.trim() || Number(input.originalAmountCents) < 0) {
     throw new Error('Campos obrigatorios: plate, aitNumber, description e originalAmountCents.');
   }
+  // Data da infracao e orgao autuador sao dado do auto: sem eles nao se grava (nada de "agora" nem orgao generico)
+  if (!input.infractionDateIso || Number.isNaN(Date.parse(input.infractionDateIso))) {
+    throw new Error('Campo obrigatorio: infractionDateIso (data da infracao).');
+  }
+  const issuingAgency = input.issuingAgency?.trim();
+  if (!issuingAgency) {
+    throw new Error('Campo obrigatorio: issuingAgency (orgao autuador).');
+  }
 
   const id = `fin_${crypto.randomUUID().slice(0, 12)}`;
-  const now = Date.now();
-  const infractionIso = input.infractionDateIso
-    ? new Date(input.infractionDateIso).toISOString()
-    : new Date(now).toISOString();
-  const sneIso = input.sneDeadlineIso
-    ? new Date(input.sneDeadlineIso).toISOString()
-    : new Date(now + 5 * 86400000).toISOString();
-  const driverIdDeadlineIso = input.driverIdDeadlineIso
-    ? new Date(input.driverIdDeadlineIso).toISOString()
-    : new Date(now + 48 * 3600000).toISOString();
+  const infractionIso = new Date(input.infractionDateIso).toISOString();
+  const { notificationDay, nomination, sne } = resolveFineDeadlines(input);
+  const sneEligible = typeof input.sneEligible === 'boolean' ? input.sneEligible : null;
+  const admiteIndicacao = typeof input.admiteIndicacao === 'boolean' ? input.admiteIndicacao : null;
 
   return withTenantContext(pool, empresaId, async (client) => {
     const vehRes = await client.query<{ id: string }>(
@@ -851,22 +1023,30 @@ export async function createFinePg(
     await client.query(
       `INSERT INTO frotas.traffic_fines (
          id, empresa_id, vehicle_id, plate, ait_number, issuing_agency, infraction_code,
-         description, infraction_date, sne_deadline, driver_id_deadline,
-         original_amount_cents, sne_eligible, driver_id_pending, nominated_driver_id, status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, TRUE, TRUE, $13, 'OPEN')`,
+         description, infraction_date, notification_date,
+         sne_deadline, sne_deadline_source, driver_id_deadline, driver_id_deadline_source,
+         original_amount_cents, sne_eligible, sne_eligible_source, admite_indicacao,
+         driver_id_pending, nominated_driver_id, status
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, TRUE, $19, 'OPEN')`,
       [
         id,
         empresaId,
         vehicleId,
         plate,
         aitNumber,
-        input.issuingAgency?.trim() || 'SERPRO e-Frotas / Órgão Autuador',
-        input.infractionCode?.trim() || '745-50',
+        issuingAgency,
+        input.infractionCode?.trim() || null,
         input.description.trim(),
         infractionIso,
-        sneIso,
-        driverIdDeadlineIso,
+        notificationDay,
+        sne.at,
+        sne.source,
+        nomination.at,
+        nomination.source,
         Math.round(Number(input.originalAmountCents)),
+        sneEligible,
+        sneEligible === null ? null : 'INFORMADO',
+        admiteIndicacao,
         nominatedDriverId,
       ],
     );
@@ -876,7 +1056,15 @@ export async function createFinePg(
       action: 'FINE_REGISTERED',
       entityType: 'traffic_fine',
       entityId: id,
-      payload: { plate, aitNumber, originalAmountCents: Math.round(Number(input.originalAmountCents)) },
+      payload: {
+        plate,
+        aitNumber,
+        originalAmountCents: Math.round(Number(input.originalAmountCents)),
+        nominationDeadlineSource: nomination.source,
+        sneDeadlineSource: sne.source,
+        admiteIndicacao,
+        sneEligible,
+      },
     });
 
     return {
@@ -886,6 +1074,10 @@ export async function createFinePg(
       vehicleId,
       nominatedDriverId,
       status: 'OPEN',
+      nominationDeadline: { at: nomination.at, source: nomination.source },
+      sneDeadline: { at: sne.at, source: sne.source },
+      admiteIndicacao,
+      sneEligible,
     };
   });
 }
@@ -904,8 +1096,11 @@ export async function dispatchZeroAppLinkPg(
       nominated_driver_id: string | null;
       plate: string;
       ait_number: string;
+      driver_id_deadline: string | null;
+      driver_id_deadline_source: string | null;
     }>(
-      'SELECT id, vehicle_id, nominated_driver_id, plate, ait_number FROM frotas.traffic_fines WHERE id = $1 LIMIT 1',
+      `SELECT id, vehicle_id, nominated_driver_id, plate, ait_number, driver_id_deadline, driver_id_deadline_source
+         FROM frotas.traffic_fines WHERE id = $1 LIMIT 1`,
       [fineId],
     );
     const fine = fineRes.rows[0];
@@ -913,6 +1108,7 @@ export async function dispatchZeroAppLinkPg(
       throw new Error('Multa nao encontrada.');
     }
 
+    // C2: so ha condutor se a multa o tem (indicado ou vinculado ao veiculo). Nunca "o primeiro motorista da empresa".
     let driverId = fine.nominated_driver_id;
     if (!driverId && fine.vehicle_id) {
       const assignRes = await client.query<{ driver_id: string }>(
@@ -924,13 +1120,32 @@ export async function dispatchZeroAppLinkPg(
       driverId = assignRes.rows[0]?.driver_id ?? null;
     }
     if (!driverId) {
-      const firstDrv = await client.query<{ id: string }>(
-        'SELECT id FROM frotas.drivers ORDER BY created_at ASC LIMIT 1',
+      throw new FineFlowBlockedError(
+        'SEM_CONDUTOR',
+        `Multa ${fine.ait_number} sem condutor: indique o condutor antes de enviar o link Zero-App (envio bloqueado).`,
       );
-      driverId = firstDrv.rows[0]?.id ?? null;
     }
-    if (!driverId) {
-      throw new Error('Cadastre ao menos um motorista antes de enviar o link Zero-App.');
+
+    // A9: o link vale ate o prazo legal de fonte; sem prazo de fonte ou vencido, nao ha ate quando valer
+    const nominationDeadline = toDeadline(fine.driver_id_deadline, fine.driver_id_deadline_source);
+    const dlStatus = deadlineStatus(nominationDeadline, Date.now());
+    if (dlStatus.state === 'DESCONHECIDO') {
+      throw new FineFlowBlockedError(
+        'PRAZO_DESCONHECIDO',
+        `Multa ${fine.ait_number} sem prazo de indicacao: informe a data de notificacao ou o prazo da NA antes de enviar o link (envio bloqueado).`,
+      );
+    }
+    if (dlStatus.state === 'A_CONFIRMAR') {
+      throw new FineFlowBlockedError(
+        'PRAZO_A_CONFIRMAR',
+        `Multa ${fine.ait_number} com prazo de indicacao a confirmar (valor padrao antigo): confirme o prazo antes de enviar o link (envio bloqueado).`,
+      );
+    }
+    if (dlStatus.state === 'VENCIDO') {
+      throw new FineFlowBlockedError(
+        'PRAZO_VENCIDO',
+        `Prazo de indicacao da multa ${fine.ait_number} vencido: o link nao pode ser enviado (envio bloqueado).`,
+      );
     }
 
     const drvPhoneRes = await client.query<{ name: string; phone_whatsapp: string | null }>(
@@ -950,7 +1165,8 @@ export async function dispatchZeroAppLinkPg(
     const termId = `trm_${crypto.randomUUID().slice(0, 12)}`;
     const rawToken = `${empresaId}.${crypto.randomBytes(24).toString('base64url')}`;
     const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresIso = new Date(Date.now() + 72 * 3600000).toISOString();
+    // validade = prazo legal de fonte (nao 72 h fixas)
+    const expiresIso = nominationDeadline.at as string;
 
     await client.query(
       `INSERT INTO frotas.driver_nomination_terms (
@@ -982,7 +1198,8 @@ export async function dispatchZeroAppLinkPg(
       plate: fine.plate,
       aitNumber: fine.ait_number,
       canalConectado,
-      linkSentAt: formatTimeHm(new Date().toISOString()),
+      linkSentAt: formatTimeSP(new Date().toISOString()),
+      linkExpiresAt: expiresIso,
     };
   });
 
@@ -1020,6 +1237,7 @@ export async function dispatchZeroAppLinkPg(
         fineId: baseResult.fineId,
         driverId: baseResult.driverId,
         linkSentAt: baseResult.linkSentAt,
+        linkExpiresAt: baseResult.linkExpiresAt,
         publicToken: baseResult.rawToken,
         publicPath,
         whatsappDelivered: true,
@@ -1031,6 +1249,7 @@ export async function dispatchZeroAppLinkPg(
         fineId: baseResult.fineId,
         driverId: baseResult.driverId,
         linkSentAt: baseResult.linkSentAt,
+        linkExpiresAt: baseResult.linkExpiresAt,
         publicToken: baseResult.rawToken,
         publicPath,
         whatsappDelivered: false,
@@ -1045,6 +1264,7 @@ export async function dispatchZeroAppLinkPg(
     fineId: baseResult.fineId,
     driverId: baseResult.driverId,
     linkSentAt: baseResult.linkSentAt,
+    linkExpiresAt: baseResult.linkExpiresAt,
     publicToken: baseResult.rawToken,
     publicPath,
     whatsappDelivered: false,
@@ -1070,8 +1290,12 @@ export async function confirmDriverNominationPg(
       original_amount_cents: string | number;
       nominated_driver_id: string | null;
       vehicle_id: string | null;
+      admite_indicacao: boolean | null;
+      driver_id_deadline: string | null;
+      driver_id_deadline_source: string | null;
     }>(
-      `SELECT id, plate, ait_number, original_amount_cents, nominated_driver_id, vehicle_id
+      `SELECT id, plate, ait_number, original_amount_cents, nominated_driver_id, vehicle_id,
+              admite_indicacao, driver_id_deadline, driver_id_deadline_source
          FROM frotas.traffic_fines WHERE id = $1 LIMIT 1`,
       [fineId],
     );
@@ -1080,6 +1304,7 @@ export async function confirmDriverNominationPg(
       throw new Error('Multa nao encontrada.');
     }
 
+    // C2: sem condutor na multa nao ha indicacao a confirmar; nenhuma "reserva" em motorista
     let driverId = fine.nominated_driver_id;
     if (!driverId && fine.vehicle_id) {
       const assignRes = await client.query<{ driver_id: string }>(
@@ -1091,13 +1316,10 @@ export async function confirmDriverNominationPg(
       driverId = assignRes.rows[0]?.driver_id ?? null;
     }
     if (!driverId) {
-      const firstDrv = await client.query<{ id: string }>(
-        'SELECT id FROM frotas.drivers ORDER BY created_at ASC LIMIT 1',
+      throw new FineFlowBlockedError(
+        'SEM_CONDUTOR',
+        `Multa ${fine.ait_number} sem condutor: indique o condutor antes de confirmar a indicacao.`,
       );
-      driverId = firstDrv.rows[0]?.id ?? null;
-    }
-    if (!driverId) {
-      throw new Error('Nenhum motorista vinculado para confirmar a indicacao.');
     }
 
     const drvRes = await client.query<{ id: string; name: string; cpf: string }>(
@@ -1172,33 +1394,34 @@ export async function confirmDriverNominationPg(
           nowIso,
           input.ipAddress ?? '127.0.0.1',
           termHash,
-          new Date(Date.now() + 72 * 3600000).toISOString(),
+          nowIso, // termo ja decidido: nao ha link futuro a expirar
         ],
       );
     }
 
-    // ROI honesto: registra NIC evitada sem dupla contagem (UNIQUE empresa_id, fine_id, event_type)
-    const avoidedNicCents = Math.round(Number(fine.original_amount_cents ?? 0) * 2);
-    await client.query(
-      `INSERT INTO frotas.audited_savings (id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at)
-       VALUES ($1, $2, $3, 'NIC_AVOIDED_BY_NOMINATION', $4, $5)
-       ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
-      [`sav_${crypto.randomUUID().slice(0, 12)}`, empresaId, fineId, avoidedNicCents, nowIso],
-    );
+    // D-52 (a): o clique do gestor registra a indicacao mas NAO credita economia. So o aceite do proprio condutor
+    // (link com CPF) dentro do prazo de fonte credita (public-zero-app-pg.ts). A regra e a funcao do dominio.
+    const economyCredit = evaluateNicAvoidedCredit({
+      originalCents: Number(fine.original_amount_cents ?? 0),
+      admiteIndicacao: fine.admite_indicacao,
+      nominationDeadline: toDeadline(fine.driver_id_deadline, fine.driver_id_deadline_source),
+      acceptance: { by: 'GESTOR', atMs: Date.parse(nowIso) },
+    });
 
-    const protocolNumber = `SERPRO-IND-${fineId.slice(-6).toUpperCase()}`;
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'DRIVER_NOMINATION_CONFIRMED',
       entityType: 'traffic_fine',
       entityId: fineId,
-      payload: { driverId: driver.id, protocolNumber, avoidedNicCents },
+      // sem protocolo: nao ha integracao SERPRO que o emita (o "SERPRO-IND-xxxx" era inventado)
+      payload: { driverId: driver.id, economyCredit: { creditavel: economyCredit.creditavel, motivo: economyCredit.motivo } },
     });
 
     return {
       fineId,
-      protocolNumber,
-      confirmedAt: formatDateTimeBr(nowIso),
+      protocolNumber: null,
+      confirmedAt: formatDateTimeSP(nowIso),
+      economyCredit,
     };
   });
 }
@@ -1271,7 +1494,7 @@ export async function contestDriverNominationPg(
           reason,
           nowIso,
           input.ipAddress ?? '127.0.0.1',
-          new Date(Date.now() + 72 * 3600000).toISOString(),
+          nowIso, // termo ja decidido: nao ha link futuro a expirar
         ],
       );
     }
@@ -1309,9 +1532,10 @@ export async function updateVehiclePg(
   const plate = normalizePlate(input.plate);
   const renavam = normalizeRenavam(input.renavam);
   const status = input.status ?? 'ACTIVE';
-  const crlvIso = input.crlvExpiresAt
-    ? new Date(input.crlvExpiresAt).toISOString()
-    : new Date(Date.now() + 365 * 86400000).toISOString();
+  // undefined = nao mexe na validade; null/vazio = limpa (sem dado); data = INFORMADO (nunca agora + 365 dias).
+  // Mesma data civil SP que a gravada = nao muda valor nem origem (editar o veiculo nao "confirma" um padrao antigo).
+  const crlvProvided = input.crlvExpiresAt !== undefined;
+  const crlvIso = input.crlvExpiresAt ? documentExpiryIso(input.crlvExpiresAt) : null;
 
   return withTenantContext(pool, empresaId, async (client) => {
     const res = await client.query<{ id: string }>(
@@ -1320,9 +1544,21 @@ export async function updateVehiclePg(
               renavam = $3,
               uf = $4,
               model_name = $5,
-              crlv_expires_at = $6,
-              has_active_gravame = $7,
-              status = $8,
+              crlv_expires_at = CASE
+                WHEN NOT $6::boolean THEN crlv_expires_at
+                WHEN crlv_expires_at IS NOT NULL AND $7::timestamptz IS NOT NULL
+                     AND (crlv_expires_at AT TIME ZONE 'America/Sao_Paulo')::date = ($7::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date
+                  THEN crlv_expires_at
+                ELSE $7::timestamptz END,
+              crlv_expires_at_source = CASE
+                WHEN NOT $6::boolean THEN crlv_expires_at_source
+                WHEN $7::timestamptz IS NULL THEN NULL
+                WHEN crlv_expires_at IS NOT NULL
+                     AND (crlv_expires_at AT TIME ZONE 'America/Sao_Paulo')::date = ($7::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date
+                  THEN crlv_expires_at_source
+                ELSE 'INFORMADO' END,
+              has_active_gravame = $8,
+              status = $9,
               updated_at = NOW()
         WHERE id = $1
         RETURNING id`,
@@ -1331,7 +1567,8 @@ export async function updateVehiclePg(
         plate,
         renavam,
         input.uf,
-        input.modelName?.trim() || 'Veículo da frota',
+        input.modelName?.trim() || null,
+        crlvProvided,
         crlvIso,
         Boolean(input.hasActiveGravame),
         status,
@@ -1354,8 +1591,8 @@ export async function updateVehiclePg(
       plate,
       renavam,
       uf: input.uf,
-      modelName: input.modelName?.trim() || 'Veículo da frota',
-      crlvExpiresAt: crlvIso,
+      modelName: input.modelName?.trim() || '',
+      crlvExpiresAt: crlvProvided ? crlvIso : undefined,
       hasActiveGravame: Boolean(input.hasActiveGravame),
       status,
     };
@@ -1400,7 +1637,8 @@ export async function updateDriverPg(
   driverId: string,
   input: {
     name: string;
-    cpf: string;
+    /** M2: as listas devolvem CPF mascarado; sem CPF (ou mascarado) na edicao, o CPF gravado nao muda. */
+    cpf?: string | undefined;
     cnhNumber: string;
     cnhCategory?: string | undefined;
     cnhExpiresAt: string;
@@ -1408,10 +1646,10 @@ export async function updateDriverPg(
     status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE' | undefined;
   },
 ) {
-  const cpf = normalizeCpf(input.cpf);
+  const cpf = input.cpf && !input.cpf.includes('*') ? normalizeCpf(input.cpf) : null;
   const cnhNumber = input.cnhNumber.replace(/\D/g, '');
   const cnhCategory = (input.cnhCategory ?? 'B').toUpperCase().slice(0, 5);
-  const cnhExpiresIso = new Date(input.cnhExpiresAt).toISOString();
+  const cnhExpiresIso = documentExpiryIso(input.cnhExpiresAt);
   const phone = (input.phoneWhatsapp ?? '').replace(/\D/g, '') || null;
   const status = input.status ?? 'ACTIVE';
 
@@ -1419,7 +1657,7 @@ export async function updateDriverPg(
     const res = await client.query<{ id: string }>(
       `UPDATE frotas.drivers
           SET name = $2,
-              cpf = $3,
+              cpf = COALESCE($3, cpf),
               cnh_number = $4,
               cnh_category = $5,
               cnh_expires_at = $6,
@@ -1486,11 +1724,16 @@ export async function updateFinePg(
     plate: string;
     aitNumber: string;
     issuingAgency?: string | undefined;
-    infractionCode?: string | undefined;
+    infractionCode?: string | null | undefined;
     description: string;
     originalAmountCents: number;
-    sneEligible?: boolean | undefined;
-    driverIdDeadlineIso?: string | undefined;
+    infractionDateIso?: string | undefined;
+    /** undefined = nao muda; null = limpa (sem dado). */
+    notificationDate?: string | null | undefined;
+    sneDeadlineIso?: string | null | undefined;
+    driverIdDeadlineIso?: string | null | undefined;
+    sneEligible?: boolean | null | undefined;
+    admiteIndicacao?: boolean | null | undefined;
     driverId?: string | null | undefined;
     status?: string | undefined;
   },
@@ -1499,6 +1742,24 @@ export async function updateFinePg(
   const aitNumber = input.aitNumber.trim().toUpperCase();
   const status = input.status ?? 'OPEN';
   const driverIdPending = status === 'OPEN';
+  if (input.infractionDateIso !== undefined && Number.isNaN(Date.parse(input.infractionDateIso))) {
+    throw new Error('Data da infracao invalida.');
+  }
+
+  const nominationProvided = input.driverIdDeadlineIso !== undefined || input.notificationDate !== undefined;
+  const sneProvided = input.sneDeadlineIso !== undefined;
+  const notificationProvided = input.notificationDate !== undefined;
+  const { notificationDay, nomination, sne } = resolveFineDeadlines({
+    notificationDate: input.notificationDate,
+    driverIdDeadlineIso: input.driverIdDeadlineIso,
+    sneDeadlineIso: input.sneDeadlineIso,
+  });
+  const sneEligibleProvided = input.sneEligible !== undefined;
+  const sneEligible = typeof input.sneEligible === 'boolean' ? input.sneEligible : null;
+  const admiteProvided = input.admiteIndicacao !== undefined;
+  const admiteIndicacao = typeof input.admiteIndicacao === 'boolean' ? input.admiteIndicacao : null;
+  const codeProvided = input.infractionCode !== undefined;
+  const SP = `'America/Sao_Paulo'`;
 
   return withTenantContext(pool, empresaId, async (client) => {
     const vehRes = await client.query<{ id: string }>(
@@ -1507,20 +1768,53 @@ export async function updateFinePg(
     );
     const vehicleId = vehRes.rows[0]?.id ?? null;
 
+    // Prazo: mesma data civil SP que a gravada = nao muda valor nem origem (editar a multa nao "confirma" um padrao antigo)
     const res = await client.query<{ id: string }>(
       `UPDATE frotas.traffic_fines
           SET vehicle_id = $2,
               plate = $3,
               ait_number = $4,
-              issuing_agency = $5,
-              infraction_code = $6,
-              description = $7,
-              original_amount_cents = $8,
-              sne_eligible = $9,
-              driver_id_deadline = COALESCE($10, driver_id_deadline),
-              nominated_driver_id = $11,
-              status = $12,
-              driver_id_pending = $13,
+              issuing_agency = COALESCE($5, issuing_agency),
+              infraction_code = CASE WHEN $6::boolean THEN $7::text ELSE infraction_code END,
+              description = $8,
+              original_amount_cents = $9,
+              infraction_date = COALESCE($10::timestamptz, infraction_date),
+              sne_eligible = CASE WHEN $11::boolean THEN $12::boolean ELSE sne_eligible END,
+              sne_eligible_source = CASE
+                WHEN NOT $11::boolean THEN sne_eligible_source
+                WHEN $12::boolean IS NULL THEN CASE WHEN sne_eligible IS NULL THEN sne_eligible_source ELSE NULL END
+                ELSE 'INFORMADO' END,
+              admite_indicacao = CASE WHEN $13::boolean THEN $14::boolean ELSE admite_indicacao END,
+              notification_date = CASE WHEN $15::boolean THEN $16::date ELSE notification_date END,
+              driver_id_deadline = CASE
+                WHEN NOT $17::boolean THEN driver_id_deadline
+                WHEN driver_id_deadline IS NOT NULL AND $18::timestamptz IS NOT NULL
+                     AND (driver_id_deadline AT TIME ZONE ${SP})::date = ($18::timestamptz AT TIME ZONE ${SP})::date
+                  THEN driver_id_deadline
+                ELSE $18::timestamptz END,
+              driver_id_deadline_source = CASE
+                WHEN NOT $17::boolean THEN driver_id_deadline_source
+                WHEN $18::timestamptz IS NULL THEN NULL
+                WHEN driver_id_deadline IS NOT NULL
+                     AND (driver_id_deadline AT TIME ZONE ${SP})::date = ($18::timestamptz AT TIME ZONE ${SP})::date
+                  THEN driver_id_deadline_source
+                ELSE $19::text END,
+              sne_deadline = CASE
+                WHEN NOT $20::boolean THEN sne_deadline
+                WHEN sne_deadline IS NOT NULL AND $21::timestamptz IS NOT NULL
+                     AND (sne_deadline AT TIME ZONE ${SP})::date = ($21::timestamptz AT TIME ZONE ${SP})::date
+                  THEN sne_deadline
+                ELSE $21::timestamptz END,
+              sne_deadline_source = CASE
+                WHEN NOT $20::boolean THEN sne_deadline_source
+                WHEN $21::timestamptz IS NULL THEN NULL
+                WHEN sne_deadline IS NOT NULL
+                     AND (sne_deadline AT TIME ZONE ${SP})::date = ($21::timestamptz AT TIME ZONE ${SP})::date
+                  THEN sne_deadline_source
+                ELSE $22::text END,
+              nominated_driver_id = $23,
+              status = $24,
+              driver_id_pending = $25,
               updated_at = NOW()
         WHERE id = $1
         RETURNING id`,
@@ -1529,12 +1823,24 @@ export async function updateFinePg(
         vehicleId,
         plate,
         aitNumber,
-        input.issuingAgency?.trim() || 'SERPRO e-Frotas / Órgão Autuador',
-        input.infractionCode?.trim() || '745-50',
+        input.issuingAgency?.trim() || null,
+        codeProvided,
+        input.infractionCode?.trim() || null,
         input.description.trim(),
         Math.round(Number(input.originalAmountCents)),
-        input.sneEligible ?? true,
-        input.driverIdDeadlineIso ? new Date(input.driverIdDeadlineIso).toISOString() : null,
+        input.infractionDateIso ? new Date(input.infractionDateIso).toISOString() : null,
+        sneEligibleProvided,
+        sneEligible,
+        admiteProvided,
+        admiteIndicacao,
+        notificationProvided,
+        notificationDay,
+        nominationProvided,
+        nomination.at,
+        nomination.source,
+        sneProvided,
+        sne.at,
+        sne.source,
         input.driverId ?? null,
         status,
         driverIdPending,

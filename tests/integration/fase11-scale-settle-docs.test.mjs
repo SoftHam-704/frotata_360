@@ -20,7 +20,8 @@ function createFakeOpsPool() {
       ait_number: 'PRF-2026-1001',
       original_amount_cents: 10000,
       sne_eligible: true,
-      sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(), // 3 dias (janela critica <=7d)
+      sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(), // 3 dias
+      sne_deadline_source: 'INFORMADO',
       status: 'OPEN',
     },
     {
@@ -29,7 +30,30 @@ function createFakeOpsPool() {
       ait_number: 'PRF-2026-1002',
       original_amount_cents: 10000,
       sne_eligible: true,
-      sne_deadline: new Date(Date.now() + 25 * 86_400_000).toISOString(), // 25 dias (fora janela critica)
+      sne_deadline: new Date(Date.now() + 25 * 86_400_000).toISOString(), // 25 dias
+      sne_deadline_source: 'INFORMADO',
+      status: 'OPEN',
+    },
+    {
+      // elegibilidade desconhecida (legado/sem dado): nunca credita (D-52 a, adendo 01 ajuste 6)
+      id: 'fin_unknown',
+      plate: 'HRN0F12',
+      ait_number: 'PRF-2026-1003',
+      original_amount_cents: 10000,
+      sne_eligible: null,
+      sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      sne_deadline_source: 'INFORMADO',
+      status: 'OPEN',
+    },
+    {
+      // prazo padrao antigo (LEGADO_PADRAO) nao e prazo de fonte: nao credita
+      id: 'fin_legacy',
+      plate: 'HRN0F12',
+      ait_number: 'PRF-2026-1004',
+      original_amount_cents: 10000,
+      sne_eligible: true,
+      sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      sne_deadline_source: 'LEGADO_PADRAO',
       status: 'OPEN',
     },
   ];
@@ -168,7 +192,7 @@ test('Fase 12: Escala encerra vinculo anterior, SNE respeita ROI honesto e CRLV-
   await closeAssignmentPg(pool, 135, 'usr_hamilton', a2.id);
   assert.ok(assignments[1].ended_at !== null);
 
-  // Liquidacao SNE dentro da janela critica (<=7d) -> audita resgate
+  // Liquidacao SNE com desconto, elegibilidade confirmada e prazo de fonte ainda aberto -> audita (D-52 a)
   const sUrgent = await settleFinePg(pool, 135, 'usr_hamilton', 'fin_urgent', {
     mode: 'PAID_SNE',
     receiptRef: 'PIX-001',
@@ -178,13 +202,22 @@ test('Fase 12: Escala encerra vinculo anterior, SNE respeita ROI honesto e CRLV-
   assert.equal(sUrgent.auditedRescuedCents, 4000);
   assert.equal(savings.length, 1);
 
-  // Liquidacao SNE fora da janela critica (25d) -> NAO infla ROI auditado
+  // Regra antiga ("so na janela de 7 dias do prazo") foi substituida pelo D-52 revisado (adendo 01 §3; T1.md):
+  // paga com desconto antes do vencimento de fonte credita, mesmo a 25 dias do prazo. Fonte: CTB art. 284 par. 1o.
   const sNormal = await settleFinePg(pool, 135, 'usr_hamilton', 'fin_normal', {
     mode: 'PAID_SNE',
   });
   assert.equal(sNormal.sneSavingsReferenceCents, 4000);
-  assert.equal(sNormal.auditedRescuedCents, 0);
-  assert.equal(savings.length, 1);
+  assert.equal(sNormal.auditedRescuedCents, 4000);
+  assert.equal(savings.length, 2);
+
+  // Elegibilidade desconhecida ou prazo LEGADO_PADRAO: referencia informativa sim, credito NAO
+  const sUnknown = await settleFinePg(pool, 135, 'usr_hamilton', 'fin_unknown', { mode: 'PAID_SNE' });
+  assert.equal(sUnknown.sneSavingsReferenceCents, 4000);
+  assert.equal(sUnknown.auditedRescuedCents, 0);
+  const sLegacy = await settleFinePg(pool, 135, 'usr_hamilton', 'fin_legacy', { mode: 'PAID_SNE' });
+  assert.equal(sLegacy.auditedRescuedCents, 0);
+  assert.equal(savings.length, 2);
 
   // Dupla liquidacao bloqueada
   await assert.rejects(

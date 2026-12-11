@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
+import {
+  evaluateSneCredit,
+  sneAmountToPayCents,
+} from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
+import { toDeadline } from './control-tower-domain.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 
 export type AssignmentSource = 'LOCAL' | 'TYRESCONTROL' | 'MEUDFE';
@@ -250,11 +255,12 @@ export async function settleFinePg(
       plate: string;
       ait_number: string;
       original_amount_cents: string | number;
-      sne_eligible: boolean;
+      sne_eligible: boolean | null;
       sne_deadline: string | null;
+      sne_deadline_source: string | null;
       status: string;
     }>(
-      `SELECT id, plate, ait_number, original_amount_cents, sne_eligible, sne_deadline, status
+      `SELECT id, plate, ait_number, original_amount_cents, sne_eligible, sne_deadline, sne_deadline_source, status
          FROM frotas.traffic_fines
         WHERE id = $1
         LIMIT 1`,
@@ -270,7 +276,7 @@ export async function settleFinePg(
 
     const originalCents = Number(fine.original_amount_cents ?? 0);
     const defaultPaid =
-      input.mode === 'PAID_SNE' ? Math.round(originalCents * 0.6) : originalCents;
+      input.mode === 'PAID_SNE' ? sneAmountToPayCents(originalCents) : originalCents;
     const paidAmountCents =
       input.paidAmountCents !== undefined && Number.isFinite(input.paidAmountCents)
         ? Math.max(0, Math.round(input.paidAmountCents))
@@ -279,12 +285,18 @@ export async function settleFinePg(
     const sneSavingsReferenceCents =
       input.mode === 'PAID_SNE' ? Math.max(0, originalCents - paidAmountCents) : 0;
 
-    // ROI Honesto: so credita SNE_DEADLINE_RESCUED ao software quando liquidada na janela critica (<= 7 dias do prazo SNE)
+    // D-52 (a): SNE so credita com sne_eligible = true, pagamento COM desconto (valor pago <= 60% da multa) ate o
+    // vencimento de fonte. A regra e a funcao do dominio; elegibilidade desconhecida/legado e prazo sem origem nao creditam.
     let auditedRescuedCents = 0;
-    if (input.mode === 'PAID_SNE' && sneSavingsReferenceCents > 0 && fine.sne_deadline) {
-      const daysToSne = Math.ceil((new Date(fine.sne_deadline).getTime() - nowMs) / 86_400_000);
-      if (daysToSne >= 0 && daysToSne <= 7) {
-        auditedRescuedCents = sneSavingsReferenceCents;
+    if (input.mode === 'PAID_SNE') {
+      const credit = evaluateSneCredit({
+        originalCents,
+        sneEligible: fine.sne_eligible,
+        sneDeadline: toDeadline(fine.sne_deadline, fine.sne_deadline_source),
+        paidWithDiscountAtMs: paidAmountCents <= sneAmountToPayCents(originalCents) ? Date.parse(paidAtIso) : null,
+      });
+      if (credit.creditavel) {
+        auditedRescuedCents = credit.valorCents;
         await client.query(
           `INSERT INTO frotas.audited_savings (
              id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at

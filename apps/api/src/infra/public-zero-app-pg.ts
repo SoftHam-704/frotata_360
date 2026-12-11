@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
-import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
+import {
+  evaluateNicAvoidedCredit,
+  sneAmountToPayCents,
+} from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
+import { toDeadline } from './control-tower-domain.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 
 export class PublicZeroAppError extends Error {
@@ -91,7 +95,7 @@ export async function getPublicNominationPreviewPg(
       infraction_date: string;
       driver_id_deadline: string | null;
       original_amount_cents: string | number;
-      sne_eligible: boolean;
+      sne_eligible: boolean | null;
     }>(
       `SELECT t.id AS term_id,
               t.decision,
@@ -127,9 +131,8 @@ export async function getPublicNominationPreviewPg(
     }
 
     const originalCents = Number(row.original_amount_cents ?? 0);
-    const sneDiscountedCents = row.sne_eligible
-      ? Math.round(originalCents * 0.6)
-      : originalCents;
+    // so mostra desconto SNE quando a elegibilidade esta confirmada (true); null/false = valor integral
+    const sneDiscountedCents = row.sne_eligible === true ? sneAmountToPayCents(originalCents) : originalCents;
     const expired = new Date(row.expires_at).getTime() <= nowMs;
     const firstName = (row.driver_name || 'Condutor').trim().split(/\s+/)[0] || 'Condutor';
 
@@ -169,10 +172,10 @@ export async function decidePublicNominationPg(
   },
 ): Promise<{
   decision: 'ACCEPTED' | 'CONTESTED';
-  protocolNumber?: string;
   termHashSha256?: string;
   contestReason?: string;
   signedAtIso: string;
+  economyCredited?: boolean;
 }> {
   const { empresaId, tokenHash } = parsePublicNominationToken(rawToken);
   const nowMs = input.nowMs ?? Date.now();
@@ -189,6 +192,9 @@ export async function decidePublicNominationPg(
       plate: string;
       ait_number: string;
       original_amount_cents: string | number;
+      admite_indicacao: boolean | null;
+      driver_id_deadline: string | null;
+      driver_id_deadline_source: string | null;
     }>(
       `SELECT t.id AS term_id,
               t.fine_id,
@@ -198,7 +204,10 @@ export async function decidePublicNominationPg(
               d.cpf AS driver_cpf,
               f.plate,
               f.ait_number,
-              f.original_amount_cents
+              f.original_amount_cents,
+              f.admite_indicacao,
+              f.driver_id_deadline,
+              f.driver_id_deadline_source
          FROM frotas.driver_nomination_terms t
          JOIN frotas.drivers d ON d.id = t.driver_id
          JOIN frotas.traffic_fines f ON f.id = t.fine_id
@@ -271,17 +280,24 @@ export async function decidePublicNominationPg(
         [row.fine_id],
       );
 
-      // ROI honesto: evita multa NIC (2x valor original) sem dupla contagem
-      const avoidedNicCents = nicExposureCents(Math.round(Number(row.original_amount_cents ?? 0)));
-      await client.query(
-        `INSERT INTO frotas.audited_savings (
-           id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at
-         ) VALUES ($1, $2, $3, 'NIC_AVOIDED_BY_NOMINATION', $4, $5)
-         ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
-        [`sav_${crypto.randomUUID().slice(0, 12)}`, empresaId, row.fine_id, avoidedNicCents, nowIso],
-      );
+      // A9/D-52 (a): so credita NIC evitada com aceite do proprio condutor dentro do prazo de fonte e multa que
+      // admite indicacao. Fora do prazo o aceite fica registrado, mas nao credita. A regra e a funcao do dominio.
+      const credit = evaluateNicAvoidedCredit({
+        originalCents: Math.round(Number(row.original_amount_cents ?? 0)),
+        admiteIndicacao: row.admite_indicacao,
+        nominationDeadline: toDeadline(row.driver_id_deadline, row.driver_id_deadline_source),
+        acceptance: { by: 'CONDUTOR_LINK_CPF', atMs: nowMs },
+      });
+      if (credit.creditavel) {
+        await client.query(
+          `INSERT INTO frotas.audited_savings (
+             id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at
+           ) VALUES ($1, $2, $3, 'NIC_AVOIDED_BY_NOMINATION', $4, $5)
+           ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
+          [`sav_${crypto.randomUUID().slice(0, 12)}`, empresaId, row.fine_id, credit.valorCents, nowIso],
+        );
+      }
 
-      const protocolNumber = `SERPRO-IND-${row.fine_id.slice(-6).toUpperCase()}`;
       await appendWormEventTx(client, empresaId, {
         actorUserId: `driver:${row.driver_id}`,
         action: 'PUBLIC_DRIVER_NOMINATION_ACCEPTED',
@@ -291,17 +307,17 @@ export async function decidePublicNominationPg(
           termId: row.term_id,
           plate: row.plate,
           aitNumber: row.ait_number,
-          protocolNumber,
           termHashSha256,
-          avoidedNicCents,
+          economyCredit: { creditavel: credit.creditavel, motivo: credit.motivo, valorCents: credit.valorCents },
         },
       });
 
+      // sem "protocolo SERPRO": nao ha integracao que o emita; o comprovante e o hash do termo
       return {
         decision: 'ACCEPTED',
-        protocolNumber,
         termHashSha256,
         signedAtIso: nowIso,
+        economyCredited: credit.creditavel,
       };
     }
 

@@ -433,6 +433,12 @@ export function createFineApi(
     description: string;
     originalAmountCents: number;
     driverId?: string | null;
+    infractionDateIso?: string;
+    notificationDate?: string | null;
+    sneDeadlineIso?: string | null;
+    driverIdDeadlineIso?: string | null;
+    sneEligible?: boolean | null;
+    admiteIndicacao?: boolean | null;
   },
 ) {
   return authedJson<{ id: string }>('/api/v1/fines', authToken, {
@@ -462,7 +468,7 @@ export function confirmFineIndicationApi(
   fineId: string,
   cpfLast4: string,
 ) {
-  return authedJson<{ fineId: string; protocolNumber: string; confirmedAt: string }>(
+  return authedJson<{ fineId: string; protocolNumber: string | null; confirmedAt: string }>(
     `/api/v1/fines/${encodeURIComponent(fineId)}/confirm-indication`,
     authToken,
     { method: 'POST', body: JSON.stringify({ cpfLast4 }) },
@@ -552,8 +558,12 @@ export function updateFineApi(
     infractionCode?: string;
     description: string;
     originalAmountCents: number;
-    sneEligible?: boolean;
-    driverIdDeadlineIso?: string;
+    infractionDateIso?: string;
+    notificationDate?: string | null;
+    sneDeadlineIso?: string | null;
+    driverIdDeadlineIso?: string | null;
+    sneEligible?: boolean | null;
+    admiteIndicacao?: boolean | null;
     driverId?: string | null;
     status?: string;
   },

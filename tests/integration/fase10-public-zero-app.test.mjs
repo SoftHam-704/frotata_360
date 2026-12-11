@@ -31,6 +31,9 @@ function createFakePublicPool(rawToken) {
     description: 'Art. 218, I CTB — Excesso de velocidade',
     infraction_date: new Date().toISOString(),
     driver_id_deadline: new Date(Date.now() + 10 * 86400000).toISOString(),
+    // T2 (D-52 a): o credito exige multa que admite indicacao e prazo com origem de fonte
+    driver_id_deadline_source: 'INFORMADO',
+    admite_indicacao: true,
     original_amount_cents: 19523,
     sne_eligible: true,
   };

@@ -58,6 +58,21 @@ export interface InfractionItem {
   linkSentAt?: string;
   confirmedAt?: string;
   protocolNumber?: string;
+  /** T2 (aditivos): dados reais do servidor; ausentes nos dados de demonstracao antigos. */
+  infractionDateIso?: string;
+  driverId?: string | null;
+  semCondutor?: boolean;
+  admiteIndicacao?: boolean | null;
+  sneEligible?: boolean | null;
+  notificationDate?: string | null;
+  nominationDeadline?: {
+    at: string | null;
+    source: 'NOTIFICACAO' | 'INFORMADO' | 'LEGADO_PADRAO' | null;
+    state: 'DESCONHECIDO' | 'A_CONFIRMAR' | 'VENCIDO' | 'URGENTE' | 'NO_PRAZO';
+    label: string;
+    hoursLeft: number | null;
+    band: 12 | 24 | 72 | null;
+  };
   contestReason?: string;
   crlv: VehicleCrlv;
 }

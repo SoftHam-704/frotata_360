@@ -134,7 +134,8 @@ function createFullRlsMockPools() {
               uf: params[5],
               model_name: params[6],
               crlv_expires_at: params[7],
-              has_active_gravame: params[8],
+              crlv_expires_at_source: params[8],
+              has_active_gravame: params[9],
               status: 'ACTIVE',
             });
             return { rows: [], rowCount: 1 };
@@ -183,12 +184,16 @@ function createFullRlsMockPools() {
               infraction_code: params[6],
               description: params[7],
               infraction_date: params[8],
-              sne_deadline: params[9],
-              driver_id_deadline: params[10],
-              original_amount_cents: params[11],
-              sne_eligible: true,
+              notification_date: params[9],
+              sne_deadline: params[10],
+              sne_deadline_source: params[11],
+              driver_id_deadline: params[12],
+              driver_id_deadline_source: params[13],
+              original_amount_cents: params[14],
+              sne_eligible: params[15],
+              admite_indicacao: params[17],
               driver_id_pending: true,
-              nominated_driver_id: params[12],
+              nominated_driver_id: params[18],
               status: 'OPEN',
               created_at: new Date().toISOString(),
             });
@@ -392,6 +397,11 @@ test('Fase 6 — Torre de Controle 360 conectada ao PostgreSQL RLS+FORCE (CRUD +
       body: JSON.stringify({
         plate: 'ABC1D23',
         aitNumber: 'PRF-2026-10001',
+        issuingAgency: 'PRF',
+        infractionDateIso: new Date().toISOString(),
+        // T2 (D-44 c): sem prazo informado nem notificacao nao ha prazo; aqui o prazo vem da data de notificacao
+        notificationDate: new Date().toISOString().slice(0, 10),
+        admiteIndicacao: true,
         description: 'Excesso de velocidade',
         originalAmountCents: 19523,
         driverId: drv.id,
@@ -399,6 +409,9 @@ test('Fase 6 — Torre de Controle 360 conectada ao PostgreSQL RLS+FORCE (CRUD +
     });
     assert.equal(fineRes.status, 201);
     const fine = await fineRes.json();
+    assert.equal(fine.nominationDeadline.source, 'NOTIFICACAO');
+    assert.equal(fine.sneDeadline.source, null);
+    assert.equal(fine.sneEligible, null);
 
     // Dispatch Zero-App link
     const dispRes = await fetch(`${baseUrl}/api/v1/fines/${fine.id}/dispatch-link`, {
@@ -432,7 +445,11 @@ test('Fase 6 — Torre de Controle 360 conectada ao PostgreSQL RLS+FORCE (CRUD +
     assert.equal(ov.drivers.length, 1);
     assert.equal(ov.infractions.length, 1);
     assert.equal(ov.infractions[0].status, 'driver_confirmed');
-    assert.equal(ov.kpis.auditedNic, 390.46);
+    // D-52 (a): o clique do gestor registra a indicacao mas NAO credita economia (so o aceite do condutor pelo link)
+    assert.equal(ov.kpis.auditedNic, 0);
+    assert.equal(ov.drivers[0].cpf, undefined, 'M2: nenhuma lista devolve CPF inteiro');
+    assert.equal(ov.drivers[0].cpfMasked, '***.***.182-19');
+    assert.ok(ov.periodReport.blocos.prazos.fonte);
     assert.equal(ov.auditCount, 5); // vehicle + driver + fine + dispatch + confirm
   });
 

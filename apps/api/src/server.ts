@@ -9,7 +9,7 @@ import {
   type BrazilianUf,
 } from '../../../packages/shared-domain/src/uf-capabilities.ts';
 import { calculateFleetRiskAndSavings } from '../../../packages/shared-domain/src/roi-engine.ts';
-import { nicExposureCents } from '../../../packages/shared-domain/src/fine-rules.ts';
+import { nicRiskForFine } from '../../../packages/shared-domain/src/fine-rules.ts';
 import {
   normalizeCnpj,
   normalizeCpf,
@@ -56,11 +56,16 @@ import {
   deleteFinePg,
   deleteVehiclePg,
   dispatchZeroAppLinkPg,
+  FineFlowBlockedError,
   getControlTowerOverviewPg,
+  listDriversPg,
+  listFinesPg,
+  listVehiclesPg,
   updateDriverPg,
   updateFinePg,
   updateVehiclePg,
 } from './infra/control-tower-pg.ts';
+import { TowerPeriodError } from './infra/control-tower-domain.ts';
 import { TenantAccessError, withTenantContext, type PgPoolLike } from './infra/tenant-schema.ts';
 import {
   connectWhatsappQrPg,
@@ -534,95 +539,20 @@ export function createFrotasServer(
         return;
       }
 
-      // Webhook SERPRO e-Frotas (ingestao rapida <1s + idempotencia por eventId)
+      // Webhook SERPRO e-Frotas (D-57 / adendo 01 ajuste 7): rota NAO INTEGRADA. Sem assinatura HMAC valida = 401;
+      // com assinatura valida = 501 e NADA e gravado (o legado em memoria inventava valor, data e prazo; a ingestao real
+      // vira na fase SERPRO, gravando em frotas.efrotas_webhook_inbox). Sem segredo configurado nada e valido: 401.
       if (method === 'POST' && pathname === '/api/v1/webhooks/efrotas') {
         const rawBody = await readRawBody(req);
         const webhookSecret = process.env.SERPRO_EFROTAS_WEBHOOK_SECRET;
         const signatureHeader = String(req.headers['x-efrotas-signature'] ?? '');
-        if (webhookSecret && signatureHeader) {
-          if (!verifyWebhookHmac(rawBody, signatureHeader, webhookSecret)) {
-            sendJson(res, 401, { error: 'Assinatura HMAC do webhook invalida.' });
-            return;
-          }
-        }
-
-        let payload: {
-          eventId?: string;
-          tenantId?: string;
-          plate?: string;
-          aitNumber?: string;
-          issuingAgency?: string;
-          infractionCode?: string;
-          description?: string;
-          originalAmountCents?: number;
-          sneDeadlineDays?: number;
-          driverIdDeadlineDays?: number;
-        };
-        try {
-          payload = JSON.parse(rawBody || '{}');
-        } catch {
-          throw new InvalidJsonBodyError();
-        }
-
-        if (!payload.eventId || !payload.plate || !payload.aitNumber) {
-          sendJson(res, 400, { error: 'Campos obrigatorios no webhook: eventId, plate e aitNumber.' });
+        if (!webhookSecret || !signatureHeader || !verifyWebhookHmac(rawBody, signatureHeader, webhookSecret)) {
+          sendJson(res, 401, { error: 'Assinatura HMAC do webhook ausente ou invalida.' });
           return;
         }
-
-        if (store.hasProcessedWebhook(payload.eventId)) {
-          sendJson(res, 202, {
-            accepted: true,
-            duplicate: true,
-            eventId: payload.eventId,
-            message: 'Evento ja processado anteriormente (idempotente).',
-          });
-          return;
-        }
-
-        const tenantId = payload.tenantId ?? 'tnt_softham_demo';
-        const normalizedPlate = normalizePlate(payload.plate);
-        const vehicle = store.findVehicleByPlate(tenantId, normalizedPlate);
-        if (!vehicle) {
-          sendJson(res, 404, { error: `Placa ${normalizedPlate} nao cadastrada neste tenant.` });
-          return;
-        }
-
-        const now = Date.now();
-        const sneDays = payload.sneDeadlineDays ?? 5;
-        const drvDays = payload.driverIdDeadlineDays ?? 7;
-
-        const createdFine = store.createFine(
-          {
-            tenantId,
-            vehicleId: vehicle.id,
-            plate: vehicle.plate,
-            aitNumber: payload.aitNumber,
-            issuingAgency: payload.issuingAgency ?? 'SERPRO e-Frotas / Orgao Autuador',
-            infractionCode: payload.infractionCode ?? '745-50',
-            description: payload.description ?? 'Autuacao recebida via push SERPRO e-Frotas',
-            infractionDateIso: new Date(now).toISOString(),
-            sneDeadlineIso: new Date(now + sneDays * 86400000).toISOString(),
-            driverIdDeadlineIso: new Date(now + drvDays * 86400000).toISOString(),
-            originalAmountCents: payload.originalAmountCents ?? 19523,
-            sneDiscount40Eligible: true,
-            driverIdentificationPending: true,
-            nominatedDriverId: null,
-            nominatedDriverName: null,
-            status: 'OPEN',
-            paidAmountCents: null,
-            paidAtIso: null,
-            source: 'EFROTAS_WEBHOOK',
-            externalEventId: payload.eventId,
-          },
-          'webhook:efrotas',
-        );
-
-        sendJson(res, 202, {
-          accepted: true,
-          duplicate: false,
-          eventId: payload.eventId,
-          fineId: createdFine.id,
-          plate: createdFine.plate,
+        sendJson(res, 501, {
+          error: 'Integracao SERPRO e-Frotas nao disponivel: o evento nao foi gravado.',
+          code: 'NAO_INTEGRADO',
         });
         return;
       }
@@ -1199,14 +1129,17 @@ export function createFrotasServer(
           const { appPool } = options.authPools;
 
           if (method === 'GET' && pathname === '/api/v1/control-tower/overview') {
-            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
+            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId, {
+              period: parsedUrl.searchParams.get('period'),
+              from: parsedUrl.searchParams.get('from'),
+              to: parsedUrl.searchParams.get('to'),
+            });
             sendJson(res, 200, overview);
             return;
           }
 
           if (method === 'GET' && pathname === '/api/v1/vehicles') {
-            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
-            sendJson(res, 200, { items: overview.vehicles });
+            sendJson(res, 200, { items: await listVehiclesPg(appPool, pgEmpresaId) });
             return;
           }
 
@@ -1239,8 +1172,8 @@ export function createFrotasServer(
           }
 
           if (method === 'GET' && pathname === '/api/v1/drivers') {
-            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
-            sendJson(res, 200, { items: overview.drivers });
+            // M2: CPF mascarado e sem recalcular o overview inteiro
+            sendJson(res, 200, { items: await listDriversPg(appPool, pgEmpresaId) });
             return;
           }
 
@@ -1275,8 +1208,7 @@ export function createFrotasServer(
           }
 
           if (method === 'GET' && pathname === '/api/v1/fines') {
-            const overview = await getControlTowerOverviewPg(appPool, pgEmpresaId);
-            sendJson(res, 200, { items: overview.infractions });
+            sendJson(res, 200, { items: await listFinesPg(appPool, pgEmpresaId) });
             return;
           }
 
@@ -1290,8 +1222,11 @@ export function createFrotasServer(
               originalAmountCents?: number;
               driverId?: string | null;
               infractionDateIso?: string;
+              notificationDate?: string | null;
               sneDeadlineIso?: string;
               driverIdDeadlineIso?: string;
+              sneEligible?: boolean | null;
+              admiteIndicacao?: boolean | null;
             }>(req);
             if (!body.plate || !body.aitNumber || !body.description || body.originalAmountCents === undefined) {
               sendJson(res, 400, {
@@ -1308,8 +1243,11 @@ export function createFrotasServer(
               originalAmountCents: Number(body.originalAmountCents),
               driverId: body.driverId,
               infractionDateIso: body.infractionDateIso,
+              notificationDate: body.notificationDate,
               sneDeadlineIso: body.sneDeadlineIso,
               driverIdDeadlineIso: body.driverIdDeadlineIso,
+              sneEligible: body.sneEligible,
+              admiteIndicacao: body.admiteIndicacao,
             });
             sendJson(res, 201, created);
             return;
@@ -1405,9 +1343,10 @@ export function createFrotasServer(
               phoneWhatsapp?: string;
               status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
             }>(req);
-            if (!body.name || !body.cpf || !body.cnhNumber || !body.cnhExpiresAt) {
+            // M2: as listas devolvem CPF mascarado; na edicao o CPF e opcional (sem ele, o gravado nao muda)
+            if (!body.name || !body.cnhNumber || !body.cnhExpiresAt) {
               sendJson(res, 400, {
-                error: 'Campos obrigatorios: name, cpf, cnhNumber e cnhExpiresAt.',
+                error: 'Campos obrigatorios: name, cnhNumber e cnhExpiresAt.',
               });
               return;
             }
@@ -1434,14 +1373,24 @@ export function createFrotasServer(
             const body = await readJsonBody<{ fineIds?: string[] }>(req);
             const ids = Array.isArray(body.fineIds) ? body.fineIds : [];
             const results = [];
+            const blocked: Array<{ fineId: string; code: string; reason: string }> = [];
             for (const fid of ids) {
-              results.push(
-                await dispatchZeroAppLinkPg(appPool, pgEmpresaId, auth.sub, fid, {
-                  cnpjDigits: auth.cnpj,
-                }),
-              );
+              try {
+                results.push(
+                  await dispatchZeroAppLinkPg(appPool, pgEmpresaId, auth.sub, fid, {
+                    cnpjDigits: auth.cnpj,
+                  }),
+                );
+              } catch (err) {
+                // multa sem condutor / sem prazo de fonte: bloqueada e listada, o lote segue
+                if (err instanceof FineFlowBlockedError) {
+                  blocked.push({ fineId: fid, code: err.code, reason: err.message });
+                  continue;
+                }
+                throw err;
+              }
             }
-            sendJson(res, 200, { dispatchedCount: results.length, items: results });
+            sendJson(res, 200, { dispatchedCount: results.length, items: results, blockedCount: blocked.length, blocked });
             return;
           }
 
@@ -1454,8 +1403,12 @@ export function createFrotasServer(
               infractionCode?: string;
               description?: string;
               originalAmountCents?: number;
-              sneEligible?: boolean;
-              driverIdDeadlineIso?: string;
+              infractionDateIso?: string;
+              notificationDate?: string | null;
+              sneEligible?: boolean | null;
+              admiteIndicacao?: boolean | null;
+              sneDeadlineIso?: string | null;
+              driverIdDeadlineIso?: string | null;
               driverId?: string | null;
               status?: string;
             }>(req);
@@ -1472,7 +1425,11 @@ export function createFrotasServer(
               infractionCode: body.infractionCode,
               description: body.description,
               originalAmountCents: Number(body.originalAmountCents),
+              infractionDateIso: body.infractionDateIso,
+              notificationDate: body.notificationDate,
               sneEligible: body.sneEligible,
+              admiteIndicacao: body.admiteIndicacao,
+              sneDeadlineIso: body.sneDeadlineIso,
               driverIdDeadlineIso: body.driverIdDeadlineIso,
               driverId: body.driverId,
               status: body.status,
@@ -2046,6 +2003,7 @@ export function createFrotasServer(
             openFines: openFines.map((f) => ({
               originalAmountCents: f.originalAmountCents,
               sneDiscount40Eligible: f.sneDiscount40Eligible,
+              admiteIndicacao: f.admiteIndicacao,
               daysToSneDeadline: daysUntil(f.sneDeadlineIso),
               driverIdentificationPending: f.driverIdentificationPending,
               daysToDriverIdDeadline: daysUntil(f.driverIdDeadlineIso),
@@ -2356,6 +2314,7 @@ export function createFrotasServer(
             .map((f) => ({
               originalAmountCents: f.originalAmountCents,
               sneDiscount40Eligible: f.sneDiscount40Eligible,
+              admiteIndicacao: f.admiteIndicacao,
               daysToSneDeadline: daysUntil(f.sneDeadlineIso),
               driverIdentificationPending: f.driverIdentificationPending,
               daysToDriverIdDeadline: daysUntil(f.driverIdDeadlineIso),
@@ -2373,25 +2332,32 @@ export function createFrotasServer(
 
           const byPlateMap = new Map<
             string,
-            { key: string; label: string; finesCount: number; totalOriginalCents: number; pendingNicRiskCents: number }
+            { key: string; label: string; finesCount: number; totalOriginalCents: number; pendingNicRiskCents: number; nicSemDadoCount: number }
           >();
           const byDriverMap = new Map<
             string,
-            { key: string; label: string; finesCount: number; totalOriginalCents: number; pendingNicRiskCents: number }
+            { key: string; label: string; finesCount: number; totalOriginalCents: number; pendingNicRiskCents: number; nicSemDadoCount: number }
           >();
 
           for (const f of fines) {
-            const nicRisk = f.driverIdentificationPending ? nicExposureCents(f.originalAmountCents) : 0;
+            // D-56: NIC so para multa que admite indicacao; sem dado entra na contagem "sem dado", nunca como zero
+            const nicResult = f.driverIdentificationPending
+              ? nicRiskForFine({ originalCents: f.originalAmountCents, admiteIndicacao: f.admiteIndicacao })
+              : null;
+            const nicRisk = nicResult?.status === 'RISCO' ? nicResult.nicCents : 0;
+            const nicSemDado = nicResult?.status === 'SEM_DADO' ? 1 : 0;
             const p = byPlateMap.get(f.plate) ?? {
               key: f.plate,
               label: f.plate,
               finesCount: 0,
               totalOriginalCents: 0,
               pendingNicRiskCents: 0,
+              nicSemDadoCount: 0,
             };
             p.finesCount += 1;
             p.totalOriginalCents += f.originalAmountCents;
             p.pendingNicRiskCents += nicRisk;
+            p.nicSemDadoCount += nicSemDado;
             byPlateMap.set(f.plate, p);
 
             const dKey = f.nominatedDriverId ?? 'UNASSIGNED';
@@ -2402,10 +2368,12 @@ export function createFrotasServer(
               finesCount: 0,
               totalOriginalCents: 0,
               pendingNicRiskCents: 0,
+              nicSemDadoCount: 0,
             };
             d.finesCount += 1;
             d.totalOriginalCents += f.originalAmountCents;
             d.pendingNicRiskCents += nicRisk;
+            d.nicSemDadoCount += nicSemDado;
             byDriverMap.set(dKey, d);
           }
 
@@ -2461,6 +2429,14 @@ export function createFrotasServer(
       }
       if (err instanceof CertificateComplianceError) {
         sendJson(res, 422, { error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof FineFlowBlockedError) {
+        sendJson(res, err.statusCode, { error: err.message, code: err.code });
+        return;
+      }
+      if (err instanceof TowerPeriodError) {
+        sendJson(res, err.statusCode, { error: err.message });
         return;
       }
       if (err instanceof PublicZeroAppError) {

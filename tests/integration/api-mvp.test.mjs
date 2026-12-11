@@ -88,16 +88,32 @@ describe('SoftHam Frotas 360 — Testes de Integracao Ponta a Ponta (API + Cofre
     assert.equal(vehicle.plate, 'ABC1D23');
     assert.equal(vehicle.renavam, '00123456789');
 
+    // D-57 (war game v5, T2): o webhook e-Frotas NAO esta integrado. Sem assinatura HMAC valida = 401; com assinatura
+    // valida = 501 e nada e gravado (antes: 202 e uma multa com valor, data e prazo inventados). Fonte: adendo 01 A6/ajuste 7.
+    process.env.SERPRO_EFROTAS_WEBHOOK_SECRET = 'dev-secret';
     const webhookPayload = JSON.stringify({
       eventId: 'evt_int_001',
       plate: 'ABC1D23',
       aitNumber: 'PRF-2026-999111',
       originalAmountCents: 29347,
-      sneDeadlineDays: 3,
-      driverIdDeadlineDays: 5,
     });
+    const finesBefore = await (await fetch(`${baseUrl}/api/v1/fines`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })).json();
 
-    const wh1 = await fetch(`${baseUrl}/api/v1/webhooks/efrotas`, {
+    const whNoSig = await fetch(`${baseUrl}/api/v1/webhooks/efrotas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: webhookPayload,
+    });
+    assert.equal(whNoSig.status, 401);
+    const whBadSig = await fetch(`${baseUrl}/api/v1/webhooks/efrotas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Efrotas-Signature': 'sha256=deadbeef' },
+      body: webhookPayload,
+    });
+    assert.equal(whBadSig.status, 401);
+    const whSigned = await fetch(`${baseUrl}/api/v1/webhooks/efrotas`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -105,22 +121,17 @@ describe('SoftHam Frotas 360 — Testes de Integracao Ponta a Ponta (API + Cofre
       },
       body: webhookPayload,
     });
-    assert.equal(wh1.status, 202);
-    const wh1Body = await wh1.json();
-    assert.equal(wh1Body.duplicate, false);
+    assert.equal(whSigned.status, 501);
+    assert.equal((await whSigned.json()).code, 'NAO_INTEGRADO');
 
-    // Reenvio idempotente do mesmo eventId nao duplica multa
-    const wh2 = await fetch(`${baseUrl}/api/v1/webhooks/efrotas`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: webhookPayload,
-    });
-    assert.equal(wh2.status, 202);
-    const wh2Body = await wh2.json();
-    assert.equal(wh2Body.duplicate, true);
+    const finesAfter = await (await fetch(`${baseUrl}/api/v1/fines`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })).json();
+    assert.equal(finesAfter.items.length, finesBefore.items.length, 'o webhook nao pode gravar multa');
 
-    // Indicar condutor na multa recebida gera economia auditada de NIC evitada
-    const nomRes = await fetch(`${baseUrl}/api/v1/fines/${wh1Body.fineId}/nominate-driver`, {
+    // D-52 (a): o clique do gestor (indicacao) NAO credita economia; a multa semeada nao tem origem de prazo nem
+    // cabimento (admiteIndicacao), entao nem o pagamento SNE credita. Antes: NIC 1x e SNE na "janela de 7 dias".
+    const nomRes = await fetch(`${baseUrl}/api/v1/fines/fin_001/nominate-driver`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -130,11 +141,9 @@ describe('SoftHam Frotas 360 — Testes de Integracao Ponta a Ponta (API + Cofre
     });
     assert.equal(nomRes.status, 200);
     const nomBody = await nomRes.json();
-    assert.equal(nomBody.savingsRecorded.type, 'NIC_AVOIDED_BY_NOMINATION');
-    assert.equal(nomBody.savingsRecorded.avoidedCostCents, 29347);
+    assert.equal(nomBody.savingsRecorded, null);
 
-    // Liquidar SNE em janela critica (<= 7 dias) registra economia auditada de SNE resgatado
-    const payRes = await fetch(`${baseUrl}/api/v1/fines/${wh1Body.fineId}/pay-sne`, {
+    const payRes = await fetch(`${baseUrl}/api/v1/fines/fin_001/pay-sne`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -145,17 +154,13 @@ describe('SoftHam Frotas 360 — Testes de Integracao Ponta a Ponta (API + Cofre
     assert.equal(payRes.status, 200);
     const payBody = await payRes.json();
     assert.equal(payBody.fine.status, 'PAID_SNE');
-    assert.equal(payBody.savingsRecorded.type, 'SNE_DEADLINE_RESCUED');
-    assert.equal(payBody.savingsRecorded.avoidedCostCents, Math.round(29347 * 0.4));
+    assert.equal(payBody.savingsRecorded, null);
 
     const summaryRes = await fetch(`${baseUrl}/api/v1/dashboard/summary`, {
       headers: { Authorization: `Bearer ${authToken}` },
     });
     const summary = await summaryRes.json();
-    assert.equal(
-      summary.financial.measuredAvoidedCostCents,
-      29347 + Math.round(29347 * 0.4),
-    );
+    assert.equal(summary.financial.measuredAvoidedCostCents, 0);
   });
 
   it('Simulador de Desmobilizacao aplica CNAE 4512-9/02, bloqueia 7490-1/04 e bloqueia gravame ativo', async () => {
@@ -196,6 +201,7 @@ describe('SoftHam Frotas 360 — Testes de Integracao Ponta a Ponta (API + Cofre
     });
     const auditBody = await auditRes.json();
     assert.equal(auditBody.valid, true);
-    assert.ok(auditBody.checkedCount >= 5);
+    // 4 eventos: cadastro do veiculo, indicacao, pagamento SNE e a simulacao; o 5o era o do webhook, que agora nao grava (D-57)
+    assert.equal(auditBody.checkedCount, 4);
   });
 });

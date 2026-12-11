@@ -4,7 +4,7 @@ import {
   type FleetRiskAndSavingsSummary,
   type OpenFineSnapshot,
 } from '../../../../packages/shared-domain/src/roi-engine.ts';
-import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
+import { nicRiskForFine } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { withTenantSchema, type PgPoolLike } from './tenant-schema.ts';
 
 export interface CostRankingEntry {
@@ -13,6 +13,8 @@ export interface CostRankingEntry {
   finesCount: number;
   totalOriginalCents: number;
   pendingNicRiskCents: number;
+  /** Multas pendentes de indicacao sem dado de cabimento (admite_indicacao nulo): fora do risco, nunca zero silencioso. */
+  nicSemDadoCount: number;
 }
 
 export interface ForensicFleetReport {
@@ -30,6 +32,8 @@ interface FineReportRow {
   sne_deadline: string | null;
   driver_id_pending: boolean;
   driver_id_deadline: string | null;
+  /** D-56: ausente no schema legado por tenant = sem dado. */
+  admite_indicacao?: boolean | null;
   status: string;
   nominated_driver_id: string | null;
   nominated_driver_name: string | null;
@@ -88,6 +92,7 @@ export async function buildForensicFleetReportPg(
       originalAmountCents: Number(f.original_amount_cents),
       sneDiscount40Eligible: Boolean(f.sne_eligible),
       daysToSneDeadline: daysBetween(f.sne_deadline, nowMs),
+      admiteIndicacao: f.admite_indicacao,
       driverIdentificationPending: Boolean(f.driver_id_pending),
       daysToDriverIdDeadline: daysBetween(f.driver_id_deadline, nowMs),
     }));
@@ -110,7 +115,12 @@ export async function buildForensicFleetReportPg(
 
   for (const fine of fines) {
     const amount = Number(fine.original_amount_cents);
-    const nicRisk = fine.driver_id_pending ? nicExposureCents(amount) : 0;
+    // D-56: NIC so para multa que admite indicacao; sem dado entra na contagem propria
+    const nicResult = fine.driver_id_pending
+      ? nicRiskForFine({ originalCents: amount, admiteIndicacao: fine.admite_indicacao })
+      : null;
+    const nicRisk = nicResult?.status === 'RISCO' ? nicResult.nicCents : 0;
+    const nicSemDado = nicResult?.status === 'SEM_DADO' ? 1 : 0;
 
     // Ranking por Placa
     const plateEntry = plateMap.get(fine.plate) ?? {
@@ -119,10 +129,12 @@ export async function buildForensicFleetReportPg(
       finesCount: 0,
       totalOriginalCents: 0,
       pendingNicRiskCents: 0,
+      nicSemDadoCount: 0,
     };
     plateEntry.finesCount += 1;
     plateEntry.totalOriginalCents += amount;
     plateEntry.pendingNicRiskCents += nicRisk;
+    plateEntry.nicSemDadoCount += nicSemDado;
     plateMap.set(fine.plate, plateEntry);
 
     // Ranking por Motorista
@@ -134,10 +146,12 @@ export async function buildForensicFleetReportPg(
       finesCount: 0,
       totalOriginalCents: 0,
       pendingNicRiskCents: 0,
+      nicSemDadoCount: 0,
     };
     driverEntry.finesCount += 1;
     driverEntry.totalOriginalCents += amount;
     driverEntry.pendingNicRiskCents += nicRisk;
+    driverEntry.nicSemDadoCount += nicSemDado;
     driverMap.set(driverKey, driverEntry);
   }
 
