@@ -1,16 +1,14 @@
-// Gera apps/web/public/icon-maskable-256.png a partir de frotas360-icon.png (256x256, com cantos arredondados).
-// Icone "maskable" precisa de fundo cheio e logo dentro da zona segura (80% central): reduz o logo a 70% e centra
-// sobre o fundo escuro do app. So REDUZ (sem upscale). Sem dependencias: decodifica/codifica PNG com node:zlib.
+// Gera os icones do app instalavel (PWA) a partir do icone oficial quadrado (1254x1254, logotipo/Icone Neon com F Turquesa em Espiral.png,
+// copiado para apps/web/public/frotas360-icon-source.png). So REDUZ (media de area, alfa pre-multiplicado). Sem dependencias.
+// any: fundo transparente preservado. maskable e apple-touch: fundo cheio #0C1114 e icone a 82% (zona segura de 80% do maskable).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../apps/web/public');
-const SRC = path.join(dir, 'frotas360-icon.png');
-const OUT = path.join(dir, 'icon-maskable-256.png');
+const SRC = path.join(dir, 'frotas360-icon-source.png');
 const BG = [0x0c, 0x11, 0x14, 0xff];
-const SCALE = 0.7;
 
 function decode(buf) {
   let off = 8, w = 0, h = 0;
@@ -74,27 +72,36 @@ function encode(w, h, px) {
   ]);
 }
 
-const { w, h, px } = decode(fs.readFileSync(SRC));
-const out = Buffer.alloc(w * h * 4);
-for (let i = 0; i < w * h; i++) out.set(BG, i * 4);
-const size = Math.round(w * SCALE), margin = Math.round((w - size) / 2), ratio = w / size;
-for (let y = 0; y < size; y++) {
-  for (let x = 0; x < size; x++) {
-    // media de caixa (area) sobre o bloco de origem; alfa pre-multiplicado
+
+function render(src, size, scale, bg) {
+  const out = Buffer.alloc(size * size * 4);
+  if (bg) for (let i = 0; i < size * size; i++) out.set(bg, i * 4);
+  const inner = Math.round(size * scale), margin = Math.round((size - inner) / 2), ratio = src.w / inner;
+  if (ratio < 1) throw new Error('upscale recusado');
+  for (let y = 0; y < inner; y++) for (let x = 0; x < inner; x++) {
     const x0 = Math.floor(x * ratio), x1 = Math.max(x0 + 1, Math.floor((x + 1) * ratio));
     const y0 = Math.floor(y * ratio), y1 = Math.max(y0 + 1, Math.floor((y + 1) * ratio));
     let r = 0, g = 0, b = 0, a = 0, n = 0;
     for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) {
-      const o = (yy * w + xx) * 4, al = px[o + 3];
-      r += px[o] * al; g += px[o + 1] * al; b += px[o + 2] * al; a += al; n++;
+      const o = (yy * src.w + xx) * 4, al = src.px[o + 3];
+      r += src.px[o] * al; g += src.px[o + 1] * al; b += src.px[o + 2] * al; a += al; n++;
     }
+    const o = ((y + margin) * size + x + margin) * 4;
     if (!a) continue;
-    const al = a / n / 255, o = ((y + margin) * w + x + margin) * 4;
-    out[o] = Math.round(r / a * al + BG[0] * (1 - al));
-    out[o + 1] = Math.round(g / a * al + BG[1] * (1 - al));
-    out[o + 2] = Math.round(b / a * al + BG[2] * (1 - al));
-    out[o + 3] = 255;
+    const al = a / n / 255;
+    if (bg) {
+      out[o] = Math.round(r / a * al + bg[0] * (1 - al)); out[o + 1] = Math.round(g / a * al + bg[1] * (1 - al));
+      out[o + 2] = Math.round(b / a * al + bg[2] * (1 - al)); out[o + 3] = 255;
+    } else {
+      out[o] = Math.round(r / a); out[o + 1] = Math.round(g / a); out[o + 2] = Math.round(b / a); out[o + 3] = Math.round(al * 255);
+    }
   }
+  return encode(size, size, out);
 }
-fs.writeFileSync(OUT, encode(w, h, out));
-console.log('gerado', OUT, `${w}x${h}`);
+const src = decode(fs.readFileSync(SRC));
+if (src.w !== src.h) throw new Error('fonte precisa ser quadrada');
+const jobs = [
+  ['icon-512.png', 512, 1, null], ['icon-192.png', 192, 1, null],
+  ['icon-maskable-512.png', 512, 0.82, BG], ['icon-maskable-192.png', 192, 0.82, BG], ['apple-touch-icon.png', 180, 0.86, BG],
+];
+for (const [name, size, scale, bg] of jobs) { fs.writeFileSync(path.join(dir, name), render(src, size, scale, bg)); console.log('gerado', name, size + 'x' + size); }
