@@ -227,3 +227,5 @@ Rotas conferidas em 2026-12-11: `server.ts:985-1168` e `renave-dealer-panel.ts:8
 - 2026-12-11: conferencia do revisor (H1-conferencia-revisor.md): NAO APTO -> correcoes aplicadas na secao 5-bis do adendo 01 (B1, B2, B3, I1-I5 e cosmeticos). H1 liberada para o executor.
 
 - 2026-12-11: H1 consolidada (commit 7379d8d, 503/503, tsc 0/0). Direcao aprovou D-65r, D-66r, D-70r, D-82, D-83, D-84, D-86 e D-87 conforme recomendacao (a) ("aprovo todas, pode seguir"). Liberada a H2. Nao publicar o bloco A sem: H2 auditada pelo revisor sem critico, H0-bis, UF configurada (B-V6-04) e "pode".
+
+- 2026-12-11: H2 consolidada (commit 0cd307c, 529/529). Auditoria do revisor sem critico; I-1, I-2 e I-3 a corrigir antes de publicar o bloco A (ver RETOMADA-v6-2026-12-11.md).
