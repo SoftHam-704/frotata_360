@@ -666,7 +666,8 @@ export function ControlTower({
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {toastBanner.openId && toastBanner.tone !== 'error' && (
+              {/* D-49: tela do motorista simulada so em desenvolvimento; em producao o motorista usa o link /m/:token */}
+              {import.meta.env.DEV && toastBanner.openId && toastBanner.tone !== 'error' && (
                 <Button
                   variant="primary"
                   size="sm"
@@ -1440,15 +1441,17 @@ export function ControlTower({
                             className="flex flex-wrap items-center gap-1.5"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-[11px]"
-                              onClick={() => onOpenDriverFlow(item.id)}
-                            >
-                              <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                              Abrir Zero-App
-                            </Button>
+                            {import.meta.env.DEV && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-[11px]"
+                                onClick={() => onOpenDriverFlow(item.id)}
+                              >
+                                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                                Abrir Zero-App
+                              </Button>
+                            )}
                             {!isResolved && (
                               <Button
                                 variant={item.status === 'pending_driver' ? 'primary' : 'secondary'}

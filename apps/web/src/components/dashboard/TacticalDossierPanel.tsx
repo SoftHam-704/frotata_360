@@ -376,10 +376,12 @@ export function TacticalDossierPanel({
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => onOpenDriverFlow(item.id)}>
-              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-              Abrir Zero-App
-            </Button>
+            {import.meta.env.DEV && (
+              <Button variant="outline" size="sm" onClick={() => onOpenDriverFlow(item.id)}>
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                Abrir Zero-App
+              </Button>
+            )}
             {!isConfirmed && (
               <Button
                 variant="primary"
