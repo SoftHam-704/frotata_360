@@ -681,3 +681,19 @@ Estourou: para ao fim do passo em curso, relatório, nenhuma publicação de mei
 - Se a D-37 será um arquivo numerado de migration ou um script à parte. A D-90 cobre os dois casos.
 - O conteúdo do estudo de auditoria do Supervisor fora deste repositório (`IRIS Global/estudos/frotas360-auditoria-2026-12-10/README.md`).
 - Os números de linha do `request_payload` e do gatilho da 011 citados para o desenho da 016 foram lidos; o comportamento do gatilho de retrato sob RLS só será provado no ensaio (R-160).
+
+---
+
+## 5-bis. Correções da conferência do revisor (2026-12-11) — VALEM SOBRE A §5 E O C8
+
+Origem: `outputs/fases/H1-conferencia-revisor.md` (NÃO APTO → APTO com estas correções). Onde divergirem da §5 ou do C8 da §9, vale esta seção.
+
+1. **(B1) "Pode tocar" ampliado:** além da lista da §5, `apps/web/src/components/garage/ActionCockpit.tsx` (só os textos C5, `:813-821`), `apps/web/src/components/garage/GaragePanelContainer.tsx` (só `:206-217` e `:244`) e `apps/web/src/App.tsx` (só a ligação `onNavigate`/`openViewTab` de `dealer-sale` que leva o id do veículo, `:1394-1425`). Manter o literal `onNavigate('dealer-sale')` no container; se não for possível, ajustar só `fase40-painel-garagem-google.test.mjs:39` para o literal novo, registrando no `H1.md`. Se o item 11 se mostrar maior que isso, o executor o tira da H1 (vai para a H2) e registra.
+2. **(B2) C8 substituído:** no início da fase gravar `git status --porcelain` em `project-war-game/outputs/fases/H1-baseline-status.txt`. No fim, todo caminho de `git status --porcelain` e de `git diff --name-only` que não estiver na linha de base deve pertencer a "Pode tocar" ∪ {`project-war-game/outputs/fases/H1.md`, `project-war-game/outputs/fases/H1-baseline-status.txt`}. Nunca `git add` de arquivo da linha de base (recados, `frota360.conf.txt`, `logotipo/`).
+3. **(B3) Regra de fixture ampliada:** documento de pessoa com DV inválido em fixture pode ser trocado por um de DV válido sem mudar o que o teste afirma (ex.: `12345678901` → `12345678909` em `fase16-renave-dealer-bloco1.test.mjs:83`). Lista conhecida acrescida de `fase16:83,105-119`, `fase29-012-capital-parado-e-ativo-generico.test.mjs:34-37` e `fase37:146-186`.
+4. **(I1) Compra vazia:** a tela **omite** `purchaseValueCents` do corpo quando o campo está vazio (sem dado); o tipo em `apiClient.ts` passa a opcional; o servidor trata ausente como "sem dado" (como hoje) e **`0` explícito → 422**. A D-82 só muda isso depois.
+5. **(I2) CNPJ alfanumérico na tela:** item 13(d) passa a cobrir `GaragePeopleCrud.tsx:54,129-135,149,160`; o teste `pessoas-dv` ganha checagem estática: `GaragePeopleCrud.tsx` não aplica `replace(/\D/g` ao `document`.
+6. **(I3) Guarda de `'PE'`:** o teste proíbe o literal `'PE'` em qualquer contexto no escopo; escopo inclui `server.ts:740-880` além do bloco da garagem; telas: acrescentar `GarageStockCrud.tsx:373`, `GaragePeopleCrud.tsx:59,64` e `GarageStockCrud.tsx:104`.
+7. **(I4) Cofre:** `renave-dealer-pg.ts:496-497` → "Certificado ativo no cofre de certificados" / "Envie o arquivo .pfx/.p12 válido no cofre de certificados".
+8. **(I5) Taxa da UF:** ≤ 2.147.483.647 centavos (coluna INTEGER, `009:153-155`); acima → 422; teste `servidor-dinheiro` ganha o caso "30.000.000,00 numa taxa → 422".
+9. **Cosméticos acatados:** incluir "detectavel no SPED" (sem acento) na lista proibida; prefixos `SIM-APT-` (`:866`, `:1579`) e `SIM-EST-` (`:959`, `:1622`); item 12 mapeia o 23505 pelo nome da restrição (chassi → mensagem do chassi; `idempotency_key` → "operação já registrada") e **sem** mensagem de documento (pessoa é upsert); teste de recompra também no pool simulado do PG com `allowRepurchase: false`; "informado: sim/não" na ficha (`GarageStockCrud.tsx:498-549`), não no formulário de criação; incluir `GarageOperationsViews.tsx:680` e `:824` (coluna/cabeçalho "Protocolo") nos textos D-80; o `H1.md` registra qual ramo do 5b foi executado e os desvios.

@@ -223,3 +223,5 @@ Rotas conferidas em 2026-12-11: `server.ts:985-1168` e `renave-dealer-panel.ts:8
 | 2026-12-11 | Adendo 01: D-82 a D-91 (pendentes); 9 D-\* pendentes revisadas; D-77 coberta pela D-64; H1 reescrita (sem D-\* pendente); fases novas H0-bis, H3-M e HF-bis; migration 016 da fila antes da H3; ciclos, preparação e venda passam a 017, 018 e 019; R-151 a R-162; gates refeitos | Auditoria do `revisor` (30 achados, H2 e H3 bloqueadas), H0 executada e HF concluída com P1–P7 aprovadas (a) |
 
 - 2026-12-11: Aprovo o adendo 01 do v6 como plano da H1. Nao implemente alem da H1. (direcao, "pode seguir"). Liberada a conferencia curta do revisor; a H1 comeca apos o APTO.
+
+- 2026-12-11: conferencia do revisor (H1-conferencia-revisor.md): NAO APTO -> correcoes aplicadas na secao 5-bis do adendo 01 (B1, B2, B3, I1-I5 e cosmeticos). H1 liberada para o executor.
