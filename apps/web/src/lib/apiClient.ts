@@ -29,8 +29,20 @@ const API_BASE_URL =
   (typeof VITE_ENV?.VITE_API_BASE_URL === 'string' && VITE_ENV.VITE_API_BASE_URL) ||
   (VITE_ENV?.PROD ? '' : 'http://127.0.0.1:4000');
 
+/**
+ * A5: toda chamada ao servidor leva a versao do app (X-Frotas-App-Version). A API recusa (409) gravacao de multas vinda de
+ * uma aba antiga, sem o cabecalho e sem as chaves do contrato novo. Fora do build do Vite (testes em Node) vale 'dev'.
+ */
+const APP_VERSION_HEADER_VALUE = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
+
+function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  headers.set('X-Frotas-App-Version', APP_VERSION_HEADER_VALUE);
+  return fetch(input, { ...init, headers });
+}
+
 export async function fetchApiHealth(): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE_URL}/health`);
+  const res = await apiFetch(`${API_BASE_URL}/health`);
   if (!res.ok) {
     throw new Error(`Healthcheck falhou (${res.status})`);
   }
@@ -48,7 +60,7 @@ export async function askIrisPhaseAApi(
     headers.Authorization = `Bearer ${authToken}`;
   }
 
-  const res = await fetch(`${API_BASE_URL}/api/v1/iris/ask`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/iris/ask`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ question }),
@@ -62,7 +74,7 @@ export async function askIrisPhaseAApi(
 }
 
 export async function fetchRankingsApi(authToken: string): Promise<Record<string, unknown>> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/reports/rankings`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/reports/rankings`, {
     headers: { Authorization: `Bearer ${authToken}` },
   });
   if (!res.ok) {
@@ -187,7 +199,7 @@ export async function previewNicheChangeApi(
   authToken: string,
   payload: { activeNiches: MarketNicheId[]; primaryNiche?: MarketNicheId },
 ): Promise<NicheSwitchPreviewApi> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/settings/company/preview-niche-change`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/settings/company/preview-niche-change`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
     body: JSON.stringify(payload),
@@ -230,7 +242,7 @@ export interface CurrentUserResponse {
 export async function fetchCompanySettingsApi(
   authToken: string,
 ): Promise<CompanySettingsApiRecord> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/settings/company`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/settings/company`, {
     headers: { Authorization: `Bearer ${authToken}` },
   });
   const data = (await res.json().catch(() => ({}))) as CompanySettingsApiRecord & {
@@ -246,7 +258,7 @@ export async function updateCompanySettingsApi(
   authToken: string,
   payload: UpdateCompanySettingsPayload,
 ): Promise<CompanySettingsApiRecord> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/settings/company`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/settings/company`, {
     method: 'PUT',
     headers: {
       'Content-Type': 'application/json',
@@ -264,7 +276,7 @@ export async function updateCompanySettingsApi(
 }
 
 export async function fetchCurrentUserApi(authToken: string): Promise<CurrentUserResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/auth/me`, {
     headers: { Authorization: `Bearer ${authToken}` },
   });
   if (!res.ok) {
@@ -281,7 +293,7 @@ export async function loginByCnpjAndNameApi(params: {
   sobrenome: string;
   senha: string;
 }): Promise<LoginByNameResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),
@@ -484,7 +496,7 @@ async function authedJson<T>(
   authToken: string,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await apiFetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -562,7 +574,12 @@ export function createFineApi(
 ) {
   return authedJson<{ id: string }>('/api/v1/fines', authToken, {
     method: 'POST',
-    body: JSON.stringify(payload),
+    // contrato novo (A5): admiteIndicacao e notificationDate sempre presentes (null = sem dado); JSON.stringify descarta undefined
+    body: JSON.stringify({
+      ...payload,
+      admiteIndicacao: payload.admiteIndicacao ?? null,
+      notificationDate: payload.notificationDate ?? null,
+    }),
   });
 }
 
@@ -694,8 +711,22 @@ export function updateFineApi(
 ) {
   return authedJson<{ id: string }>(`/api/v1/fines/${encodeURIComponent(fineId)}`, authToken, {
     method: 'PUT',
-    body: JSON.stringify(payload),
+    // contrato novo (A5): chaves sempre presentes; os demais campos ausentes = o servidor preserva o gravado
+    body: JSON.stringify({
+      ...payload,
+      admiteIndicacao: payload.admiteIndicacao ?? null,
+      notificationDate: payload.notificationDate ?? null,
+    }),
   });
+}
+
+/** B3: cancelar auto (multa com indicacao ou economia registrada nao e excluida); motivo obrigatorio. */
+export function cancelFineApi(authToken: string, fineId: string, reason: string) {
+  return authedJson<{ id: string; status: string; reason: string }>(
+    `/api/v1/fines/${encodeURIComponent(fineId)}/cancel`,
+    authToken,
+    { method: 'POST', body: JSON.stringify({ reason }) },
+  );
 }
 
 export function deleteFineApi(authToken: string, fineId: string) {
@@ -1037,7 +1068,7 @@ export interface PublicNominationDecisionResponse {
 }
 
 export async function fetchPublicNominationApi(token: string): Promise<PublicNominationPreview> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/public/m/${encodeURIComponent(token)}`);
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/public/m/${encodeURIComponent(token)}`);
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(errBody.error || `Link indisponível (${res.status}).`);
@@ -1053,7 +1084,7 @@ export async function decidePublicNominationApi(
     contestReason?: string;
   },
 ): Promise<PublicNominationDecisionResponse> {
-  const res = await fetch(`${API_BASE_URL}/api/v1/public/m/${encodeURIComponent(token)}/decide`, {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/public/m/${encodeURIComponent(token)}/decide`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1513,7 +1544,7 @@ async function renaveDealerRequest<T>(
   path: string,
   init?: RequestInit,
 ): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await apiFetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
@@ -2009,7 +2040,7 @@ export interface FiscalReconciliationApi {
 }
 
 async function fiscalRequest<T>(authToken: string, path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await apiFetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
       'Content-Type': 'application/json',

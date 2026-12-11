@@ -8,6 +8,7 @@ import {
 import {
   UF_LIST,
   VehicleRecord,
+  civilDayOfIsoSP,
   computeDateValidityStatus,
 } from '../../../data/crudSeedData';
 import type { ControlTowerVehicle } from '../../../lib/apiClient';
@@ -121,7 +122,7 @@ export function VehiclesCrud({
 }: VehiclesCrudProps) {
   const records: VehicleRecord[] = useMemo(() => {
     return vehicles.map((v) => {
-      const crlvIso = v.crlvExpiresAt ? v.crlvExpiresAt.slice(0, 10) : '';
+      const crlvIso = civilDayOfIsoSP(v.crlvExpiresAt);
       const validity = computeDateValidityStatus(crlvIso);
       return {
         id: v.id,
@@ -232,7 +233,8 @@ export function VehiclesCrud({
     if (!draft.uf) {
       nextErrors.uf = 'Selecione a UF de registro.';
     }
-    if (!draft.crlvValidUntil) {
+    // A4: na edicao a validade em branco = manter o que esta gravado (nunca inventar nem apagar); na criacao e obrigatoria
+    if (!editingId && !draft.crlvValidUntil) {
       nextErrors.crlvValidUntil = 'Informe a validade do CRLV-e.';
     }
     setErrors(nextErrors);
@@ -249,7 +251,7 @@ export function VehiclesCrud({
           renavam: draft.renavam.trim(),
           uf: draft.uf,
           modelName: draft.model.trim(),
-          crlvExpiresAt: draft.crlvValidUntil,
+          ...(draft.crlvValidUntil ? { crlvExpiresAt: draft.crlvValidUntil } : {}),
           hasActiveGravame: draft.hasGravame,
           status: draft.active ? 'ACTIVE' : 'INACTIVE',
         });
@@ -518,7 +520,7 @@ export function VehiclesCrud({
             <CrudField
               label="Validade CRLV-e"
               htmlFor="veh-crlv"
-              required
+              required={!editingId}
               error={errors.crlvValidUntil}
             >
               <CrudInput

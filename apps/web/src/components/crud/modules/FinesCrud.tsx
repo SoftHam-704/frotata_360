@@ -28,6 +28,8 @@ import {
 } from '../CrudTwoTabShell';
 import { MercosulPlate } from '../MercosulPlate';
 import { StatusPill, StatusPillTone } from '../StatusPill';
+// B7: dinheiro so pelas funcoes do dominio (centavos inteiros); a tela nao multiplica por 2 nem por 0,6
+import { nicExposureCents, sneAmountToPayCents } from '../../../../../../packages/shared-domain/src/fine-rules.ts';
 
 const ORGANS = ['PRF', 'DER-SP', 'DNIT', 'CET-SP', 'ARTESP', 'DETRAN-MS', 'DETRAN-MG', 'DETRAN-PR'];
 
@@ -40,6 +42,11 @@ const FLOW_STATUSES: FineFlowStatus[] = [
 
 type TriState = 'sim' | 'nao' | 'nao_sei';
 type DeadlineMode = 'none' | 'informado' | 'notificacao';
+type SneDeadlineMode = 'none' | 'informado';
+
+/** Reais (float do formulario) -> centavos inteiros; o calculo em si e do dominio. */
+const toCents = (reais: number): number => Math.round(reais * 100);
+const sneToPayReais = (reais: number): number => sneAmountToPayCents(toCents(reais)) / 100;
 
 interface FineDraft {
   id: string;
@@ -59,6 +66,9 @@ interface FineDraft {
   deadlineMode: DeadlineMode;
   nicDeadline: string;
   notificationDate: string;
+  /** M6: prazo SNE com origem (so "informado" ou sem prazo); o servidor nao calcula prazo SNE. */
+  sneDeadlineMode: SneDeadlineMode;
+  sneDeadline: string;
   admiteIndicacao: TriState;
   indicatedDriver: string;
   status: FineFlowStatus;
@@ -75,6 +85,7 @@ interface FineRow extends Omit<FineRecord, 'nicDaysLeft' | 'sneEligible'> {
   admiteIndicacao: boolean | null;
   notificationDate: string;
   infractionDateIso: string;
+  sneDeadline: string;
 }
 
 const SP_TZ = 'America/Sao_Paulo';
@@ -142,6 +153,8 @@ function getStatusTone(status: FineFlowStatus): StatusPillTone {
       return 'accent';
     case 'Em Contestação':
       return 'critical';
+    case 'Cancelada':
+      return 'neutral';
     default:
       return 'warning';
   }
@@ -164,6 +177,8 @@ function createEmptyFineDraft(): FineDraft {
     deadlineMode: 'none',
     nicDeadline: '',
     notificationDate: '',
+    sneDeadlineMode: 'none',
+    sneDeadline: '',
     admiteIndicacao: 'nao_sei',
     indicatedDriver: '',
     status: 'Aguardando Condutor',
@@ -184,10 +199,20 @@ function toDraft(record: FineRow): FineDraft {
     location: record.location,
     originalValue: record.originalValue.toFixed(2),
     sneEligible: boolToTri(record.sneEligible),
-    // prazo existente = informado (a origem LEGADO/NOTIFICACAO so muda se o gestor mexer no campo)
-    deadlineMode: record.nicDeadline ? 'informado' : record.notificationDate ? 'notificacao' : 'none',
-    nicDeadline: record.nicDeadline,
+    // B8: prazo vindo da notificacao abre no modo "notificacao" (mexer na data recalcula o prazo); prazo existente de outra
+    // origem = informado (a origem LEGADO so muda se o gestor mexer no campo)
+    deadlineMode:
+      record.deadlineSource === 'NOTIFICACAO' && record.notificationDate
+        ? 'notificacao'
+        : record.nicDeadline
+          ? 'informado'
+          : record.notificationDate
+            ? 'notificacao'
+            : 'none',
+    nicDeadline: record.deadlineSource === 'NOTIFICACAO' ? '' : record.nicDeadline,
     notificationDate: record.notificationDate,
+    sneDeadlineMode: record.sneDeadline ? 'informado' : 'none',
+    sneDeadline: record.sneDeadline,
     admiteIndicacao: boolToTri(record.admiteIndicacao),
     indicatedDriver: record.indicatedDriver,
     status: record.status,
@@ -209,6 +234,7 @@ export interface FinesCrudProps {
     infractionDateIso?: string;
     notificationDate?: string | null;
     driverIdDeadlineIso?: string | null;
+    sneDeadlineIso?: string | null;
     sneEligible?: boolean | null;
     admiteIndicacao?: boolean | null;
   }) => Promise<void>;
@@ -224,6 +250,7 @@ export interface FinesCrudProps {
       infractionDateIso?: string;
       notificationDate?: string | null;
       driverIdDeadlineIso?: string | null;
+      sneDeadlineIso?: string | null;
       sneEligible?: boolean | null;
       admiteIndicacao?: boolean | null;
       driverId?: string | null;
@@ -231,12 +258,15 @@ export interface FinesCrudProps {
     },
   ) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  /** B3: cancelar auto (multa com indicacao ou economia registrada nao e excluida). Motivo obrigatorio. */
+  onCancel?: (id: string, reason: string) => Promise<void>;
 }
 
 function mapUiStatusToFineFlow(status: InfractionItem['status']): FineFlowStatus {
   if (status === 'driver_confirmed') return 'Indicação Confirmada';
   if (status === 'link_sent') return 'Link Enviado';
   if (status === 'contested') return 'Em Contestação';
+  if (status === 'cancelled') return 'Cancelada';
   return 'Aguardando Condutor';
 }
 
@@ -252,6 +282,7 @@ export function FinesCrud({
   onCreate,
   onUpdate,
   onDelete,
+  onCancel,
 }: FinesCrudProps) {
   const records: FineRow[] = useMemo(() => {
     return infractions.map((inf) => {
@@ -279,6 +310,7 @@ export function FinesCrud({
         admiteIndicacao: inf.admiteIndicacao ?? null,
         notificationDate: inf.notificationDate ?? '',
         infractionDateIso: inf.infractionDateIso ?? '',
+        sneDeadline: inf.sneDeadline?.at && inf.sneDeadline.source ? civilDayOf(inf.sneDeadline.at) : '',
         indicatedDriver: inf.semCondutor ? '' : inf.driverName,
         status: mapUiStatusToFineFlow(inf.status),
         createdAt: inf.dateTime,
@@ -291,6 +323,9 @@ export function FinesCrud({
   const [draft, setDraft] = useState<FineDraft>(() =>
     createEmptyFineDraft(),
   );
+  /** Foto do formulario ao abrir a edicao: so o que o gestor MUDOU vai no PUT (editar nao regride status nem apaga condutor). */
+  const [initialDraft, setInitialDraft] = useState<FineDraft | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<CrudToast | null>(null);
 
@@ -331,14 +366,14 @@ export function FinesCrud({
   }, [draft.originalValue]);
 
   const sneKnownEligible = draft.sneEligible === 'sim';
-  const sneFinalValue = sneKnownEligible ? parsedBaseValue * 0.6 : parsedBaseValue;
-  const sneSavingsValue = sneKnownEligible ? parsedBaseValue * 0.4 : 0;
+  const sneFinalValue = sneKnownEligible ? sneToPayReais(parsedBaseValue) : parsedBaseValue;
+  const sneSavingsValue = sneKnownEligible ? parsedBaseValue - sneToPayReais(parsedBaseValue) : 0;
   const draftNicDaysLeft =
     draft.deadlineMode === 'informado' && draft.nicDeadline ? daysLeftFromToday(draft.nicDeadline) : null;
   const draftHoursLeft =
     draft.deadlineMode === 'informado' && draft.nicDeadline ? hoursUntilEndOfDaySP(draft.nicDeadline) : null;
 
-  const openRows = records.filter((r) => r.status !== 'Indicação Confirmada');
+  const openRows = records.filter((r) => r.status !== 'Indicação Confirmada' && r.status !== 'Cancelada');
   // urgente = prazo de fonte a 72 h ou menos; vencido, desconhecido e a confirmar sao contados a parte
   const urgentCount = openRows.filter((r) => r.deadlineState === 'URGENTE').length;
   const expiredCount = openRows.filter((r) => r.deadlineState === 'VENCIDO').length;
@@ -353,15 +388,39 @@ export function FinesCrud({
   const handleCreateNew = () => {
     setEditingId(null);
     setDraft(createEmptyFineDraft());
+    setInitialDraft(null);
+    setCancelReason('');
     setErrors({});
     setActiveTab('form');
   };
 
   const handleEditRow = (row: FineRow) => {
+    const d = toDraft(row);
     setEditingId(row.id);
-    setDraft(toDraft(row));
+    setDraft(d);
+    setInitialDraft(d);
+    setCancelReason('');
     setErrors({});
     setActiveTab('form');
+  };
+
+  const handleCancelFine = async () => {
+    if (!editingId || !onCancel) return;
+    const reason = cancelReason.trim();
+    if (reason.length < 3) {
+      setErrors((e) => ({ ...e, cancelReason: 'Informe o motivo do cancelamento (mínimo 3 caracteres).' }));
+      return;
+    }
+    try {
+      await onCancel(editingId, reason);
+      showToast('regular', `Auto ${draft.aitNumber} cancelado. Continua no histórico, fora do risco e da fila.`);
+      setCancelReason('');
+      setEditingId(null);
+      setInitialDraft(null);
+      setActiveTab('list');
+    } catch (err) {
+      showToast('critical', err instanceof Error ? err.message : 'Erro ao cancelar o auto.');
+    }
   };
 
   const handleDeleteRow = async (row: FineRow) => {
@@ -390,6 +449,9 @@ export function FinesCrud({
     }
     if (draft.deadlineMode === 'informado' && !draft.nicDeadline) {
       nextErrors.nicDeadline = 'Informe o prazo da NA ou escolha outra origem do prazo.';
+    }
+    if (draft.sneDeadlineMode === 'informado' && !draft.sneDeadline) {
+      nextErrors.sneDeadline = 'Informe o prazo SNE ou escolha "sem prazo".';
     }
     if (draft.deadlineMode === 'notificacao' && !draft.notificationDate) {
       nextErrors.notificationDate = 'Informe a data da notificação ou escolha outra origem do prazo.';
@@ -424,6 +486,20 @@ export function FinesCrud({
       notificationDate: draft.deadlineMode === 'none' ? null : draft.notificationDate || null,
       driverIdDeadlineIso: draft.deadlineMode === 'informado' ? draft.nicDeadline : null,
     };
+    // M6: prazo SNE com origem "informado". Edicao: so manda se o gestor mexeu (preserva valor e origem); limpar = null explicito.
+    const sneValue = draft.sneDeadlineMode === 'informado' ? draft.sneDeadline : null;
+    const sneInitial = initialDraft?.sneDeadlineMode === 'informado' ? initialDraft.sneDeadline : null;
+    const sneDeadlineField: { sneDeadlineIso?: string | null } = editingId
+      ? sneValue === sneInitial
+        ? {}
+        : { sneDeadlineIso: sneValue }
+      : sneValue
+        ? { sneDeadlineIso: sneValue }
+        : {};
+    // Edicao: condutor e status so vao quando o gestor os mudou (a tela mostra tambem a SUGESTAO do servidor, que nao
+    // pode ser gravada como indicacao por um simples salvar; e o status nao regride sozinho)
+    const driverChanged = !initialDraft || draft.indicatedDriver.trim() !== initialDraft.indicatedDriver.trim();
+    const statusChanged = !initialDraft || draft.status !== initialDraft.status;
 
     try {
       if (editingId) {
@@ -438,8 +514,9 @@ export function FinesCrud({
           sneEligible: triToBool(draft.sneEligible),
           admiteIndicacao: triToBool(draft.admiteIndicacao),
           ...deadlineFields,
-          driverId: matchedDriver?.id ?? null,
-          status: mapFineFlowToDbStatus(draft.status),
+          ...sneDeadlineField,
+          ...(driverChanged ? { driverId: matchedDriver?.id ?? null } : {}),
+          ...(statusChanged && draft.status !== 'Cancelada' ? { status: mapFineFlowToDbStatus(draft.status) } : {}),
         });
         showToast('regular', `Auto ${draft.aitNumber.trim().toUpperCase()} atualizado no SaveInCloud.`);
         setActiveTab('list');
@@ -456,6 +533,7 @@ export function FinesCrud({
           sneEligible: triToBool(draft.sneEligible),
           admiteIndicacao: triToBool(draft.admiteIndicacao),
           ...deadlineFields,
+          ...sneDeadlineField,
           driverId: matchedDriver?.id ?? null,
         });
         if (mode === 'save-and-new') {
@@ -552,17 +630,17 @@ export function FinesCrud({
         width: 122,
         minWidth: 104,
         align: 'right',
-        sortValue: (r) => (r.sneEligible === true ? r.originalValue * 0.6 : r.originalValue),
+        sortValue: (r) => (r.sneEligible === true ? sneToPayReais(r.originalValue) : r.originalValue),
         exportValue: (r) =>
           r.sneEligible === true
-            ? (r.originalValue * 0.6).toFixed(2)
+            ? sneToPayReais(r.originalValue).toFixed(2)
             : r.sneEligible === false
             ? 'Não elegível'
             : 'Sem dado',
         render: (r) =>
           r.sneEligible === true ? (
             <span className="font-data font-bold text-[var(--status-regular)]">
-              {formatBRL(r.originalValue * 0.6)}
+              {formatBRL(sneToPayReais(r.originalValue))}
             </span>
           ) : (
             <span className="font-data text-[11px] text-[var(--text-muted)]">
@@ -825,6 +903,39 @@ export function FinesCrud({
               </CrudSelect>
             </CrudField>
 
+            <CrudField
+              label="Prazo do desconto SNE"
+              htmlFor="fine-sne-mode"
+              hint="Informe o vencimento com desconto da NA. Sem prazo informado, o desconto não é creditado."
+            >
+              <CrudSelect
+                id="fine-sne-mode"
+                value={draft.sneDeadlineMode}
+                onChange={(e) => setDraft((d) => ({ ...d, sneDeadlineMode: e.target.value as SneDeadlineMode }))}
+              >
+                <option value="none">Sem prazo (desconhecido)</option>
+                <option value="informado">Prazo informado na NA</option>
+              </CrudSelect>
+            </CrudField>
+
+            {draft.sneDeadlineMode === 'informado' && (
+              <CrudField
+                label="Vencimento SNE (data da NA)"
+                htmlFor="fine-sne-deadline"
+                required
+                error={errors.sneDeadline}
+              >
+                <CrudInput
+                  id="fine-sne-deadline"
+                  type="date"
+                  mono
+                  value={draft.sneDeadline}
+                  onChange={(e) => setDraft((d) => ({ ...d, sneDeadline: e.target.value }))}
+                  hasError={Boolean(errors.sneDeadline)}
+                />
+              </CrudField>
+            )}
+
             {/* Real-time SNE 40% calculation readout */}
             <div className="sm:col-span-2 grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-[var(--bg-surface-elevated)] border border-[var(--border-subtle)]">
               <div>
@@ -968,6 +1079,7 @@ export function FinesCrud({
             <CrudField label="Status Fluxo Zero-App" htmlFor="fine-status" required>
               <CrudSelect
                 id="fine-status"
+                disabled={draft.status === 'Cancelada'}
                 value={draft.status}
                 onChange={(e) =>
                   setDraft((d) => ({
@@ -976,6 +1088,7 @@ export function FinesCrud({
                   }))
                 }
               >
+                {draft.status === 'Cancelada' && <option value="Cancelada">Cancelada</option>}
                 {FLOW_STATUSES.map((status) => (
                   <option key={status} value={status}>
                     {status}
@@ -995,7 +1108,7 @@ export function FinesCrud({
                     Sem indicação até o prazo legal, o CNPJ sofre multa NIC de 2× a multa originária
                     (Art. 257 §8º CTB), estimada em{' '}
                     <strong className="font-data text-[var(--text-primary)]">
-                      {formatBRL(parsedBaseValue * 2)}
+                      {formatBRL(nicExposureCents(toCents(parsedBaseValue)) / 100)}
                     </strong>
                     , além da multa originária.
                   </>
@@ -1055,6 +1168,40 @@ export function FinesCrud({
               />
             </CrudField>
           </CrudFormSection>
+
+          {/* B3: cancelar auto (so na edicao; multa com trilha nao e excluida) */}
+          {editingId && onCancel && draft.status !== 'Cancelada' && (
+            <CrudFormSection
+              title="Cancelar auto"
+              icon={<ShieldAlert className="w-3.5 h-3.5" />}
+              fullWidth
+            >
+              <CrudField
+                label="Motivo do cancelamento"
+                htmlFor="fine-cancel-reason"
+                span={2}
+                error={errors.cancelReason}
+                hint="O auto sai do risco e da fila, mas continua no histórico com este motivo e fica registrado na auditoria."
+              >
+                <CrudInput
+                  id="fine-cancel-reason"
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Ex.: auto cancelado pelo órgão autuador (protocolo ...)"
+                  hasError={Boolean(errors.cancelReason)}
+                />
+              </CrudField>
+              <div className="sm:col-span-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCancelFine()}
+                  className="h-9 px-4 rounded-lg border border-[var(--status-critical-border)] text-[var(--status-critical)] text-xs font-bold cursor-pointer hover:bg-[var(--status-critical-bg)] transition-colors"
+                >
+                  Cancelar auto
+                </button>
+              </div>
+            </CrudFormSection>
+          )}
         </>
       }
     />

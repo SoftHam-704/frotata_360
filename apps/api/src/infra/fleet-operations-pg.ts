@@ -4,7 +4,7 @@ import {
   sneAmountToPayCents,
 } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
-import { toDeadline } from './control-tower-domain.ts';
+import { effectiveSneEligible, toDeadline } from './control-tower-domain.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 
 export type AssignmentSource = 'LOCAL' | 'TYRESCONTROL' | 'MEUDFE';
@@ -245,9 +245,20 @@ export async function settleFinePg(
   }
 
   const nowMs = input.nowMs ?? Date.now();
-  const paidAtIso = input.paidAtIso
-    ? new Date(input.paidAtIso).toISOString()
-    : new Date(nowMs).toISOString();
+  // M6 (regra): sem paidAtIso o pagamento e "registrado agora" e vale o INSTANTE DO SERVIDOR (tambem para o credito do SNE).
+  // paidAtIso informado pelo cliente so e aceito se for uma data valida, nao futura (> agora do servidor) e nao anterior
+  // a data da infracao; o instante em que o servidor registrou fica no evento WORM (registeredAtIso).
+  let paidAtIso = new Date(nowMs).toISOString();
+  if (input.paidAtIso !== undefined && input.paidAtIso !== null && input.paidAtIso !== '') {
+    const informedMs = Date.parse(input.paidAtIso);
+    if (!Number.isFinite(informedMs)) {
+      throw new Error('Data de pagamento invalida.');
+    }
+    if (informedMs > nowMs) {
+      throw new Error('Data de pagamento invalida: nao pode ser futura.');
+    }
+    paidAtIso = new Date(informedMs).toISOString();
+  }
 
   return withTenantContext(pool, empresaId, async (client) => {
     const res = await client.query<{
@@ -256,11 +267,14 @@ export async function settleFinePg(
       ait_number: string;
       original_amount_cents: string | number;
       sne_eligible: boolean | null;
+      sne_eligible_source: string | null;
       sne_deadline: string | null;
       sne_deadline_source: string | null;
+      infraction_date: string;
       status: string;
     }>(
-      `SELECT id, plate, ait_number, original_amount_cents, sne_eligible, sne_deadline, sne_deadline_source, status
+      `SELECT id, plate, ait_number, original_amount_cents, sne_eligible, sne_eligible_source, sne_deadline, sne_deadline_source,
+              infraction_date, status
          FROM frotas.traffic_fines
         WHERE id = $1
         LIMIT 1`,
@@ -272,6 +286,10 @@ export async function settleFinePg(
     }
     if (fine.status === 'PAID_SNE' || fine.status === 'PAID_FULL' || fine.status === 'CANCELLED') {
       throw new Error(`Multa ja foi liquidada ou cancelada (${fine.status}).`);
+    }
+
+    if (Date.parse(paidAtIso) < new Date(fine.infraction_date).getTime()) {
+      throw new Error('Data de pagamento invalida: anterior a data da infracao.');
     }
 
     const originalCents = Number(fine.original_amount_cents ?? 0);
@@ -291,7 +309,7 @@ export async function settleFinePg(
     if (input.mode === 'PAID_SNE') {
       const credit = evaluateSneCredit({
         originalCents,
-        sneEligible: fine.sne_eligible,
+        sneEligible: effectiveSneEligible(fine.sne_eligible, fine.sne_eligible_source),
         sneDeadline: toDeadline(fine.sne_deadline, fine.sne_deadline_source),
         paidWithDiscountAtMs: paidAmountCents <= sneAmountToPayCents(originalCents) ? Date.parse(paidAtIso) : null,
       });
@@ -299,8 +317,8 @@ export async function settleFinePg(
         auditedRescuedCents = credit.valorCents;
         await client.query(
           `INSERT INTO frotas.audited_savings (
-             id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at
-           ) VALUES ($1, $2, $3, 'SNE_DEADLINE_RESCUED', $4, $5)
+             id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at, audit_status
+           ) VALUES ($1, $2, $3, 'SNE_DEADLINE_RESCUED', $4, $5, 'AUDITADA')
            ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
           [
             `sav_${crypto.randomUUID().slice(0, 12)}`,
@@ -337,6 +355,8 @@ export async function settleFinePg(
         sneSavingsReferenceCents,
         auditedRescuedCents,
         receiptRef: input.receiptRef?.trim() || null,
+        paidAtIso,
+        registeredAtIso: new Date(nowMs).toISOString(),
       },
     });
 
@@ -479,7 +499,7 @@ export async function uploadVehicleDocumentPg(
     if (input.docType === 'CRLV_E' && expiresAtIso) {
       await client.query(
         `UPDATE frotas.vehicles
-            SET crlv_expires_at = $2, updated_at = NOW()
+            SET crlv_expires_at = $2, crlv_expires_at_source = 'INFORMADO', updated_at = NOW()
           WHERE id = $1`,
         [vehicle.id, expiresAtIso],
       );

@@ -48,6 +48,7 @@ import {
 } from './infra/auth-service.ts';
 import {
   confirmDriverNominationPg,
+  cancelFinePg,
   contestDriverNominationPg,
   createDriverPg,
   createFinePg,
@@ -392,6 +393,19 @@ export function resolveAllowedOrigin(origin: string | undefined, env: NodeJS.Pro
   return null;
 }
 
+/**
+ * A5: contrato novo de multas. A aba antiga (anterior a T2) manda prazo padrao e nao conhece origem/cabimento; o servidor
+ * recusa o pedido que nao traga o cabecalho da versao do app e as chaves novas (podem ser null: "sem dado").
+ */
+export const STALE_APP_VERSION_MESSAGE = 'Versão do app desatualizada: atualize a página';
+export function hasFineContractV2(req: { headers: Record<string, string | string[] | undefined> }, body: unknown): boolean {
+  const header = req.headers['x-frotas-app-version'];
+  const version = Array.isArray(header) ? header[0] : header;
+  if (typeof version !== 'string' || !version.trim()) return false;
+  if (typeof body !== 'object' || body === null) return false;
+  return 'admiteIndicacao' in body && 'notificationDate' in body;
+}
+
 /** Detalhe do /health (banco, papel, modo) so para quem consulta de dentro do proprio servidor, sem passar pelo proxy. */
 export function isLocalHealthRequest(remoteAddress: string | undefined, forwardedFor: string | string[] | undefined): boolean {
   if (forwardedFor !== undefined && String(forwardedFor).trim() !== '') return false;
@@ -424,7 +438,7 @@ export function createFrotasServer(
         res.writeHead(204, allowedOrigin
           ? {
               'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-              'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Efrotas-Signature',
+              'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Efrotas-Signature, X-Frotas-App-Version',
             }
           : {});
         res.end();
@@ -1282,6 +1296,10 @@ export function createFrotasServer(
               sneEligible?: boolean | null;
               admiteIndicacao?: boolean | null;
             }>(req);
+            if (!hasFineContractV2(req, body)) {
+              sendJson(res, 409, { error: STALE_APP_VERSION_MESSAGE, code: 'APP_DESATUALIZADO' });
+              return;
+            }
             if (!body.plate || !body.aitNumber || !body.description || body.originalAmountCents === undefined) {
               sendJson(res, 400, {
                 error: 'Campos obrigatorios: plate, aitNumber, description e originalAmountCents.',
@@ -1348,6 +1366,21 @@ export function createFrotasServer(
               matchGroup(contestMatch, 1),
               { reason: body.reason, ipAddress: clientIp },
             );
+            sendJson(res, 200, result);
+            return;
+          }
+
+          // B3: cancelar auto (multa com trilha nao e excluida); motivo obrigatorio
+          const cancelFineMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/cancel$/);
+          if (method === 'POST' && cancelFineMatch) {
+            const body = await readJsonBody<{ reason?: string }>(req);
+            if (!body.reason?.trim()) {
+              sendJson(res, 400, { error: 'Informe o motivo do cancelamento.' });
+              return;
+            }
+            const result = await cancelFinePg(appPool, pgEmpresaId, auth.sub, matchGroup(cancelFineMatch, 1), {
+              reason: body.reason,
+            });
             sendJson(res, 200, result);
             return;
           }
@@ -1466,6 +1499,10 @@ export function createFrotasServer(
               driverId?: string | null;
               status?: string;
             }>(req);
+            if (!hasFineContractV2(req, body)) {
+              sendJson(res, 409, { error: STALE_APP_VERSION_MESSAGE, code: 'APP_DESATUALIZADO' });
+              return;
+            }
             if (!body.plate || !body.aitNumber || !body.description || body.originalAmountCents === undefined) {
               sendJson(res, 400, {
                 error: 'Campos obrigatorios: plate, aitNumber, description e originalAmountCents.',
@@ -1700,6 +1737,11 @@ export function createFrotasServer(
           }
 
           if (method === 'POST' && pathname === '/api/v1/serpro/simulate-webhook') {
+            // A2: simulador so existe fora de producao (em producao a rota nao existe)
+            if (process.env.NODE_ENV === 'production') {
+              sendJson(res, 404, { error: 'Rota nao encontrada.' });
+              return;
+            }
             const body = await readJsonBody<{ plate?: string; aitNumber?: string }>(req);
             const result = await simulateSerproWebhookPg(appPool, pgEmpresaId, auth.sub, {
               plate: body.plate,
@@ -2188,7 +2230,7 @@ export function createFrotasServer(
               name: body.name.trim(),
               cpf: normalizeCpf(body.cpf),
               cnhNumber: body.cnhNumber.replace(/\D/g, ''),
-              cnhCategory: (body.cnhCategory ?? 'B').toUpperCase(),
+              cnhCategory: (body.cnhCategory ?? '').toUpperCase(),
               cnhExpiresAtIso: new Date(body.cnhExpiresAtIso).toISOString(),
               phone: (body.phone ?? '').replace(/\D/g, ''),
               active: true,
@@ -2499,7 +2541,7 @@ export function createFrotasServer(
             ? 404
             : err.code === 'EXPIRED'
               ? 410
-              : err.code === 'ALREADY_DECIDED'
+              : err.code === 'ALREADY_DECIDED' || err.code === 'NOT_AVAILABLE'
                 ? 409
                 : 422;
         sendJson(res, status, { error: err.message, code: err.code });

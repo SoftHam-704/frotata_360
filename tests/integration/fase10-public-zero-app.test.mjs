@@ -36,6 +36,11 @@ function createFakePublicPool(rawToken) {
     admite_indicacao: true,
     original_amount_cents: 19523,
     sne_eligible: true,
+    sne_eligible_source: 'INFORMADO',
+    // T5 (M4): o aceite exige multa em aberto e termo do condutor indicado na multa
+    fine_status: 'OPEN',
+    nominated_driver_id: 'drv_001',
+    term_driver_id: 'drv_001',
   };
   const savings = [];
   const audits = [];

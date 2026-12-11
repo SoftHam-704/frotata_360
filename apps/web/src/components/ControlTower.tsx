@@ -123,7 +123,7 @@ const QUEUE_PAGE_SIZE = 12;
 
 export function ControlTower({
   company,
-  infractions,
+  infractions: allInfractions,
   complianceAlerts,
   driverRankings,
   plateRankings,
@@ -137,6 +137,8 @@ export function ControlTower({
   onOpenDriverFlow,
   onNavigateModule,
 }: ControlTowerProps) {
+  // B3: auto cancelado sai da fila e do risco; continua no historico (Multas / AITs)
+  const infractions = useMemo(() => allInfractions.filter((i) => i.status !== 'cancelled'), [allInfractions]);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
   const [queueSort, setQueueSort] = useState<QueueSort>('deadline');
   const [urgencyBucket, setUrgencyBucket] = useState<UrgencyBucket>('all');
@@ -382,7 +384,7 @@ export function ControlTower({
     () =>
       localBlock(
         'Multas abertas da API (infractions), agrupadas pela unidade do veículo (UF do cadastro) e pelo órgão autuador',
-        'Exposição NIC = soma do NIC (2× a multa original) das multas abertas com admite_indicacao = true. Multa sem dado de cabimento fica fora da soma e é contada à parte.',
+        'Exposição NIC em aberto agora = soma do NIC (2× a multa original) das multas pendentes de indicação com admite_indicacao = true, de qualquer data de infração (o período não filtra o risco aberto). Multa sem dado de cabimento fica fora da soma e é contada à parte.',
         nowIso,
         infractions.filter((i) => isOpenInfraction(i) && nicStatusOf(i) === 'SEM_DADO').length,
       ),
@@ -963,7 +965,7 @@ export function ControlTower({
                         ? 'Exposição NIC não calculável sem o cabimento'
                         : 'Nenhuma exposição NIC em aberto'}
                     </p>
-                    <p className="font-data text-[11px] text-[var(--text-muted)]">Exposição Art. 257 §8º CTB</p>
+                    <p className="font-data text-[11px] text-[var(--text-muted)]">Exposição Art. 257 §8º CTB · em aberto agora</p>
                   </div>
                 </motion.article>
 
@@ -1524,7 +1526,7 @@ export function ControlTower({
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                      Radar de Exposição NIC — Filiais & Órgãos Autuadores
+                      Radar de Exposição NIC — Filiais & Órgãos Autuadores (em aberto agora)
                     </h2>
                     <TowerInfoPopover title="Radar de exposição NIC" block={radarBlock} align="left" />
                   </div>

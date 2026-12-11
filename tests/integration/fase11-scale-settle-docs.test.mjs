@@ -20,6 +20,8 @@ function createFakeOpsPool() {
       ait_number: 'PRF-2026-1001',
       original_amount_cents: 10000,
       sne_eligible: true,
+      sne_eligible_source: 'INFORMADO', // T5 (A3): TRUE so vale com origem INFORMADO
+      infraction_date: new Date(Date.now() - 5 * 86_400_000).toISOString(),
       sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(), // 3 dias
       sne_deadline_source: 'INFORMADO',
       status: 'OPEN',
@@ -30,6 +32,8 @@ function createFakeOpsPool() {
       ait_number: 'PRF-2026-1002',
       original_amount_cents: 10000,
       sne_eligible: true,
+      sne_eligible_source: 'INFORMADO', // T5 (A3): TRUE so vale com origem INFORMADO
+      infraction_date: new Date(Date.now() - 5 * 86_400_000).toISOString(),
       sne_deadline: new Date(Date.now() + 25 * 86_400_000).toISOString(), // 25 dias
       sne_deadline_source: 'INFORMADO',
       status: 'OPEN',
@@ -41,6 +45,7 @@ function createFakeOpsPool() {
       ait_number: 'PRF-2026-1003',
       original_amount_cents: 10000,
       sne_eligible: null,
+      infraction_date: new Date(Date.now() - 5 * 86_400_000).toISOString(),
       sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(),
       sne_deadline_source: 'INFORMADO',
       status: 'OPEN',
@@ -52,6 +57,8 @@ function createFakeOpsPool() {
       ait_number: 'PRF-2026-1004',
       original_amount_cents: 10000,
       sne_eligible: true,
+      sne_eligible_source: 'INFORMADO', // T5 (A3): TRUE so vale com origem INFORMADO
+      infraction_date: new Date(Date.now() - 5 * 86_400_000).toISOString(),
       sne_deadline: new Date(Date.now() + 3 * 86_400_000).toISOString(),
       sne_deadline_source: 'LEGADO_PADRAO',
       status: 'OPEN',

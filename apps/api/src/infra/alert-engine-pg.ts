@@ -250,8 +250,8 @@ export async function runAlertSweepForTenantPg(
         client.query<{ id: string; name: string; cnh_expires_at: string; phone_whatsapp: string | null }>(
           `SELECT id, name, cnh_expires_at, phone_whatsapp FROM frotas.drivers WHERE status = 'ACTIVE'`,
         ),
-        client.query<{ id: string; plate: string; crlv_expires_at: string | null }>(
-          `SELECT id, plate, crlv_expires_at FROM frotas.vehicles WHERE status = 'ACTIVE' AND crlv_expires_at IS NOT NULL`,
+        client.query<{ id: string; plate: string; crlv_expires_at: string | null; crlv_expires_at_source: string | null }>(
+          `SELECT id, plate, crlv_expires_at, crlv_expires_at_source FROM frotas.vehicles WHERE status = 'ACTIVE' AND crlv_expires_at IS NOT NULL`,
         ),
         client.query<{ id: string; subject_cnpj: string; valid_to: string }>(
           `SELECT id, subject_cnpj, valid_to FROM frotas.certificates_a1 WHERE status = 'ACTIVE'`,
@@ -320,6 +320,23 @@ export async function runAlertSweepForTenantPg(
     // 2. CRLV-e vencendo / vencido
     for (const v of vehRes.rows) {
       if (!v.crlv_expires_at) continue;
+      // M3: so a validade com origem (NOTIFICACAO/INFORMADO) gera alerta de vencimento; LEGADO_PADRAO e origem nula (valor
+      // padrao antigo) viram um unico aviso "a confirmar", nunca "vence em N dias" nem "VENCIDO".
+      if (v.crlv_expires_at_source !== 'NOTIFICACAO' && v.crlv_expires_at_source !== 'INFORMADO') {
+        const dedupKey = `CRLV_E:${v.id}:A_CONFIRMAR`;
+        if (!existingKeys.has(dedupKey)) {
+          candidates.push({
+            dedupKey,
+            category: 'CRLV_E',
+            severity: 'WARNING',
+            entityId: v.id,
+            recipientRole: 'MANAGER',
+            recipientPhone: managerPhone,
+            messageText: `[SoftHam Frotas 360] Validade do CRLV-e da placa ${v.plate} a confirmar (valor padrão antigo, sem origem). Informe a data do documento.`,
+          });
+        }
+        continue;
+      }
       const days = Math.ceil((new Date(v.crlv_expires_at).getTime() - nowMs) / 86_400_000);
       const tier = computeExpiryTier(days, tiers);
       if (tier) {
@@ -376,10 +393,13 @@ export async function runAlertSweepForTenantPg(
       }
       const nicSourceOk = f.driver_id_deadline_source === 'NOTIFICACAO' || f.driver_id_deadline_source === 'INFORMADO';
       const sneSourceOk = f.sne_deadline_source === 'NOTIFICACAO' || f.sne_deadline_source === 'INFORMADO';
-      if (f.driver_id_pending && f.driver_id_deadline && nicSourceOk) {
-        const hours = Math.ceil((new Date(f.driver_id_deadline).getTime() - nowMs) / 3_600_000);
-        if (hours <= nicUrgentHours) {
-          const dedupKey = `NIC_72H:${f.id}:${hours <= 0 ? 'EXPIRED' : 'URGENT'}`;
+      if (f.driver_id_pending && f.status === 'OPEN' && f.driver_id_deadline && nicSourceOk) {
+        const deadlineMs = new Date(f.driver_id_deadline).getTime();
+        const hours = Math.ceil((deadlineMs - nowMs) / 3_600_000);
+        // M3: vencido e urgente sao coisas diferentes; vencido nunca vira "0h restantes"
+        const expired = deadlineMs <= nowMs;
+        if (expired || hours <= nicUrgentHours) {
+          const dedupKey = `NIC_72H:${f.id}:${expired ? 'EXPIRED' : 'URGENT'}`;
           if (!existingKeys.has(dedupKey)) {
             candidates.push({
               dedupKey,
@@ -388,7 +408,9 @@ export async function runAlertSweepForTenantPg(
               entityId: f.id,
               recipientRole: 'MANAGER',
               recipientPhone: managerPhone,
-              messageText: `[SoftHam Frotas 360] URGENTE NIC: Placa ${f.plate} (AIT ${f.ait_number}) com ${Math.max(0, hours)}h restantes para indicação de condutor.`,
+              messageText: expired
+                ? `[SoftHam Frotas 360] VENCIDO NIC: o prazo para indicar o condutor da placa ${f.plate} (AIT ${f.ait_number}) VENCEU.`
+                : `[SoftHam Frotas 360] URGENTE NIC: Placa ${f.plate} (AIT ${f.ait_number}) com ${hours}h restantes para indicação de condutor.`,
             });
           }
         }

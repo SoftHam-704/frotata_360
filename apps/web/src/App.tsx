@@ -56,6 +56,7 @@ import { VehiclesCrud } from './components/crud/modules/VehiclesCrud';
 import { SoftHamLogo } from './components/ui/Primitives';
 import { InstallAppButton } from './components/pwa/InstallAppButton';
 import {
+  cancelFineApi,
   confirmFineIndicationApi,
   contestFineIndicationApi,
   createDriverApi,
@@ -1251,6 +1252,10 @@ export default function App() {
                   }}
                   onDelete={async (id) => {
                     await deleteFineApi(session.accessToken, id);
+                    await reloadAll(session.accessToken);
+                  }}
+                  onCancel={async (id, reason) => {
+                    await cancelFineApi(session.accessToken, id, reason);
                     await reloadAll(session.accessToken);
                   }}
                 />

@@ -455,36 +455,38 @@ export function CertificateVaultView({
             ))}
           </div>
 
-          {/* Simulator Box */}
-          <div className="mt-auto rounded-xl p-4 bg-[#033744]/40 border border-[#68ACBF]/30 flex flex-col gap-3">
-            <div>
-              <p className="text-xs font-bold text-[var(--text-primary)]">
-                Simulador de Ingestão Webhook e-Frotas (SLA &lt; 1s)
-              </p>
-              <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
-                Dispara um evento <span className="font-data">NOVA_INFRACAO_RENAINF</span> direto na
-                inbox RLS + cria um AIT real na Torre de Controle + grava prova WORM.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              disabled={simulating}
-              onClick={() => void handleSimulateWebhook()}
-              className="h-10 px-4 rounded-lg bg-[#033744] hover:bg-[#047C94] border border-[#68ACBF]/45 text-[#FDFEFF] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Zap className="w-3.5 h-3.5" aria-hidden="true" />
-              {simulating ? 'Ingerindo evento e-Frotas...' : 'Testar Ingestão e-Frotas (<1s)'}
-            </button>
-
-            {lastSimResult && (
-              <div className="font-data text-[11px] text-[#68ACBF] flex flex-wrap gap-x-4 gap-y-1">
-                <span>Latência: {lastSimResult.durationMs}ms</span>
-                <span>AIT: {lastSimResult.aitNumber}</span>
-                <span>Placa: {lastSimResult.plate}</span>
+          {/* Simulator Box: A2, so em desenvolvimento (a rota tambem responde 404 em producao) */}
+          {import.meta.env.DEV && (
+            <div className="mt-auto rounded-xl p-4 bg-[#033744]/40 border border-[#68ACBF]/30 flex flex-col gap-3">
+              <div>
+                <p className="text-xs font-bold text-[var(--text-primary)]">
+                  Simulador de Ingestão Webhook e-Frotas (SLA &lt; 1s)
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                  Dispara um evento <span className="font-data">NOVA_INFRACAO_RENAINF</span> direto na
+                  inbox RLS + cria um AIT real na Torre de Controle + grava prova WORM.
+                </p>
               </div>
-            )}
-          </div>
+
+              <button
+                type="button"
+                disabled={simulating}
+                onClick={() => void handleSimulateWebhook()}
+                className="h-10 px-4 rounded-lg bg-[#033744] hover:bg-[#047C94] border border-[#68ACBF]/45 text-[#FDFEFF] text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Zap className="w-3.5 h-3.5" aria-hidden="true" />
+                {simulating ? 'Ingerindo evento e-Frotas...' : 'Testar Ingestão e-Frotas (<1s)'}
+              </button>
+
+              {lastSimResult && (
+                <div className="font-data text-[11px] text-[#68ACBF] flex flex-wrap gap-x-4 gap-y-1">
+                  <span>Latência: {lastSimResult.durationMs}ms</span>
+                  <span>AIT: {lastSimResult.aitNumber}</span>
+                  <span>Placa: {lastSimResult.plate}</span>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </div>

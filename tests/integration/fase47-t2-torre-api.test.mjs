@@ -322,6 +322,10 @@ const FINE_ROW = {
   nominated_driver_id: 'drv_1',
   plate: 'ABC1D23',
   ait_number: 'PRF-1',
+  // T5 (M5): o envio do link exige multa em aberto; infraction_date alimenta a sugestao pela data da infracao (A1)
+  status: 'OPEN',
+  admite_indicacao: true,
+  infraction_date: iso(Date.now() - 3 * DAY),
   driver_id_deadline: iso(Date.now() + 10 * DAY),
   driver_id_deadline_source: 'INFORMADO',
 };
@@ -389,6 +393,10 @@ function publicPool({ deadlineMs, source = 'INFORMADO', admite = true, expiresMs
     admite_indicacao: admite,
     driver_id_deadline: deadlineMs === null ? null : iso(deadlineMs),
     driver_id_deadline_source: source,
+    // T5 (M4): o termo so vale para o condutor da multa e com a multa em aberto
+    fine_status: 'OPEN',
+    nominated_driver_id: 'drv_1',
+    term_driver_id: 'drv_1',
   };
   const fake = createRowsPool({ terms: [row] });
   const orig = fake.pool.connect;

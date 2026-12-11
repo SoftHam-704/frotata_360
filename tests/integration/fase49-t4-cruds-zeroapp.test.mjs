@@ -279,6 +279,8 @@ function previewPool({ expiresMs, admite = true, decision = 'PENDING' }) {
     plate: 'ABC1D23', ait_number: 'PRF-1', issuing_agency: 'PRF', description: 'Excesso de velocidade',
     infraction_date: '2026-12-01T12:00:00Z', driver_id_deadline: new Date(expiresMs).toISOString(),
     original_amount_cents: 19523, sne_eligible: null, admite_indicacao: admite,
+    // T5 (M4): multa em aberto e termo do condutor indicado
+    fine_status: 'OPEN', nominated_driver_id: 'drv_1', term_driver_id: 'drv_1',
   };
   const client = {
     async query(sql) {

@@ -93,6 +93,15 @@ function normalizeSource(source: string | null | undefined): DeadlineSource | nu
   return source === 'NOTIFICACAO' || source === 'INFORMADO' || source === 'LEGADO_PADRAO' ? source : null;
 }
 
+/**
+ * A3: elegibilidade ao SNE que vale como dado. sne_eligible = TRUE so conta com origem INFORMADO; TRUE com origem nula
+ * (ou LEGADO_PADRAO) e valor padrao antigo = "sem dado" (null), nunca credito nem exibicao de desconto. FALSE e NULL ficam como estao.
+ */
+export function effectiveSneEligible(eligible: boolean | null | undefined, source: string | null | undefined): boolean | null {
+  if (eligible === true) return source === 'INFORMADO' ? true : null;
+  return eligible === false ? false : null;
+}
+
 export function toDeadline(at: string | Date | null | undefined, source: string | null | undefined): Deadline {
   const iso = at === null || at === undefined ? null : new Date(at).toISOString();
   const src = normalizeSource(source);
@@ -209,6 +218,16 @@ export interface PeriodReportInput {
 }
 
 const CLOSED = new Set(['PAID_SNE', 'PAID_FULL', 'CANCELLED']);
+
+/**
+ * M1: DEFINICAO UNICA de "risco NIC em aberto" (card, prazos, ranking por placa, serie e radar por filial/orgao):
+ * estado ATUAL da multa pendente de indicacao (status OPEN ou UNMATCHED_PLATE), sem olhar o periodo. Contestada,
+ * indicada, paga e cancelada saem. O periodo escolhido filtra so a contagem/serie de multas e a economia.
+ * (A admissao de indicacao e tratada a parte por nicRiskForFine: so admite_indicacao = true soma risco.)
+ */
+export function isOpenNicRiskStatus(status: string): boolean {
+  return status === 'OPEN' || status === 'UNMATCHED_PLATE';
+}
 const MONTHS_PT = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
 function bloco<T extends Record<string, unknown>>(
@@ -277,13 +296,14 @@ export function buildPeriodReport(input: PeriodReportInput) {
     },
   );
 
-  // 2. risco NIC (so admite_indicacao = true; null fica em "sem dado" visivel)
+  // 2. risco NIC (so admite_indicacao = true; null fica em "sem dado" visivel). M1: TODAS as multas em aberto agora
+  // (nao so as do periodo): o periodo nao filtra o risco aberto.
+  const openFines = input.fines.filter((f) => isOpenNicRiskStatus(f.status));
   let nicExposureCents = 0;
   let nicComRisco = 0;
   let nicNaoCabe = 0;
   const nicSemDadoIds: string[] = [];
-  for (const f of fines) {
-    if (CLOSED.has(f.status) || !f.driverIdPending) continue;
+  for (const f of openFines) {
     const r = nicRiskForFine({ originalCents: f.originalCents, admiteIndicacao: f.admiteIndicacao });
     if (r.status === 'RISCO') {
       nicExposureCents += r.nicCents;
@@ -292,8 +312,8 @@ export function buildPeriodReport(input: PeriodReportInput) {
     else nicSemDadoIds.push(f.id);
   }
   const nicBlock = bloco(
-    'frotas.traffic_fines pendentes de indicacao (driver_id_pending) com admite_indicacao',
-    'NIC = 2x a multa originaria (CTB 257 par. 8o, Lei 14.229/2021), somada so quando admite_indicacao = true; null = sem dado; false = nao cabe',
+    'frotas.traffic_fines em aberto agora (status OPEN/UNMATCHED_PLATE, qualquer data de infracao) com admite_indicacao',
+    'em aberto agora (o periodo nao filtra este bloco); NIC = 2x a multa originaria (CTB 257 par. 8o, Lei 14.229/2021), somada so quando admite_indicacao = true; null = sem dado; false = nao cabe',
     periodo,
     nicSemDadoIds.length,
     { exposicaoNicCents: nicExposureCents, multasComRisco: nicComRisco, multasNaoCabe: nicNaoCabe, multasSemDadoIds: nicSemDadoIds },
@@ -320,7 +340,7 @@ export function buildPeriodReport(input: PeriodReportInput) {
   );
 
   // 4. prazos (estado atual, nao do periodo): desconhecido e a confirmar NUNCA somem
-  const open = input.fines.filter((f) => !CLOSED.has(f.status) && f.driverIdPending);
+  const open = openFines;
   const buckets: Record<DeadlineState, string[]> = { DESCONHECIDO: [], A_CONFIRMAR: [], VENCIDO: [], URGENTE: [], NO_PRAZO: [] };
   for (const f of open) buckets[deadlineStatus(f.driverIdDeadline, nowMs).state].push(f.id);
   const prazosBlock = bloco(
@@ -367,11 +387,14 @@ export function buildPeriodReport(input: PeriodReportInput) {
     const e = plates.get(f.plate) ?? { plate: f.plate, multas: 0, custoCents: 0, nicExposicaoCents: 0, nicSemDado: 0 };
     e.multas += 1;
     e.custoCents += f.originalCents;
-    if (!CLOSED.has(f.status) && f.driverIdPending) {
-      const r = nicRiskForFine({ originalCents: f.originalCents, admiteIndicacao: f.admiteIndicacao });
-      if (r.status === 'RISCO') e.nicExposicaoCents += r.nicCents;
-      else if (r.status === 'SEM_DADO') e.nicSemDado += 1;
-    }
+    plates.set(f.plate, e);
+  }
+  // M1: exposicao por placa = multas em aberto agora, independentemente do periodo (placa so com risco aberto aparece com 0 multas no periodo)
+  for (const f of openFines) {
+    const e = plates.get(f.plate) ?? { plate: f.plate, multas: 0, custoCents: 0, nicExposicaoCents: 0, nicSemDado: 0 };
+    const r = nicRiskForFine({ originalCents: f.originalCents, admiteIndicacao: f.admiteIndicacao });
+    if (r.status === 'RISCO') e.nicExposicaoCents += r.nicCents;
+    else if (r.status === 'SEM_DADO') e.nicSemDado += 1;
     plates.set(f.plate, e);
   }
   const rankPlacas = bloco(
@@ -401,11 +424,14 @@ export function buildPeriodReport(input: PeriodReportInput) {
     if (!s) continue;
     s.multas += 1;
     s.valorOriginalCents += f.originalCents;
-    if (!CLOSED.has(f.status) && f.driverIdPending) {
-      const r = nicRiskForFine({ originalCents: f.originalCents, admiteIndicacao: f.admiteIndicacao });
-      if (r.status === 'RISCO') s.exposicaoNicCents += r.nicCents;
-      else if (r.status === 'SEM_DADO') s.exposicaoNicSemDado += 1;
-    }
+  }
+  // M1: a exposicao NIC de cada mes da serie e o risco em aberto agora das multas daquele mes (nao so do recorte por dia)
+  for (const f of openFines) {
+    const s = bucket.get((toCivilDaySP(f.infractionDate) as string).slice(0, 7));
+    if (!s) continue;
+    const r = nicRiskForFine({ originalCents: f.originalCents, admiteIndicacao: f.admiteIndicacao });
+    if (r.status === 'RISCO') s.exposicaoNicCents += r.nicCents;
+    else if (r.status === 'SEM_DADO') s.exposicaoNicSemDado += 1;
   }
   for (const sv of audited) {
     const s = bucket.get((toCivilDaySP(sv.occurredAt) as string).slice(0, 7));
@@ -415,7 +441,7 @@ export function buildPeriodReport(input: PeriodReportInput) {
   }
   const serieBlock = bloco(
     'frotas.traffic_fines e frotas.audited_savings agrupadas por mes civil de Sao Paulo',
-    'cada mes = soma das linhas do mes dentro do periodo (nenhum fator de escala); meses sem linha valem 0 e nao sao estimados',
+    'cada mes = soma das linhas do mes dentro do periodo (nenhum fator de escala); a exposicao NIC do mes e o risco em aberto agora das multas daquele mes; meses sem linha valem 0 e nao sao estimados',
     periodo,
     series.reduce((a, s) => a + s.exposicaoNicSemDado, 0),
     { itens: series },

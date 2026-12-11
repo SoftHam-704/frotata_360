@@ -23,7 +23,9 @@ import { computeTenantAuditLockKey } from './audit-worm.ts';
 import {
   buildPeriodReport,
   civilDaysUntil,
+  isOpenNicRiskStatus,
   deadlineView,
+  effectiveSneEligible,
   formatDateSP,
   formatDateTimeSP,
   formatTimeSP,
@@ -49,6 +51,20 @@ function formatCnpjDisplay(raw: string): string {
 function maskCpf(cpf: string): string {
   const digits = cpf.replace(/\D/g, '').padStart(11, '0').slice(-11);
   return `***.***.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
+}
+
+/** B4 (LGPD): telefone so com os 4 ultimos digitos; o numero inteiro so e lido no servidor, na hora de enviar o WhatsApp. */
+export function maskPhone(raw: string | null | undefined): string {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  if (digits.length === 0) return '';
+  return `(**) *****-${digits.slice(-4).padStart(4, '*')}`;
+}
+
+/** B4 (LGPD): numero da CNH so com os 4 ultimos digitos. */
+export function maskCnh(raw: string | null | undefined): string {
+  const digits = (raw ?? '').replace(/\D/g, '');
+  if (digits.length === 0) return '';
+  return `*******${digits.slice(-4).padStart(4, '*')}`;
 }
 
 function mapSourceLabel(
@@ -129,7 +145,9 @@ export class FineFlowBlockedError extends Error {
     | 'PRAZO_DESCONHECIDO'
     | 'PRAZO_A_CONFIRMAR'
     | 'PRAZO_VENCIDO'
-    | 'MULTA_COM_TRILHA';
+    | 'MULTA_COM_TRILHA'
+    | 'NAO_ADMITE_INDICACAO'
+    | 'MULTA_ENCERRADA';
   constructor(code: FineFlowBlockedError['code'], message: string) {
     super(message);
     this.name = 'FineFlowBlockedError';
@@ -165,6 +183,8 @@ interface AssignmentRow {
   vehicle_id: string;
   driver_id: string;
   source: string;
+  started_at?: string | null;
+  ended_at?: string | null;
 }
 interface FineRow {
   id: string;
@@ -182,6 +202,7 @@ interface FineRow {
   notification_date: string | null;
   original_amount_cents: string | number;
   sne_eligible: boolean | null;
+  sne_eligible_source: string | null;
   admite_indicacao: boolean | null;
   driver_id_pending: boolean;
   nominated_driver_id: string | null;
@@ -211,7 +232,7 @@ const DRIVER_COLS = 'id, name, cpf, cnh_number, cnh_category, cnh_expires_at, ph
 const FINE_COLS = `id, vehicle_id, plate, ait_number, issuing_agency, infraction_code, description,
                 infraction_date, sne_deadline, sne_deadline_source, driver_id_deadline, driver_id_deadline_source,
                 notification_date::text AS notification_date, original_amount_cents,
-                sne_eligible, admite_indicacao, driver_id_pending, nominated_driver_id, status, created_at`;
+                sne_eligible, sne_eligible_source, admite_indicacao, driver_id_pending, nominated_driver_id, status, created_at`;
 
 function queryVehicles(client: PgClientLike) {
   return client.query<VehicleRow>(`SELECT ${VEHICLE_COLS} FROM frotas.vehicles ORDER BY created_at DESC`);
@@ -219,14 +240,47 @@ function queryVehicles(client: PgClientLike) {
 function queryDrivers(client: PgClientLike) {
   return client.query<DriverRow>(`SELECT ${DRIVER_COLS} FROM frotas.drivers ORDER BY name ASC`);
 }
+/** Todas as atribuicoes (inclusive as encerradas): a multa e sugerida pela atribuicao da DATA DA INFRACAO (R-112). */
 function queryAssignments(client: PgClientLike) {
   return client.query<AssignmentRow>(
-    `SELECT vehicle_id, driver_id, source
+    `SELECT vehicle_id, driver_id, source, started_at, ended_at
        FROM frotas.vehicle_driver_assignments
-      WHERE ended_at IS NULL
       ORDER BY started_at DESC`,
   );
 }
+
+/** Atribuicao vigente HOJE (listas de veiculos e motoristas): a que nao foi encerrada. */
+function currentAssignments(assignments: AssignmentRow[]): AssignmentRow[] {
+  return assignments.filter((a) => a.ended_at === null || a.ended_at === undefined);
+}
+
+/**
+ * R-112: o condutor sugerido para uma multa e o da atribuicao vigente NA DATA DA INFRACAO
+ * (started_at <= data E (ended_at nulo OU ended_at > data)); sem atribuicao naquela data = sem condutor.
+ * Nunca a atribuicao de hoje. Mais recente primeiro quando houver sobreposicao.
+ */
+export function assignmentAtInfractionDate(
+  assignments: AssignmentRow[],
+  vehicleId: string,
+  infractionDate: string | number | Date,
+): AssignmentRow | undefined {
+  const at = new Date(infractionDate).getTime();
+  if (!Number.isFinite(at)) return undefined;
+  return assignments
+    .filter((a) => {
+      if (a.vehicle_id !== vehicleId || !a.started_at) return false;
+      const start = new Date(a.started_at).getTime();
+      const end = a.ended_at ? new Date(a.ended_at).getTime() : null;
+      return start <= at && (end === null || end > at);
+    })
+    .sort((a, b) => new Date(b.started_at as string).getTime() - new Date(a.started_at as string).getTime())[0];
+}
+
+/** SQL unico do "condutor na data da infracao" (criacao e confirmacao); parametros: [vehicle_id, infraction_date]. */
+const DRIVER_AT_INFRACTION_SQL = `SELECT driver_id FROM frotas.vehicle_driver_assignments
+          WHERE vehicle_id = $1 AND started_at <= $2::timestamptz
+            AND (ended_at IS NULL OR ended_at > $2::timestamptz)
+          ORDER BY started_at DESC LIMIT 1`;
 function queryFines(client: PgClientLike) {
   return client.query<FineRow>(`SELECT ${FINE_COLS} FROM frotas.traffic_fines ORDER BY created_at DESC`);
 }
@@ -255,7 +309,7 @@ function crlvEffectiveDate(v: Pick<VehicleRow, 'crlv_expires_at' | 'crlv_expires
 function mapVehicleRows(vehicles: VehicleRow[], assignments: AssignmentRow[], drivers: DriverRow[]) {
   const driverById = new Map(drivers.map((d) => [d.id, d]));
   const assignmentByVehicle = new Map<string, AssignmentRow>();
-  for (const a of assignments) if (!assignmentByVehicle.has(a.vehicle_id)) assignmentByVehicle.set(a.vehicle_id, a);
+  for (const a of currentAssignments(assignments)) if (!assignmentByVehicle.has(a.vehicle_id)) assignmentByVehicle.set(a.vehicle_id, a);
   return vehicles.map((v) => {
     const assign = assignmentByVehicle.get(v.id);
     const primaryDrv = assign ? driverById.get(assign.driver_id) : undefined;
@@ -279,18 +333,19 @@ function mapVehicleRows(vehicles: VehicleRow[], assignments: AssignmentRow[], dr
 /** M2: nenhuma lista devolve CPF inteiro; so mascara e ultimos 4 digitos. */
 function mapDriverRows(drivers: DriverRow[], assignments: AssignmentRow[], vehicles: VehicleRow[]) {
   const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const current = currentAssignments(assignments);
   return drivers.map((d) => {
-    const assignRow = assignments.find((a) => a.driver_id === d.id);
+    const assignRow = current.find((a) => a.driver_id === d.id);
     const assignedVeh = assignRow ? vehicleById.get(assignRow.vehicle_id) : undefined;
     return {
       id: d.id,
       name: d.name,
       cpfMasked: maskCpf(d.cpf),
       cpfLast4: d.cpf.replace(/\D/g, '').slice(-4),
-      cnhNumber: d.cnh_number,
-      cnhCategory: d.cnh_category,
+      cnhNumber: maskCnh(d.cnh_number),
+      cnhCategory: d.cnh_category || '',
       cnhExpiresAt: d.cnh_expires_at,
-      phoneWhatsapp: d.phone_whatsapp ?? '',
+      phoneWhatsapp: maskPhone(d.phone_whatsapp),
       defaultVehiclePlate: assignedVeh?.plate ?? '',
       status: d.status,
       createdAt: formatDateTimeSP(d.created_at),
@@ -313,18 +368,19 @@ function mapInfractionRows(fines: FineRow[], ctx: InfractionContext) {
   const vehicleById = new Map(ctx.vehicles.map((v) => [v.id, v]));
   const vehicleByPlate = new Map(ctx.vehicles.map((v) => [v.plate.toUpperCase(), v]));
   const driverById = new Map(ctx.drivers.map((d) => [d.id, d]));
-  const assignmentByVehicle = new Map<string, AssignmentRow>();
-  for (const a of ctx.assignments) if (!assignmentByVehicle.has(a.vehicle_id)) assignmentByVehicle.set(a.vehicle_id, a);
   const latestTermByFine = new Map<string, TermRow>();
   for (const t of ctx.terms) if (!latestTermByFine.has(t.fine_id)) latestTermByFine.set(t.fine_id, t);
 
   return fines.map((f) => {
     const vehicle =
       (f.vehicle_id ? vehicleById.get(f.vehicle_id) : undefined) ?? vehicleByPlate.get(f.plate.toUpperCase());
-    const assignment = vehicle ? assignmentByVehicle.get(vehicle.id) : undefined;
+    // R-112: sugestao = atribuicao vigente na DATA DA INFRACAO (nunca a de hoje); sem atribuicao naquela data = sem condutor
+    const assignment = vehicle ? assignmentAtInfractionDate(ctx.assignments, vehicle.id, f.infraction_date) : undefined;
     const latestTerm = latestTermByFine.get(f.id);
+    // Condutor GRAVADO (indicado ou do termo): base dos rankings. A sugestao so aparece na tela, nunca entra em ranking.
+    const recordedDriverId = f.nominated_driver_id ?? latestTerm?.driver_id ?? null;
     // C2: sem condutor = sem condutor. Nunca "o primeiro motorista da empresa".
-    const driverId = f.nominated_driver_id ?? latestTerm?.driver_id ?? assignment?.driver_id ?? null;
+    const driverId = recordedDriverId ?? assignment?.driver_id ?? null;
     const driver = driverId ? driverById.get(driverId) : undefined;
 
     const originalCents = Number(f.original_amount_cents ?? 0);
@@ -336,8 +392,10 @@ function mapInfractionRows(fines: FineRow[], ctx: InfractionContext) {
         ? Math.max(0, Math.floor((Date.parse(nominationDeadline.at) - nowMs) / 1000))
         : 0;
 
-    let uiStatus: 'pending_driver' | 'link_sent' | 'driver_confirmed' | 'contested' = 'pending_driver';
-    if (f.status === 'DRIVER_NOMINATED' || f.status === 'PAID_SNE' || f.status === 'PAID_FULL') {
+    let uiStatus: 'pending_driver' | 'link_sent' | 'driver_confirmed' | 'contested' | 'cancelled' = 'pending_driver';
+    if (f.status === 'CANCELLED') {
+      uiStatus = 'cancelled';
+    } else if (f.status === 'DRIVER_NOMINATED' || f.status === 'PAID_SNE' || f.status === 'PAID_FULL') {
       uiStatus = 'driver_confirmed';
     } else if (f.status === 'DRIVER_CONTESTED' || latestTerm?.decision === 'CONTESTED') {
       uiStatus = 'contested';
@@ -362,13 +420,14 @@ function mapInfractionRows(fines: FineRow[], ctx: InfractionContext) {
       fleetCode: 'Sem dado',
       filial: vehicle ? `Unidade / ${vehicle.uf}` : 'Sem dado',
       driverId,
+      driverIdRecorded: recordedDriverId,
       semCondutor: driverId === null || !driver,
       driverName: driver?.name ?? 'Sem condutor',
-      suggestionSource: assignment ? mapSourceLabel(assignment.source) : 'Sem dado',
-      driverPhone: driver?.phone_whatsapp ?? 'Não informado',
+      suggestionSource: recordedDriverId === null && assignment ? mapSourceLabel(assignment.source) : 'Sem dado',
+      driverPhone: driver?.phone_whatsapp ? maskPhone(driver.phone_whatsapp) : 'Não informado',
       driverCpfMasked: driver ? maskCpf(cpfDigits) : '',
       driverCpfLast4: cpfDigits.slice(-4),
-      cnhCategory: driver?.cnh_category ?? 'Sem dado',
+      cnhCategory: driver?.cnh_category || 'Sem dado',
       dateTime: formatDateTimeSP(f.infraction_date),
       infractionDateIso: new Date(f.infraction_date).toISOString(),
       location: `${f.issuing_agency} · ${vehicle?.uf ?? 'UF sem dado'}`,
@@ -383,12 +442,13 @@ function mapInfractionRows(fines: FineRow[], ctx: InfractionContext) {
       nicRiskValue: nicRisk.status === 'RISCO' ? nicRisk.nicCents / 100 : 0,
       nicRiskStatus: nicRisk.status,
       admiteIndicacao: f.admite_indicacao,
-      sneEligible: f.sne_eligible,
+      sneEligible: effectiveSneEligible(f.sne_eligible, f.sne_eligible_source),
       notificationDate: f.notification_date,
       nominationDeadline,
       sneDeadline,
       initialSecondsRemaining: secondsRemaining,
       status: uiStatus,
+      fineStatus: f.status,
       linkSentAt: latestTerm ? formatTimeSP(latestTerm.created_at) : undefined,
       confirmedAt:
         uiStatus === 'driver_confirmed'
@@ -513,7 +573,7 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
           id: `cnh-${drv.id}`,
           type: 'CNH',
           subject: drv.name,
-          identifier: `CNH ${drv.cnh_number} · Cat. ${drv.cnh_category}`,
+          identifier: `CNH ${maskCnh(drv.cnh_number)} · Cat. ${drv.cnh_category || 'sem dado'}`,
           daysRemaining: d,
           status: d < 0 ? 'critical' : 'warning',
           detail: d < 0 ? 'CNH vencida — bloqueio preventivo de condução' : `CNH vence em ${d} dias (${formatDateSP(drv.cnh_expires_at)})`,
@@ -564,7 +624,8 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
       savingByFineAudited.set(s.fine_id, e);
     }
 
-    const openRiskItems = infractions.filter((i) => i.status === 'pending_driver' || i.status === 'link_sent');
+    // M1: mesma definicao do relatorio do periodo (isOpenNicRiskStatus): estado atual da multa, sem olhar o periodo
+    const openRiskItems = infractions.filter((i) => isOpenNicRiskStatus(i.fineStatus));
     const monitoredNicRisk = openRiskItems.reduce((acc, i) => acc + i.nicRiskValue, 0);
     const nicSemDadoCount = openRiskItems.filter((i) => i.nicRiskStatus === 'SEM_DADO').length;
     const urgentItems = openRiskItems.filter((i) => i.nominationDeadline.state === 'URGENTE');
@@ -606,12 +667,14 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
     >();
 
     for (const inf of infractions) {
-      const dKey = inf.driverId ?? 'sem-condutor';
+      // ranking por motorista = condutor GRAVADO na multa; sugestao (atribuicao) e atribuicao de hoje nunca entram
+      const dKey = inf.driverIdRecorded ?? 'sem-condutor';
+      const rankedDriver = inf.driverIdRecorded ? driversRes.rows.find((d) => d.id === inf.driverIdRecorded) : undefined;
       const dPrev = driverRankMap.get(dKey) ?? {
         id: `drv-${dKey}`,
-        name: inf.driverName,
+        name: rankedDriver?.name ?? 'Sem condutor',
         filial: inf.filial,
-        cnhCategory: inf.cnhCategory,
+        cnhCategory: rankedDriver?.cnh_category || 'Sem dado',
         cnhPoints: null,
         infractionsCount: 0,
         totalCost: 0,
@@ -648,7 +711,7 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
       pPrev.infractionsCount += 1;
       pPrev.totalCost += inf.originalValue;
       pPrev.nicAvoided += savingByFineAudited.get(inf.id)?.nic ?? 0;
-      if ((inf.status === 'pending_driver' || inf.status === 'link_sent') && inf.nicRiskStatus === 'SEM_DADO') pPrev.nicSemDado += 1;
+      if (isOpenNicRiskStatus(inf.fineStatus) && inf.nicRiskStatus === 'SEM_DADO') pPrev.nicSemDado += 1;
       plateRankMap.set(pKey, pPrev);
     }
 
@@ -664,10 +727,10 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         status: f.status,
         driverIdPending: f.driver_id_pending,
         admiteIndicacao: f.admite_indicacao,
-        sneEligible: f.sne_eligible,
+        sneEligible: effectiveSneEligible(f.sne_eligible, f.sne_eligible_source),
         driverIdDeadline: toDeadline(f.driver_id_deadline, f.driver_id_deadline_source),
         sneDeadline: toDeadline(f.sne_deadline, f.sne_deadline_source),
-        driverId: inf?.driverId ?? null,
+        driverId: inf?.driverIdRecorded ?? null,
       };
     });
     const savingFacts: SavingFact[] = savingsRes.rows.map((s) => ({
@@ -898,7 +961,8 @@ export async function createDriverPg(
   }
   const id = `drv_${crypto.randomUUID().slice(0, 12)}`;
   const cnhExpiresIso = documentExpiryIso(input.cnhExpiresAt);
-  const cnhCategory = (input.cnhCategory ?? 'B').toUpperCase().slice(0, 5);
+  // B6: sem categoria informada nao ha categoria (nunca 'B' por padrao): a coluna e NOT NULL, entao grava vazio = "sem dado"
+  const cnhCategory = (input.cnhCategory ?? '').trim().toUpperCase().slice(0, 5);
   const phone = (input.phoneWhatsapp ?? '').replace(/\D/g, '') || null;
 
   return withTenantContext(pool, empresaId, async (client) => {
@@ -922,10 +986,10 @@ export async function createDriverPg(
       name: input.name.trim(),
       cpfMasked: maskCpf(cpf),
       cpfLast4: cpf.slice(-4),
-      cnhNumber,
+      cnhNumber: maskCnh(cnhNumber),
       cnhCategory,
       cnhExpiresAt: cnhExpiresIso,
-      phoneWhatsapp: phone ?? '',
+      phoneWhatsapp: maskPhone(phone),
       status: 'ACTIVE',
     };
   });
@@ -1014,14 +1078,10 @@ export async function createFinePg(
     );
     const vehicleId = vehRes.rows[0]?.id ?? null;
 
+    // R-112: sem condutor escolhido, a sugestao e a atribuicao vigente na DATA DA INFRACAO (nao a de hoje)
     let nominatedDriverId = input.driverId ?? null;
     if (!nominatedDriverId && vehicleId) {
-      const assignRes = await client.query<{ driver_id: string }>(
-        `SELECT driver_id FROM frotas.vehicle_driver_assignments
-          WHERE vehicle_id = $1 AND ended_at IS NULL
-          ORDER BY started_at DESC LIMIT 1`,
-        [vehicleId],
-      );
+      const assignRes = await client.query<{ driver_id: string }>(DRIVER_AT_INFRACTION_SQL, [vehicleId, infractionIso]);
       nominatedDriverId = assignRes.rows[0]?.driver_id ?? null;
     }
 
@@ -1101,10 +1161,13 @@ export async function dispatchZeroAppLinkPg(
       nominated_driver_id: string | null;
       plate: string;
       ait_number: string;
+      status: string;
+      admite_indicacao: boolean | null;
       driver_id_deadline: string | null;
       driver_id_deadline_source: string | null;
     }>(
-      `SELECT id, vehicle_id, nominated_driver_id, plate, ait_number, driver_id_deadline, driver_id_deadline_source
+      `SELECT id, vehicle_id, nominated_driver_id, plate, ait_number, status, admite_indicacao,
+              driver_id_deadline, driver_id_deadline_source
          FROM frotas.traffic_fines WHERE id = $1 LIMIT 1`,
       [fineId],
     );
@@ -1113,21 +1176,27 @@ export async function dispatchZeroAppLinkPg(
       throw new Error('Multa nao encontrada.');
     }
 
-    // C2: so ha condutor se a multa o tem (indicado ou vinculado ao veiculo). Nunca "o primeiro motorista da empresa".
-    let driverId = fine.nominated_driver_id;
-    if (!driverId && fine.vehicle_id) {
-      const assignRes = await client.query<{ driver_id: string }>(
-        `SELECT driver_id FROM frotas.vehicle_driver_assignments
-          WHERE vehicle_id = $1 AND ended_at IS NULL
-          ORDER BY started_at DESC LIMIT 1`,
-        [fine.vehicle_id],
+    // M5: multa que nao esta em aberto ou que nao admite indicacao (admite_indicacao = false) nao recebe link
+    if (fine.status !== 'OPEN') {
+      throw new FineFlowBlockedError(
+        'MULTA_ENCERRADA',
+        `Multa ${fine.ait_number} nao esta em aberto (${fine.status}): o link nao pode ser enviado (envio bloqueado).`,
       );
-      driverId = assignRes.rows[0]?.driver_id ?? null;
     }
+    if (fine.admite_indicacao === false) {
+      throw new FineFlowBlockedError(
+        'NAO_ADMITE_INDICACAO',
+        `Multa ${fine.ait_number} nao admite indicacao de condutor: o link nao pode ser enviado (envio bloqueado).`,
+      );
+    }
+
+    // R-112/C2: o link so vai para o condutor JA ESCOLHIDO na multa (indicado pelo gestor ou a sugestao da data da
+    // infracao gravada/confirmada). Este envio nao grava nominated_driver_id por conta propria e nao busca atribuicao de hoje.
+    const driverId = fine.nominated_driver_id;
     if (!driverId) {
       throw new FineFlowBlockedError(
         'SEM_CONDUTOR',
-        `Multa ${fine.ait_number} sem condutor: indique o condutor antes de enviar o link Zero-App (envio bloqueado).`,
+        `Multa ${fine.ait_number} sem condutor: escolha ou confirme o condutor antes de enviar o link Zero-App (envio bloqueado).`,
       );
     }
 
@@ -1160,12 +1229,14 @@ export async function dispatchZeroAppLinkPg(
     const driverPhone = drvPhoneRes.rows[0]?.phone_whatsapp ?? null;
     const driverName = drvPhoneRes.rows[0]?.name ?? 'Condutor';
 
-    if (!fine.nominated_driver_id) {
-      await client.query(
-        'UPDATE frotas.traffic_fines SET nominated_driver_id = $2, updated_at = NOW() WHERE id = $1',
-        [fineId, driverId],
-      );
-    }
+    // M4: cada novo envio recolhe os links PENDING anteriores da multa (o schema nao tem estado "revogado": o termo e
+    // mantido, sem apagar, e o prazo do link anterior e encerrado agora; o link velho passa a responder "substituido")
+    const revoked = await client.query(
+      `UPDATE frotas.driver_nomination_terms
+          SET expires_at = NOW()
+        WHERE fine_id = $1 AND decision = 'PENDING' AND expires_at > NOW()`,
+      [fineId],
+    );
 
     const termId = `trm_${crypto.randomUUID().slice(0, 12)}`;
     const rawToken = `${empresaId}.${crypto.randomBytes(24).toString('base64url')}`;
@@ -1190,7 +1261,7 @@ export async function dispatchZeroAppLinkPg(
       action: 'ZERO_APP_LINK_DISPATCHED',
       entityType: 'traffic_fine',
       entityId: fineId,
-      payload: { termId, driverId, plate: fine.plate, aitNumber: fine.ait_number },
+      payload: { termId, driverId, plate: fine.plate, aitNumber: fine.ait_number, revokedPendingTerms: revoked.rowCount ?? 0 },
     });
 
     return {
@@ -1296,11 +1367,13 @@ export async function confirmDriverNominationPg(
       original_amount_cents: string | number;
       nominated_driver_id: string | null;
       vehicle_id: string | null;
+      infraction_date: string;
+      status: string;
       admite_indicacao: boolean | null;
       driver_id_deadline: string | null;
       driver_id_deadline_source: string | null;
     }>(
-      `SELECT id, plate, ait_number, original_amount_cents, nominated_driver_id, vehicle_id,
+      `SELECT id, plate, ait_number, original_amount_cents, nominated_driver_id, vehicle_id, infraction_date, status,
               admite_indicacao, driver_id_deadline, driver_id_deadline_source
          FROM frotas.traffic_fines WHERE id = $1 LIMIT 1`,
       [fineId],
@@ -1310,15 +1383,22 @@ export async function confirmDriverNominationPg(
       throw new Error('Multa nao encontrada.');
     }
 
-    // C2: sem condutor na multa nao ha indicacao a confirmar; nenhuma "reserva" em motorista
-    let driverId = fine.nominated_driver_id;
-    if (!driverId && fine.vehicle_id) {
-      const assignRes = await client.query<{ driver_id: string }>(
-        `SELECT driver_id FROM frotas.vehicle_driver_assignments
-          WHERE vehicle_id = $1 AND ended_at IS NULL
-          ORDER BY started_at DESC LIMIT 1`,
-        [fine.vehicle_id],
+    // multa liquidada ou cancelada nao volta a "indicada" por clique do gestor
+    if (fine.status === 'PAID_SNE' || fine.status === 'PAID_FULL' || fine.status === 'CANCELLED') {
+      throw new FineFlowBlockedError(
+        'MULTA_ENCERRADA',
+        `Multa ${fine.ait_number} ja esta encerrada (${fine.status}): nao ha indicacao a confirmar.`,
       );
+    }
+
+    // C2/R-112: sem condutor na multa nao ha indicacao a confirmar; a sugestao e a atribuicao vigente NA DATA DA
+    // INFRACAO (nunca a de hoje), e o gestor a confirma neste clique. Nenhuma "reserva" em motorista.
+    let driverId = fine.nominated_driver_id;
+    if (!driverId && fine.vehicle_id && !Number.isNaN(new Date(fine.infraction_date).getTime())) {
+      const assignRes = await client.query<{ driver_id: string }>(DRIVER_AT_INFRACTION_SQL, [
+        fine.vehicle_id,
+        new Date(fine.infraction_date).toISOString(),
+      ]);
       driverId = assignRes.rows[0]?.driver_id ?? null;
     }
     if (!driverId) {
@@ -1653,26 +1733,32 @@ export async function updateDriverPg(
   },
 ) {
   const cpf = input.cpf && !input.cpf.includes('*') ? normalizeCpf(input.cpf) : null;
-  const cnhNumber = input.cnhNumber.replace(/\D/g, '');
-  const cnhCategory = (input.cnhCategory ?? 'B').toUpperCase().slice(0, 5);
+  // B4: as listas devolvem CNH e telefone mascarados; valor com '*' ou ausente = preserva o gravado (como o CPF)
+  const cnhNumber = input.cnhNumber.includes('*') ? null : input.cnhNumber.replace(/\D/g, '');
+  // A4/B6: campo nao enviado = preserva o gravado (categoria nunca vira 'B'; telefone nao e apagado sem pedido)
+  const cnhCategory = input.cnhCategory === undefined ? null : input.cnhCategory.trim().toUpperCase().slice(0, 5);
   const cnhExpiresIso = documentExpiryIso(input.cnhExpiresAt);
+  const phoneProvided = input.phoneWhatsapp !== undefined && !input.phoneWhatsapp.includes('*');
   const phone = (input.phoneWhatsapp ?? '').replace(/\D/g, '') || null;
-  const status = input.status ?? 'ACTIVE';
+  const status = input.status ?? null;
 
   return withTenantContext(pool, empresaId, async (client) => {
     const res = await client.query<{ id: string }>(
       `UPDATE frotas.drivers
           SET name = $2,
               cpf = COALESCE($3, cpf),
-              cnh_number = $4,
-              cnh_category = $5,
-              cnh_expires_at = $6,
-              phone_whatsapp = $7,
-              status = $8,
+              cnh_number = COALESCE($4::text, cnh_number),
+              cnh_category = COALESCE($5::text, cnh_category),
+              cnh_expires_at = CASE
+                WHEN (cnh_expires_at AT TIME ZONE 'America/Sao_Paulo')::date = ($6::timestamptz AT TIME ZONE 'America/Sao_Paulo')::date
+                  THEN cnh_expires_at
+                ELSE $6::timestamptz END,
+              phone_whatsapp = CASE WHEN $7::boolean THEN $8::text ELSE phone_whatsapp END,
+              status = COALESCE($9::text, status),
               updated_at = NOW()
         WHERE id = $1
         RETURNING id`,
-      [driverId, input.name.trim(), cpf, cnhNumber, cnhCategory, cnhExpiresIso, phone, status],
+      [driverId, input.name.trim(), cpf, cnhNumber, cnhCategory, cnhExpiresIso, phoneProvided, phone, status],
     );
     if (res.rows.length === 0) {
       throw new Error('Motorista nao encontrado.');
@@ -1686,7 +1772,7 @@ export async function updateDriverPg(
       payload: { name: input.name.trim(), cnhCategory, status },
     });
 
-    return { id: driverId, name: input.name.trim(), status };
+    return { id: driverId, name: input.name.trim(), status: status ?? undefined };
   });
 }
 
@@ -1746,8 +1832,14 @@ export async function updateFinePg(
 ) {
   const plate = normalizePlate(input.plate);
   const aitNumber = input.aitNumber.trim().toUpperCase();
-  const status = input.status ?? 'OPEN';
-  const driverIdPending = status === 'OPEN';
+  // M2: status ausente = preserva o gravado (editar nao regride status); driver_id_pending NAO e derivado do status na edicao.
+  const status = input.status ?? null;
+  const EDITABLE_STATUSES = ['OPEN', 'DRIVER_NOMINATED', 'DRIVER_CONTESTED', 'UNMATCHED_PLATE'];
+  if (status !== null && !EDITABLE_STATUSES.includes(status)) {
+    throw new Error(
+      `Status ${status} nao e permitido por esta edicao: use a acao propria (liquidar, cancelar auto).`,
+    );
+  }
   if (input.infractionDateIso !== undefined && Number.isNaN(Date.parse(input.infractionDateIso))) {
     throw new Error('Data da infracao invalida.');
   }
@@ -1773,6 +1865,20 @@ export async function updateFinePg(
       [plate],
     );
     const vehicleId = vehRes.rows[0]?.id ?? null;
+
+    if (status !== null) {
+      const cur = await client.query<{ status: string }>(
+        'SELECT status FROM frotas.traffic_fines WHERE id = $1 LIMIT 1',
+        [fineId],
+      );
+      const current = cur.rows[0]?.status;
+      if (current && ['PAID_SNE', 'PAID_FULL', 'CANCELLED'].includes(current) && current !== status) {
+        throw new FineFlowBlockedError(
+          'MULTA_ENCERRADA',
+          `Multa ja encerrada (${current}): o status nao pode ser alterado por edicao.`,
+        );
+      }
+    }
 
     // Prazo: mesma data civil SP que a gravada = nao muda valor nem origem (editar a multa nao "confirma" um padrao antigo)
     const res = await client.query<{ id: string }>(
@@ -1818,9 +1924,8 @@ export async function updateFinePg(
                      AND (sne_deadline AT TIME ZONE ${SP})::date = ($21::timestamptz AT TIME ZONE ${SP})::date
                   THEN sne_deadline_source
                 ELSE $22::text END,
-              nominated_driver_id = $23,
-              status = $24,
-              driver_id_pending = $25,
+              nominated_driver_id = CASE WHEN $23::boolean THEN $24::text ELSE nominated_driver_id END,
+              status = COALESCE($25::text, status),
               updated_at = NOW()
         WHERE id = $1
         RETURNING id`,
@@ -1847,9 +1952,9 @@ export async function updateFinePg(
         sneProvided,
         sne.at,
         sne.source,
+        input.driverId !== undefined,
         input.driverId ?? null,
         status,
-        driverIdPending,
       ],
     );
     if (res.rows.length === 0) {
@@ -1906,5 +2011,59 @@ export async function deleteFinePg(
     });
 
     return { deleted: true, id: fineId };
+  });
+}
+
+/**
+ * B3: "Cancelar auto" — a saida de uma multa com trilha (termo ou economia), que nao pode ser excluida. Status CANCELLED,
+ * motivo obrigatorio e evento de auditoria; sai do risco e da fila de indicacao e permanece no historico. Os links PENDING
+ * da multa sao recolhidos (expires_at = agora). Multa ja liquidada ou ja cancelada nao e cancelada de novo.
+ */
+export async function cancelFinePg(
+  pool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  fineId: string,
+  input: { reason: string },
+) {
+  const reason = (input.reason ?? '').trim();
+  if (reason.length < 3) {
+    throw new Error('Informe o motivo do cancelamento (obrigatorio, minimo 3 caracteres).');
+  }
+  return withTenantContext(pool, empresaId, async (client) => {
+    const cur = await client.query<{ id: string; ait_number: string; status: string }>(
+      'SELECT id, ait_number, status FROM frotas.traffic_fines WHERE id = $1 LIMIT 1',
+      [fineId],
+    );
+    const fine = cur.rows[0];
+    if (!fine) {
+      throw new Error('Multa nao encontrada.');
+    }
+    if (fine.status === 'CANCELLED' || fine.status === 'PAID_SNE' || fine.status === 'PAID_FULL') {
+      throw new FineFlowBlockedError(
+        'MULTA_ENCERRADA',
+        `Multa ${fine.ait_number} ja esta encerrada (${fine.status}): nao pode ser cancelada.`,
+      );
+    }
+    await client.query(
+      `UPDATE frotas.traffic_fines
+          SET status = 'CANCELLED', driver_id_pending = FALSE, updated_at = NOW()
+        WHERE id = $1`,
+      [fineId],
+    );
+    await client.query(
+      `UPDATE frotas.driver_nomination_terms
+          SET expires_at = NOW()
+        WHERE fine_id = $1 AND decision = 'PENDING' AND expires_at > NOW()`,
+      [fineId],
+    );
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'FINE_CANCELLED',
+      entityType: 'traffic_fine',
+      entityId: fineId,
+      payload: { aitNumber: fine.ait_number, previousStatus: fine.status, reason },
+    });
+    return { id: fineId, status: 'CANCELLED', reason };
   });
 }

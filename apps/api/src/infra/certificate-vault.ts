@@ -788,6 +788,18 @@ export async function simulateSerproWebhookPg(
     },
   };
 
+  // A2: a multa e criada ANTES; so quando ela existe se grava a inbox e a prova WORM (antes, falha ao criar a multa deixava
+  // inbox 'PROCESSED' e WORM de ingestao orfas).
+  const fine = await createFinePg(pool, empresaId, actorUserId, {
+    plate: targetPlate,
+    aitNumber,
+    issuingAgency: 'PRF · Homologacao SERPRO',
+    infractionCode: '745-50',
+    description: envelope.payload.description,
+    originalAmountCents: 13016,
+    infractionDateIso: envelope.occurredAtIso,
+  });
+
   await withTenantContext(pool, empresaId, async (client) => {
     await client.query(
       `INSERT INTO frotas.efrotas_webhook_inbox (
@@ -808,15 +820,6 @@ export async function simulateSerproWebhookPg(
         eventType: envelope.eventType,
       },
     });
-  });
-
-  const fine = await createFinePg(pool, empresaId, actorUserId, {
-    plate: targetPlate,
-    aitNumber,
-    issuingAgency: 'PRF · Homologacao SERPRO',
-    infractionCode: '745-50',
-    description: envelope.payload.description,
-    originalAmountCents: 13016,
   });
 
   const durationMs = Number((performance.now() - start).toFixed(2));

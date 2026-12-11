@@ -40,7 +40,8 @@ export type FineFlowStatus =
   | 'Aguardando Condutor'
   | 'Link Enviado'
   | 'Indicação Confirmada'
-  | 'Em Contestação';
+  | 'Em Contestação'
+  | 'Cancelada';
 
 export interface FineRecord {
   id: string;
@@ -159,6 +160,18 @@ export const INITIAL_COMPANY_USERS: CompanyUserRecord[] = [
 /** Dia civil de hoje em America/Sao_Paulo ('YYYY-MM-DD'); nunca uma data de referencia fixa. */
 export function todayCivilDaySP(nowMs: number = Date.now()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date(nowMs));
+}
+
+/**
+ * Dia civil (America/Sao_Paulo) de um instante ISO vindo do servidor; '' sem data valida. A validade de CRLV/CNH e gravada
+ * como o fim do dia civil de Sao Paulo (que cai no dia seguinte em UTC): cortar o ISO com slice(0, 10) mostraria e
+ * reenviaria o dia errado, mudando a validade a cada edicao sem o usuario mexer nela (A4).
+ */
+export function civilDayOfIsoSP(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d);
 }
 
 export function computeDateValidityStatus(

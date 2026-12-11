@@ -4,7 +4,7 @@ import {
   sneAmountToPayCents,
 } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
-import { toDeadline } from './control-tower-domain.ts';
+import { effectiveSneEligible, toDeadline } from './control-tower-domain.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 
 export class PublicZeroAppError extends Error {
@@ -14,7 +14,8 @@ export class PublicZeroAppError extends Error {
     | 'EXPIRED'
     | 'ALREADY_DECIDED'
     | 'INVALID_CPF_LAST4'
-    | 'CONTEST_REASON_REQUIRED';
+    | 'CONTEST_REASON_REQUIRED'
+    | 'NOT_AVAILABLE';
 
   constructor(
     code:
@@ -23,7 +24,8 @@ export class PublicZeroAppError extends Error {
       | 'EXPIRED'
       | 'ALREADY_DECIDED'
         | 'INVALID_CPF_LAST4'
-      | 'CONTEST_REASON_REQUIRED',
+      | 'CONTEST_REASON_REQUIRED'
+      | 'NOT_AVAILABLE',
     message: string,
   ) {
     super(message);
@@ -53,7 +55,18 @@ export function parsePublicNominationToken(rawToken: string): {
 }
 
 /** Por que o link nao permite mais indicar (T4/item 6). null = pode responder (ou ja respondeu). */
-export type PublicNominationUnavailableReason = 'PRAZO_LEGAL_ENCERRADO' | 'NAO_ADMITE_INDICACAO';
+export type PublicNominationUnavailableReason =
+  | 'PRAZO_LEGAL_ENCERRADO'
+  | 'NAO_ADMITE_INDICACAO'
+  | 'LINK_SUBSTITUIDO'
+  | 'MULTA_ENCERRADA';
+
+/** M4: so multa em aberto aceita resposta pelo link (PAID_*, CANCELLED, DRIVER_NOMINATED, contestada nunca sao sobrescritas). */
+export const PUBLIC_OPEN_FINE_STATUSES = ['OPEN'] as const;
+export const PUBLIC_MESSAGE_SUPERSEDED =
+  'Este link foi substituido por um mais recente. Use o link novo que o gestor da frota enviou, ou peca um novo a ele.';
+export const PUBLIC_MESSAGE_CLOSED =
+  'Esta multa ja foi resolvida ou encerrada pelo gestor, e este link nao precisa mais de resposta. Se tiver duvida, fale com o gestor da frota.';
 
 export const PUBLIC_MESSAGE_EXPIRED =
   'O prazo legal para indicar o condutor desta multa terminou, e este link nao vale mais. Fale com o gestor da frota.';
@@ -108,7 +121,11 @@ export async function getPublicNominationPreviewPg(
       driver_id_deadline: string | null;
       original_amount_cents: string | number;
       sne_eligible: boolean | null;
+      sne_eligible_source: string | null;
       admite_indicacao?: boolean | null;
+      fine_status: string;
+      nominated_driver_id: string | null;
+      term_driver_id: string;
     }>(
       `SELECT t.id AS term_id,
               t.decision,
@@ -126,7 +143,11 @@ export async function getPublicNominationPreviewPg(
               f.driver_id_deadline,
               f.original_amount_cents,
               f.sne_eligible,
-              f.admite_indicacao
+              f.sne_eligible_source,
+              f.admite_indicacao,
+              f.status AS fine_status,
+              f.nominated_driver_id,
+              t.driver_id AS term_driver_id
          FROM frotas.driver_nomination_terms t
          JOIN frotas.traffic_fines f ON f.id = t.fine_id
          JOIN frotas.drivers d ON d.id = t.driver_id
@@ -146,18 +167,28 @@ export async function getPublicNominationPreviewPg(
 
     const originalCents = Number(row.original_amount_cents ?? 0);
     // so mostra desconto SNE quando a elegibilidade esta confirmada (true); null/false = valor integral
-    const sneDiscountedCents = row.sne_eligible === true ? sneAmountToPayCents(originalCents) : originalCents;
+    const sneDiscountedCents = effectiveSneEligible(row.sne_eligible, row.sne_eligible_source) === true ? sneAmountToPayCents(originalCents) : originalCents;
     const expired = new Date(row.expires_at).getTime() <= nowMs;
     const firstName = (row.driver_name || 'Condutor').trim().split(/\s+/)[0] || 'Condutor';
     // prazo legal encerrado tem prioridade; admite_indicacao nulo (sem dado) NAO bloqueia, so false bloqueia
+    // M4: link substituido (expires_at recolhido por um envio novo, com o prazo legal ainda correndo), condutor que nao e mais
+    // o indicado e multa que nao esta mais em aberto tambem nao aceitam resposta.
+    const deadlineMs = row.driver_id_deadline ? new Date(row.driver_id_deadline).getTime() : null;
+    const superseded =
+      (expired && deadlineMs !== null && deadlineMs > nowMs) ||
+      row.nominated_driver_id !== row.term_driver_id;
     const unavailableReason: PublicNominationUnavailableReason | null =
       row.decision !== 'PENDING'
         ? null
-        : expired
-          ? 'PRAZO_LEGAL_ENCERRADO'
-          : row.admite_indicacao === false
-            ? 'NAO_ADMITE_INDICACAO'
-            : null;
+        : superseded
+          ? 'LINK_SUBSTITUIDO'
+          : expired
+            ? 'PRAZO_LEGAL_ENCERRADO'
+            : !(PUBLIC_OPEN_FINE_STATUSES as readonly string[]).includes(row.fine_status)
+              ? 'MULTA_ENCERRADA'
+              : row.admite_indicacao === false
+                ? 'NAO_ADMITE_INDICACAO'
+                : null;
 
     return {
       termId: row.term_id,
@@ -181,7 +212,11 @@ export async function getPublicNominationPreviewPg(
           ? PUBLIC_MESSAGE_EXPIRED
           : unavailableReason === 'NAO_ADMITE_INDICACAO'
             ? PUBLIC_MESSAGE_NOT_ELIGIBLE
-            : null,
+            : unavailableReason === 'LINK_SUBSTITUIDO'
+              ? PUBLIC_MESSAGE_SUPERSEDED
+              : unavailableReason === 'MULTA_ENCERRADA'
+                ? PUBLIC_MESSAGE_CLOSED
+                : null,
       termHashSha256: row.term_hash_sha256,
       signedAtIso: row.signed_at_ntp ? new Date(row.signed_at_ntp).toISOString() : null,
       contestReason: row.contest_reason,
@@ -225,6 +260,8 @@ export async function decidePublicNominationPg(
       admite_indicacao: boolean | null;
       driver_id_deadline: string | null;
       driver_id_deadline_source: string | null;
+      fine_status: string;
+      nominated_driver_id: string | null;
     }>(
       `SELECT t.id AS term_id,
               t.fine_id,
@@ -237,7 +274,9 @@ export async function decidePublicNominationPg(
               f.original_amount_cents,
               f.admite_indicacao,
               f.driver_id_deadline,
-              f.driver_id_deadline_source
+              f.driver_id_deadline_source,
+              f.status AS fine_status,
+              f.nominated_driver_id
          FROM frotas.driver_nomination_terms t
          JOIN frotas.drivers d ON d.id = t.driver_id
          JOIN frotas.traffic_fines f ON f.id = t.fine_id
@@ -257,10 +296,20 @@ export async function decidePublicNominationPg(
       );
     }
     if (new Date(row.expires_at).getTime() <= nowMs) {
+      // link recolhido por um envio novo (prazo legal ainda correndo) nao e "prazo encerrado"
+      const deadlineMs = row.driver_id_deadline ? new Date(row.driver_id_deadline).getTime() : null;
       throw new PublicZeroAppError(
-        'EXPIRED',
-        PUBLIC_MESSAGE_EXPIRED,
+        deadlineMs !== null && deadlineMs > nowMs ? 'NOT_AVAILABLE' : 'EXPIRED',
+        deadlineMs !== null && deadlineMs > nowMs ? PUBLIC_MESSAGE_SUPERSEDED : PUBLIC_MESSAGE_EXPIRED,
       );
+    }
+    // M4: o termo so vale para o condutor que a multa tem hoje e enquanto a multa estiver em aberto; o aceite nunca
+    // sobrescreve PAID_*, CANCELLED, DRIVER_NOMINATED nem multa contestada.
+    if (row.nominated_driver_id !== row.driver_id) {
+      throw new PublicZeroAppError('NOT_AVAILABLE', PUBLIC_MESSAGE_SUPERSEDED);
+    }
+    if (!(PUBLIC_OPEN_FINE_STATUSES as readonly string[]).includes(row.fine_status)) {
+      throw new PublicZeroAppError('NOT_AVAILABLE', PUBLIC_MESSAGE_CLOSED);
     }
 
     if (input.decision === 'ACCEPTED') {
@@ -306,7 +355,7 @@ export async function decidePublicNominationPg(
             SET status = 'DRIVER_NOMINATED',
                 driver_id_pending = FALSE,
                 updated_at = NOW()
-          WHERE id = $1`,
+          WHERE id = $1 AND status = 'OPEN'`,
         [row.fine_id],
       );
 
@@ -321,8 +370,8 @@ export async function decidePublicNominationPg(
       if (credit.creditavel) {
         await client.query(
           `INSERT INTO frotas.audited_savings (
-             id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at
-           ) VALUES ($1, $2, $3, 'NIC_AVOIDED_BY_NOMINATION', $4, $5)
+             id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at, audit_status
+           ) VALUES ($1, $2, $3, 'NIC_AVOIDED_BY_NOMINATION', $4, $5, 'AUDITADA')
            ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
           [`sav_${crypto.randomUUID().slice(0, 12)}`, empresaId, row.fine_id, credit.valorCents, nowIso],
         );
@@ -374,7 +423,7 @@ export async function decidePublicNominationPg(
       `UPDATE frotas.traffic_fines
           SET status = 'DRIVER_CONTESTED',
               updated_at = NOW()
-        WHERE id = $1`,
+        WHERE id = $1 AND status = 'OPEN'`,
       [row.fine_id],
     );
 

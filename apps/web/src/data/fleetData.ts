@@ -2,7 +2,8 @@ export type InfractionStatus =
   | 'pending_driver'
   | 'link_sent'
   | 'driver_confirmed'
-  | 'contested';
+  | 'contested'
+  | 'cancelled';
 
 export type SeverityLevel = 'Gravissima' | 'Grave' | 'Media' | 'Leve';
 
@@ -74,6 +75,13 @@ export interface InfractionItem {
     label: string;
     hoursLeft: number | null;
     band: 12 | 24 | 72 | null;
+  };
+  /** M6: prazo SNE com origem (so existe quando informado). */
+  sneDeadline?: {
+    at: string | null;
+    source: 'NOTIFICACAO' | 'INFORMADO' | 'LEGADO_PADRAO' | null;
+    state: 'DESCONHECIDO' | 'A_CONFIRMAR' | 'VENCIDO' | 'URGENTE' | 'NO_PRAZO';
+    label: string;
   };
   contestReason?: string;
   crlv: VehicleCrlv;

@@ -1,17 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  createDriverNominationLinkPg,
-  getDriverNominationPreviewPg,
-  submitDriverNominationDecisionPg,
-  ZeroAppError,
-} from '../../apps/api/src/infra/zero-app-nic.ts';
-import {
   dispatchDriverAlertWithFallbackPg,
   MockNotificationAdapter,
 } from '../../apps/api/src/infra/notification-port.ts';
 import { resolveSuggestedDriverForFinePg } from '../../apps/api/src/infra/fleet-edges.ts';
-import { buildForensicFleetReportPg } from '../../apps/api/src/infra/forensic-reporting.ts';
 
 function createFase3Pool(maxConnections = 4) {
   const dbBySchema = new Map();
@@ -373,161 +366,10 @@ function createFase3Pool(maxConnections = 4) {
 }
 
 test('Fase 3 — Diferenciais Competitivos (Zero-App NIC, Arestas SoftHam, Fallback WhatsApp e Extrato Forense)', async (t) => {
-  await t.test('T1: Fluxo Zero-App NIC salva apenas hash do token, valida CPF e grava prova WORM + economia auditada', async () => {
-    const pool = createFase3Pool(2);
-    const nowMs = new Date('2026-12-08T17:00:00.000Z').getTime();
-
-    const link = await createDriverNominationLinkPg(pool, 'tenant_a', {
-      fineId: 'fin_01',
-      driverId: 'drv_01',
-      baseUrl: 'https://frotas360.softham.com.br',
-      nowMs,
-    });
-
-    // Token cru nunca vai para o banco
-    const storedTerm = pool.getDb('tenant_a').driver_nomination_terms[0];
-    assert.notEqual(storedTerm.token_hash_sha256, link.rawToken);
-    assert.match(storedTerm.token_hash_sha256, /^[0-9a-f]{64}$/);
-
-    // Preview nao expoe CPF
-    const preview = await getDriverNominationPreviewPg(pool, 'tenant_a', link.rawToken, nowMs);
-    assert.equal(preview.driverFirstName, 'Carlos');
-    assert.equal(preview.plate, 'RJT4E82');
-    assert.equal(preview.expired, false);
-    assert.equal(JSON.stringify(preview).includes('32165498701'), false);
-
-    // CPF errado bloqueia e audita tentativa
-    await assert.rejects(
-      () =>
-        submitDriverNominationDecisionPg(pool, 'tenant_a', {
-          rawToken: link.rawToken,
-          cpfLast4: '0000',
-          decision: 'ACCEPTED',
-          ipAddress: '189.10.20.30',
-          userAgent: 'WhatsApp-Android',
-          nowMs,
-        }),
-      (err) => err instanceof ZeroAppError && err.code === 'INVALID_CPF_LAST4',
-    );
-    assert.ok(pool.getDb('tenant_a').audit_events.some((e) => e.action === 'DRIVER_NIC_CPF_MISMATCH'));
-
-    // CPF correto (8701) conclui aceite com prova WORM + 1 economia auditada
-    const accepted = await submitDriverNominationDecisionPg(pool, 'tenant_a', {
-      rawToken: link.rawToken,
-      cpfLast4: '8701',
-      decision: 'ACCEPTED',
-      ipAddress: '189.10.20.30',
-      userAgent: 'WhatsApp-Android',
-      nowMs,
-    });
-
-    assert.equal(accepted.decision, 'ACCEPTED');
-    assert.match(accepted.termHashSha256, /^[0-9a-f]{64}$/);
-    // T1/D-43: NIC evitada = 2x a multa originaria (19523 x 2), CTB art. 257 par. 8o, redacao da Lei 14.229/2021.
-    assert.equal(accepted.avoidedCostCents, 39046);
-    assert.equal(accepted.savedAuditSavings, true);
-    assert.equal(pool.getDb('tenant_a').audited_savings.length, 1);
-  });
-
-  await t.test('T2 (Hostil R-08): Duplo clique concorrente no aceite NIC gera exatamente 1 economia auditada', async () => {
-    const pool = createFase3Pool(4);
-    const nowMs = new Date('2026-12-08T17:00:00.000Z').getTime();
-
-    const link = await createDriverNominationLinkPg(pool, 'tenant_a', {
-      fineId: 'fin_01',
-      driverId: 'drv_01',
-      baseUrl: 'https://frotas360.softham.com.br',
-      nowMs,
-    });
-
-    const settled = await Promise.allSettled([
-      submitDriverNominationDecisionPg(pool, 'tenant_a', {
-        rawToken: link.rawToken,
-        cpfLast4: '8701',
-        decision: 'ACCEPTED',
-        ipAddress: '189.10.20.30',
-        userAgent: 'Mobile',
-        nowMs,
-      }),
-      submitDriverNominationDecisionPg(pool, 'tenant_a', {
-        rawToken: link.rawToken,
-        cpfLast4: '8701',
-        decision: 'ACCEPTED',
-        ipAddress: '189.10.20.30',
-        userAgent: 'Mobile',
-        nowMs,
-      }),
-    ]);
-
-    const fulfilled = settled.filter((s) => s.status === 'fulfilled');
-    const rejected = settled.filter((s) => s.status === 'rejected');
-    assert.equal(fulfilled.length, 1);
-    assert.equal(rejected.length, 1);
-    assert.equal(rejected[0].reason.code, 'ALREADY_DECIDED');
-    assert.equal(pool.getDb('tenant_a').audited_savings.length, 1);
-  });
-
-  await t.test('T3 (Hostil): Link expirado bloqueia e contestacao exige motivo sem gerar economia falsa', async () => {
-    const pool = createFase3Pool(2);
-    const createdAt = new Date('2026-12-01T10:00:00.000Z').getTime();
-
-    const expiredLink = await createDriverNominationLinkPg(pool, 'tenant_a', {
-      fineId: 'fin_01',
-      driverId: 'drv_01',
-      baseUrl: 'https://frotas360.softham.com.br',
-      ttlHours: 24,
-      nowMs: createdAt,
-    });
-
-    await assert.rejects(
-      () =>
-        submitDriverNominationDecisionPg(pool, 'tenant_a', {
-          rawToken: expiredLink.rawToken,
-          cpfLast4: '8701',
-          decision: 'ACCEPTED',
-          ipAddress: '127.0.0.1',
-          userAgent: 'Test',
-          nowMs: createdAt + 48 * 3_600_000,
-        }),
-      (err) => err instanceof ZeroAppError && err.code === 'LINK_EXPIRED',
-    );
-
-    const activeLink = await createDriverNominationLinkPg(pool, 'tenant_a', {
-      fineId: 'fin_01',
-      driverId: 'drv_01',
-      baseUrl: 'https://frotas360.softham.com.br',
-      nowMs: createdAt,
-    });
-
-    await assert.rejects(
-      () =>
-        submitDriverNominationDecisionPg(pool, 'tenant_a', {
-          rawToken: activeLink.rawToken,
-          cpfLast4: '8701',
-          decision: 'CONTESTED',
-          contestReason: '   ',
-          ipAddress: '127.0.0.1',
-          userAgent: 'Test',
-          nowMs: createdAt + 1000,
-        }),
-      (err) => err instanceof ZeroAppError && err.code === 'CONTEST_REASON_REQUIRED',
-    );
-
-    const contested = await submitDriverNominationDecisionPg(pool, 'tenant_a', {
-      rawToken: activeLink.rawToken,
-      cpfLast4: '8701',
-      decision: 'CONTESTED',
-      contestReason: 'Estava de folga neste dia',
-      ipAddress: '127.0.0.1',
-      userAgent: 'Test',
-      nowMs: createdAt + 2000,
-    });
-
-    assert.equal(contested.decision, 'CONTESTED');
-    assert.equal(contested.savedAuditSavings, false);
-    assert.equal(pool.getDb('tenant_a').audited_savings.length, 0);
-    assert.equal(pool.getDb('tenant_a').traffic_fines[0].status, 'DRIVER_CONTESTED');
-  });
+  // T5 war game v5 (B1): os subtestes T1/T2/T3 (Zero-App NIC por tenant_schema) e T6 (Extrato Forense legado) exerciam
+  // os modulos Zero-App NIC por tenant_schema e Extrato Forense legado, que nenhuma rota usava (caminho morto, sem as regras
+  // D-52: gravavam economia sem admite_indicacao/prazo de fonte/audit_status). Os modulos foram removidos; o fluxo vivo
+  // (link publico, aceite, economia) e coberto por fase10, fase47 e fase51.
 
   await t.test('T4: Auto-sugestao de condutor prioriza Escala Local -> MeuDFe (MDF-e) -> TyresControl (Viagens)', async () => {
     const pool = createFase3Pool(2);
@@ -621,28 +463,5 @@ test('Fase 3 — Diferenciais Competitivos (Zero-App NIC, Arestas SoftHam, Fallb
     assert.equal(res.usedFallback, true);
     assert.equal(emailUp.sent.length, 1);
     assert.ok(pool.getDb('tenant_a').audit_events.some((e) => e.action === 'NOTIFICATION_FALLBACK_EMAIL'));
-  });
-
-  await t.test('T6: Extrato Forense separa referencia SNE 40% de economia medida real e ordena rankings por motorista e placa', async () => {
-    const pool = createFase3Pool(2);
-    const nowMs = new Date('2026-12-08T17:00:00.000Z').getTime();
-
-    const report = await buildForensicFleetReportPg(pool, 'tenant_a', {
-      activeVehiclesCount: 35,
-      pricePerVehicleCents: 2490,
-      nowMs,
-    });
-
-    // Nenhuma economia auditada ainda -> measuredAvoidedCostCents = 0 (nao infla com SNE 40% do governo!)
-    assert.equal(report.financialSummary.measuredAvoidedCostCents, 0);
-    assert.ok(report.financialSummary.governmentSneDiscountReferenceCents > 0);
-
-    // Ranking por placa ordenado decrescentemente (FQA9C15 R$ 1.467,35 > RJT4E82 R$ 195,23)
-    assert.equal(report.rankings.byPlate[0].key, 'FQA9C15');
-    assert.equal(report.rankings.byPlate[1].key, 'RJT4E82');
-
-    // Ranking por motorista ordenado decrescentemente (Rafael Silveira > Sem condutor indicado)
-    assert.equal(report.rankings.byDriver[0].label, 'Rafael Augusto Silveira');
-    assert.equal(report.rankings.byDriver[0].totalOriginalCents, 146735);
   });
 });

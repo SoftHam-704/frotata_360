@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import {
   DriverRecord,
+  civilDayOfIsoSP,
   computeDateValidityStatus,
 } from '../../../data/crudSeedData';
 import type { ControlTowerDriver } from '../../../lib/apiClient';
@@ -36,10 +37,15 @@ interface DriverDraft {
   cpf: string;
   /** CPF ja gravado, mascarado pelo servidor (so exibicao, so na edicao). */
   cpfCurrentMasked: string;
+  /** Digitado pelo gestor. Na edicao comeca vazio: vazio = manter a CNH gravada (a API so devolve os 4 ultimos digitos). */
   cnhNumber: string;
+  /** CNH ja gravada, mascarada pelo servidor (so exibicao, so na edicao). */
+  cnhCurrentMasked: string;
   cnhCategory: DriverRecord['cnhCategory'];
   cnhValidUntil: string;
+  /** Digitado pelo gestor. Na edicao comeca vazio: vazio = manter o telefone gravado (a API so devolve os 4 ultimos digitos). */
   whatsapp: string;
+  whatsappCurrentMasked: string;
   defaultVehiclePlate: string;
   filial: string;
   active: boolean;
@@ -54,9 +60,11 @@ function createEmptyDriverDraft(nextIndex: number): DriverDraft {
     cpf: '',
     cpfCurrentMasked: '',
     cnhNumber: '',
+    cnhCurrentMasked: '',
     cnhCategory: '',
     cnhValidUntil: '',
     whatsapp: '',
+    whatsappCurrentMasked: '',
     defaultVehiclePlate: '',
     filial: '',
     active: true,
@@ -71,10 +79,12 @@ function toDraft(record: DriverRecord): DriverDraft {
     name: record.name,
     cpf: '',
     cpfCurrentMasked: record.cpf,
-    cnhNumber: record.cnhNumber,
+    cnhNumber: '',
+    cnhCurrentMasked: record.cnhNumber,
     cnhCategory: record.cnhCategory,
     cnhValidUntil: record.cnhValidUntil,
-    whatsapp: record.whatsapp,
+    whatsapp: '',
+    whatsappCurrentMasked: record.whatsapp,
     defaultVehiclePlate: record.defaultVehiclePlate,
     filial: record.filial,
     active: record.active,
@@ -117,7 +127,7 @@ export function DriversCrud({
 }: DriversCrudProps) {
   const records: DriverRecord[] = useMemo(() => {
     return drivers.map((d) => {
-      const cnhIso = d.cnhExpiresAt ? d.cnhExpiresAt.slice(0, 10) : '';
+      const cnhIso = civilDayOfIsoSP(d.cnhExpiresAt);
       const validity = computeDateValidityStatus(cnhIso);
       const validCat = (['B', 'C', 'D', 'E', 'AE'].includes(d.cnhCategory)
         ? d.cnhCategory
@@ -132,7 +142,8 @@ export function DriversCrud({
         cnhValidUntil: cnhIso,
         cnhStatusLabel: validity.label,
         cnhTone: validity.tone,
-        whatsapp: maskWhatsapp(d.phoneWhatsapp || ''),
+        // B4 (LGPD): o servidor ja devolve so os 4 ultimos digitos; nada a re-mascarar aqui
+        whatsapp: d.phoneWhatsapp || '',
         defaultVehiclePlate: d.defaultVehiclePlate || '',
         filial: '',
         active: d.status !== 'INACTIVE',
@@ -218,13 +229,16 @@ export function DriversCrud({
       nextErrors.cpf = 'Para trocar o CPF informe os 11 dígitos; deixe em branco para manter o atual.';
     }
     if (!draft.cnhCategory) nextErrors.cnhCategory = 'Selecione a categoria da CNH.';
-    if (draft.cnhNumber.replace(/\D/g, '').length < 9) {
+    // CNH e telefone: obrigatorios so na criacao; na edicao vazio = manter o gravado, e digitado precisa estar completo
+    const cnhDigits = draft.cnhNumber.replace(/\D/g, '').length;
+    if ((!editingId && cnhDigits < 9) || (editingId && cnhDigits > 0 && cnhDigits < 9)) {
       nextErrors.cnhNumber = 'Informe o número de registro da CNH.';
     }
     if (!draft.cnhValidUntil) {
       nextErrors.cnhValidUntil = 'Informe a validade da CNH.';
     }
-    if (draft.whatsapp.replace(/\D/g, '').length < 10) {
+    const waDigits = draft.whatsapp.replace(/\D/g, '').length;
+    if ((!editingId && waDigits < 10) || (editingId && waDigits > 0 && waDigits < 10)) {
       nextErrors.whatsapp = 'WhatsApp obrigatório para disparo do Fluxo Zero-App.';
     }
     setErrors(nextErrors);
@@ -240,10 +254,11 @@ export function DriversCrud({
           name: draft.name.trim(),
           // vazio = manter (o servidor nao altera o CPF quando ele nao vem)
           ...(draft.cpf.replace(/\D/g, '').length === 11 ? { cpf: draft.cpf } : {}),
-          cnhNumber: draft.cnhNumber.replace(/\D/g, '').slice(0, 11),
+          // vazio = manter: manda o valor mascarado (com '*'), que o servidor reconhece e nao grava
+          cnhNumber: draft.cnhNumber.replace(/\D/g, '').slice(0, 11) || draft.cnhCurrentMasked,
           cnhCategory: draft.cnhCategory,
           cnhExpiresAt: draft.cnhValidUntil,
-          phoneWhatsapp: draft.whatsapp,
+          ...(draft.whatsapp.replace(/\D/g, '').length >= 10 ? { phoneWhatsapp: draft.whatsapp } : {}),
           status: draft.active ? 'ACTIVE' : 'INACTIVE',
         });
         showToast('regular', `Condutor ${draft.name.trim()} atualizado no SaveInCloud.`);
@@ -482,10 +497,14 @@ export function DriversCrud({
             <CrudField
               label="WhatsApp Zero-App"
               htmlFor="drv-wa"
-              required
+              required={!editingId}
               span={2}
               error={errors.whatsapp}
-              hint="Usado exclusivamente para envio do link oficial de indicação de condutor."
+              hint={
+                editingId
+                  ? `Telefone atual: ${draft.whatsappCurrentMasked || 'não informado'}. Deixe em branco para manter; digite o número completo só para trocar.`
+                  : 'Usado exclusivamente para envio do link oficial de indicação de condutor.'
+              }
             >
               <CrudInput
                 id="drv-wa"
@@ -508,8 +527,13 @@ export function DriversCrud({
             <CrudField
               label="Nº Registro CNH"
               htmlFor="drv-cnh"
-              required
+              required={!editingId}
               error={errors.cnhNumber}
+              hint={
+                editingId
+                  ? `CNH atual: ${draft.cnhCurrentMasked || 'protegida'}. Deixe em branco para manter; digite os 11 dígitos só para trocar.`
+                  : undefined
+              }
             >
               <CrudInput
                 id="drv-cnh"

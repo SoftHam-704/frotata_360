@@ -361,6 +361,8 @@ test('Fase 6 — Torre de Controle 360 conectada ao PostgreSQL RLS+FORCE (CRUD +
   const headers = {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${accessToken}`,
+    // T5 (A5): gravar multa exige o cabecalho da versao do app (o front novo sempre o envia)
+    'X-Frotas-App-Version': 'teste',
   };
 
   await t.test('T1: CRUD Veiculo + Motorista + Multa + Dispatch Link + Confirmacao NIC valida CPF e grava WORM/ROI', async () => {

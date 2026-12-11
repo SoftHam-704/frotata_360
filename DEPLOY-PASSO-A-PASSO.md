@@ -154,6 +154,14 @@ O domínio responde **502** hoje, o que é esperado enquanto nada escuta na port
 5. Dez minutos depois: `pm2 list` (reinícios parados) e `pm2 logs frota360`.
 6. Conferir a versão publicada: `curl https://frotas360.softham.com.br/api/v1/version` deve mostrar `version` e `buildId` (hash do commit) iguais aos do pacote. Quem estiver com o app aberto vê o aviso "Nova versão do Frotas 360 disponível" em até 10 minutos (ou ao voltar para a aba).
 
+### Atenção: o front novo exige API nova (trocar o `dist` e reiniciar a API no MESMO passo)
+
+O front a partir da T5 envia o cabeçalho `X-Frotas-App-Version` em todas as chamadas, e a API nova **recusa com 409** ("Versão do app desatualizada: atualize a página") gravar multa (`POST` e `PUT /api/v1/fines`) vinda de uma aba antiga, sem o cabeçalho e sem as chaves `admiteIndicacao` e `notificationDate`. O contrário também vale: o front novo contra a API antiga grava multa sem origem de prazo. Por isso:
+
+1. Troque a pasta `apps/web/dist` **e** reinicie a API (`pm2 restart frota360`) **no mesmo passo**, sem deixar um dos dois para depois.
+2. Quem estiver com o app aberto verá o aviso de nova versão; pedir "atualize a página" resolve. O link público `/m/` e os webhooks não passam por essa regra.
+3. A migration 015 (economia só por inclusão) é aplicada antes de reiniciar, com a decisão do Hamilton, como as demais.
+
 ## 10. Voltar atrás
 
 - Primeira publicação: `pm2 stop frota360` (e `pm2 delete frota360` se desistir). Nenhum outro sistema é afetado.
