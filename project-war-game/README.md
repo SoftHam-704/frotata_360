@@ -21,6 +21,7 @@ project-war-game/
 | v3 (2026-12-09) | Cadastro da empresa e seletor de nicho de mercado | `RELATORIO-GERENTE-v3.md` (ler primeiro), `war-games/war-game-v3-cadastro-empresa-e-nichos.md`, `ledger-v3-nichos.md`, `success-v3-nichos.md`, `visual-war-game-v3.html` |
 
 | v4 (2026-12-10) | Módulo Garagem: painel inicial e NF-e | `RELATORIO-GERENTE-v4.md` (ler primeiro), `war-games/war-game-v4-garagem-painel-e-nfe.md`, `ledger-v4-garagem-painel-nfe.md`, `success-v4-garagem-painel-nfe.md`, `visual-war-game-v4.html` |
+| v5 (2026-12-11) | Nicho Transportadora: Torre de Controle sem números inventados, mapa de multas, CT-e/MDF-e (condicional) | `war-games/war-game-v5-transportadora.md`, `ledger-v5-transportadora.md`, `success-v5-transportadora.md`, `visual-war-game-v5.html` |
 
 O v3 foi executado de N0 a N7 (relatórios em `outputs/fases/`), com as decisões `D-13` a `D-24` aprovadas em 2026-12-09.
 

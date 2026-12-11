@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>War Game v5 — Transportadora</title>
+<style>
+:root{--bg:#F2F6F7;--surface:#FDFEFF;--text:#0C1114;--muted:#5F7A83;--line:rgba(3,55,68,.14);--accent:#047C94;--crit:#DC2626;--warn:#D97706;--ok:#0F8A5F}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#010101;--surface:#0C1114;--text:#FDFEFF;--muted:#9CB9C1;--line:rgba(156,185,193,.2);--accent:#68ACBF;--crit:#EF4444;--warn:#F59E0B;--ok:#10B981}}
+:root[data-theme="dark"]{--bg:#010101;--surface:#0C1114;--text:#FDFEFF;--muted:#9CB9C1;--line:rgba(156,185,193,.2);--accent:#68ACBF;--crit:#EF4444;--warn:#F59E0B;--ok:#10B981}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px 16px 64px}h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px}
+.muted{color:var(--muted)}.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;margin:10px 0}
+.grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.tag{display:inline-block;font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);margin-right:6px}
+.crit{color:var(--crit)}.warn{color:var(--warn)}.ok{color:var(--ok)}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.wrap{overflow-x:auto}.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.flow span{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+code{font-size:13px}
+</style>
+</head>
+<body><main>
+<h1>War Game v5 — Transportadora / Frota</h1>
+<p class="muted">2026-12-11 · Planejamento (nada executado) · Aguarda aprovação de D-42 a D-53</p>
+
+<h2>Resumo</h2>
+<div class="card">A Torre de Controle real e a do Google são o <strong>mesmo desenho</strong>, já ligado à API. O bloco 1 não troca o layout: <strong>tira os números inventados e acerta as regras</strong>. Depois vem o mapa de multas (bloco 2) e, com as credenciais de homologação, a emissão de CT-e e MDF-e (bloco 3).</div>
+
+<h2>O que o diagnóstico achou</h2>
+<div class="grid">
+<div class="card"><strong class="crit">Números fixos em produção</strong><br>“99,1% regular”, “342 veículos”, “CRLV-e 98,5%”, “meta CONTRAN ≥ 80”, deltas +14,2%/+18,4%/+27,9%, gráfico multiplicado por 0,52/1,85.</div>
+<div class="card"><strong class="crit">NIC divergente</strong><br>2× na API, 1× no domínio e no código morto, 2× a 5× no protótipo. Lei vigente (CTB 257 §8º): <strong>2×</strong>.</div>
+<div class="card"><strong class="warn">Prazos inventados</strong><br>48 h e 7 dias para indicação, 5 dias para SNE, sem fonte.</div>
+<div class="card"><strong class="warn">Demonstração em produção</strong><br>“Fluxo Zero-App (390px)” no menu, com hash e link fixos.</div>
+</div>
+
+<h2>Caminho crítico</h2>
+<div class="flow"><span>T0 baseline</span>→<span>T1 domínio</span>→<span>T2 API</span>→<span>T3 Torre</span>→<span>T5 auditoria + publicação</span></div>
+<p class="muted">T4 (CRUDs e Zero-App) corre junto de T3. T6/T7 (mapa) depois de D-50. T8 (CT-e/MDF-e) só com D-51 e credenciais.</p>
+
+<h2>Fases</h2>
+<div class="card wrap"><table>
+<tr><th>Fase</th><th>O quê</th><th>Saída</th><th>Modelo</th></tr>
+<tr><td>T0</td><td>Estado dos dados de frota em produção (só leitura)</td><td>Relatório com contagens e empresas de frota</td><td>Haiku</td></tr>
+<tr><td>T1</td><td>Regras puras com fonte: NIC 2×, prazos com origem, pontos 12 meses, saúde por componentes</td><td>fase46 verde, tabela regra → fonte</td><td>Sonnet</td></tr>
+<tr><td>T2</td><td>API da Torre por período, sem padrões inventados</td><td>Contrato + verificação no banco real</td><td>Sonnet</td></tr>
+<tr><td>T3</td><td>Torre sem literais, com “?” em todo card, responsiva</td><td>Conferência no Chrome 390–1920 px</td><td>Sonnet</td></tr>
+<tr><td>T4</td><td>CRUDs e Zero-App honestos; simulador só em desenvolvimento</td><td>fase49 + conferência visual</td><td>Sonnet</td></tr>
+<tr><td>T5</td><td>Auditoria adversarial e publicação do bloco 1</td><td>Veredito APTO, /health ok</td><td>Opus + Sonnet</td></tr>
+<tr><td>T6–T7</td><td>Mapa “Local da autuação” (geocodificação no servidor)</td><td>Custo por AIT dentro da cota</td><td>Sonnet + Opus</td></tr>
+<tr><td>T8</td><td>CT-e e MDF-e em homologação (condicional)</td><td>Documento autorizado em teste</td><td>war game próprio</td></tr>
+<tr><td>T9</td><td>Fechamento e relatório do gerente</td><td>Ledger e README</td><td>—</td></tr>
+</table></div>
+
+<h2>Decisões para a direção (D-42 a D-53)</h2>
+<div class="card wrap"><table>
+<tr><th>ID</th><th>Decisão</th><th>Recomendação</th></tr>
+<tr><td>D-42</td><td>Base do bloco 1</td><td>Partir da Torre real; trazer do protótipo só o que agrega</td></tr>
+<tr><td>D-43</td><td>Regra única do NIC</td><td>2× (CTB 257 §8º vigente) numa função só; remover o código morto</td></tr>
+<tr><td>D-44</td><td>Prazos</td><td>Sem padrão: só da notificação; sem prazo = “prazo desconhecido”</td></tr>
+<tr><td>D-45</td><td>Pontos de CNH</td><td>“Pontos das multas desta frota em 12 meses”, sem chamar de prontuário</td></tr>
+<tr><td>D-46</td><td>Saúde da frota</td><td>Componentes reais, sem número único nem meta</td></tr>
+<tr><td>D-47</td><td>Período</td><td>Servidor calcula para o período real</td></tr>
+<tr><td>D-48</td><td>Números fixos</td><td>Vêm da API ou saem (inclusive “Toxicológico”)</td></tr>
+<tr><td>D-49</td><td>Simulador Zero-App</td><td>Só em desenvolvimento</td></tr>
+<tr><td>D-50</td><td>Mapa</td><td>Geocodificar no servidor uma vez por AIT, com cota; “Local da autuação”</td></tr>
+<tr><td>D-51</td><td>CT-e/MDF-e</td><td>Condicional às credenciais, war game próprio, só homologação</td></tr>
+<tr><td>D-52</td><td>Economia auditada</td><td>Manter o critério atual e mostrar fonte e fórmula</td></tr>
+<tr><td>D-53</td><td>Empresa de teste de frota</td><td>Criar uma, com dados fictícios, só para verificação</td></tr>
+</table></div>
+
+<h2>Riscos principais</h2>
+<div class="card wrap"><table>
+<tr><th>Código</th><th>Risco</th><th>Impacto</th></tr>
+<tr><td>R-92</td><td>Valor de NIC/SNE errado em dinheiro na tela</td><td class="crit">Crítico</td></tr>
+<tr><td>R-94</td><td>“Corrigir” o NIC pela redação antiga da lei</td><td class="crit">Crítico</td></tr>
+<tr><td>R-93</td><td>Prazo inventado gerando urgência ou alerta falso</td><td class="warn">Alto</td></tr>
+<tr><td>R-95</td><td>WhatsApp disparado a motorista em teste</td><td class="warn">Alto</td></tr>
+<tr><td>R-97</td><td>Quebrar a garagem em produção</td><td class="warn">Alto</td></tr>
+<tr><td>R-110</td><td>Reinício em laço esgotando o Pgpool da frota toda</td><td class="crit">Crítico</td></tr>
+</table></div>
+
+<h2>Próxima ação (humana)</h2>
+<div class="card">Aprovar ou ajustar D-42 a D-53. D-53 depende do Hamilton (porteiro).</div>
+</main></body></html>
