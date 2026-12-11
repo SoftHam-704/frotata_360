@@ -47,6 +47,14 @@
   --status-critical-bg: rgba(220, 38, 38, 0.09);
   --status-critical-border: rgba(220, 38, 38, 0.24);
 
+  /* Sequência categórica dos gráficos (Painel da Garagem): matizes e luminosidades distintos, tema claro */
+  --chart-cat-1: #047C94;
+  --chart-cat-2: #D97706;
+  --chart-cat-3: #033744;
+  --chart-cat-4: #68ACBF;
+  --chart-cat-5: #0F8A5F;
+  --chart-cat-6: #9CB9C1;
+
   /* Official Gradients */
   --gradient-hero: linear-gradient(135deg, #0C1114 0%, #033744 55%, #047C94 100%);
   --gradient-tile: linear-gradient(180deg, #74A7AA 0%, #184C59 100%);
@@ -80,6 +88,14 @@
   --status-critical: #EF4444;
   --status-critical-bg: rgba(239, 68, 68, 0.13);
   --status-critical-border: rgba(239, 68, 68, 0.3);
+
+  /* Sequência categórica dos gráficos, tema escuro (tons claros para não sumir no fundo) */
+  --chart-cat-1: #68ACBF;
+  --chart-cat-2: #F59E0B;
+  --chart-cat-3: #047C94;
+  --chart-cat-4: #10B981;
+  --chart-cat-5: #FDFEFF;
+  --chart-cat-6: #78959D;
 }
 
 @layer base {

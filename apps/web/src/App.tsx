@@ -39,7 +39,7 @@ import { FleetScaleAndDocsView } from './components/FleetScaleAndDocsView';
 import { TcoOperationsView } from './components/TcoOperationsView';
 import { AlertAutomationView } from './components/AlertAutomationView';
 import { CompanySettingsView, type SettingsTab } from './components/CompanySettingsView';
-import { RenaveDealerDashboardView } from './components/renave/RenaveDealerDashboardView';
+import { GaragePanelContainer } from './components/garage/GaragePanelContainer';
 import { RenaveDealerOperationsView } from './components/renave/RenaveDealerOperationsView';
 import { FiscalView } from './components/fiscal/FiscalView';
 import {
@@ -1339,7 +1339,7 @@ export default function App() {
               )}
 
               {tabId === 'renave-dealer-dashboard' && (
-                <RenaveDealerDashboardView
+                <GaragePanelContainer
                   authToken={session.accessToken}
                   companyName={companyDisplayName}
                   userRole={session.user.role}

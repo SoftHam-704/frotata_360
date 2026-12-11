@@ -1414,6 +1414,10 @@ export interface PanelPendingOpApi {
   id?: string;
   stockVehicleId: string;
   placa: string | null;
+  operationType?: string;
+  status?: string;
+  occurredAt?: string;
+  errorMessageUser?: string | null;
   [k: string]: unknown;
 }
 
@@ -1490,8 +1494,11 @@ export interface RenaveDealerPanelApi {
       total: number;
       itens: Array<{ stockVehicleId: string; placa: string; severidade: string; codigo: string; mensagem: string }>;
     };
-    aptidaoPendente: { total: number };
-    transferenciasEmAberto: { total: number };
+    aptidaoPendente: { total: number; itens: Array<{ stockVehicleId: string; placa: string | null }> };
+    transferenciasEmAberto: {
+      total: number;
+      itens: Array<{ stockVehicleId: string; placa: string | null; dias: number | null }>;
+    };
   };
   prontidao: PanelBlockBase & { resumo: { readyCount?: number; totalCount?: number; items?: ReadinessItemApi[] } | null };
 }
@@ -1525,6 +1532,9 @@ export interface RenaveDealerPanelVehicleApi {
   soldAt: string | null;
   soldAtSource: string | null;
   updatedAt: string | null;
+  /** Calculados pelo servidor (compra + preparo e dias no patio); null = sem dado. O front nao calcula. */
+  custoTotalCents: number | null;
+  diasNoPatio: number | null;
 }
 
 export interface RenaveDealerPanelVehiclesPageApi {
@@ -1532,6 +1542,8 @@ export interface RenaveDealerPanelVehiclesPageApi {
   pageSize: number;
   total: number;
   totalPages: number;
+  /** Contagem por estado de TODA a empresa (independe de page/q/state): alimenta os chips de filtro. */
+  contagemPorEstado: Record<string, number>;
   items: RenaveDealerPanelVehicleApi[];
 }
 

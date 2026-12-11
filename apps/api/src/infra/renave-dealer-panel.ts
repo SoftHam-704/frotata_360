@@ -7,6 +7,7 @@ import {
   computeTurnover,
   computeUnitMargins,
   computeDaysSinceSaleWithoutTransfer,
+  computeDaysInStock,
   isGarageCents,
   type GarageAgingBand,
   type GarageMilestone,
@@ -98,6 +99,11 @@ const ALL_STATES: readonly string[] = [
 const QUEUE_LIMIT = 50;
 const LIST_LIMIT = 20;
 const DAY_MS = 86_400_000;
+
+function cmpPlateNullLast(a: { placa: string | null; stockVehicleId: string }, b: { placa: string | null; stockVehicleId: string }): number {
+  if (a.placa !== b.placa) return a.placa === null ? 1 : b.placa === null ? -1 : a.placa < b.placa ? -1 : 1;
+  return a.stockVehicleId < b.stockVehicleId ? -1 : a.stockVehicleId > b.stockVehicleId ? 1 : 0;
+}
 
 function toFact(v: PanelVehicle): GarageVehicleFact | null {
   const inYard = YARD_STATES.includes(v.stockState);
@@ -373,6 +379,10 @@ export function buildPanelPayload(input: PanelInput) {
   const divergences = buildReconciliationDivergences(vehicles);
   const aptidaoPendente = divergences.filter((d) => d.code === 'APTIDAO_PENDENTE');
   const divergenciasReais = divergences.filter((d) => d.code !== 'APTIDAO_PENDENTE');
+  const transfersOpen = vehicles.filter((v) => v.stockState === 'VENDIDO_AGUARDANDO_CRV');
+  const transferDays = new Map(
+    (computeDaysSinceSaleWithoutTransfer(facts, { now }).items ?? []).map((i) => [i.id, i.days] as const),
+  );
   const filaAcao = bloco(
     'renave_operations_queue (PENDENTE e REJEITADA_COM_CRITICA) + conciliacao dos veiculos',
     'contagens de pendencias que exigem acao; aptidao pendente = veiculo em avaliacao sem consulta; transferencia em aberto = VENDIDO_AGUARDANDO_CRV',
@@ -389,8 +399,23 @@ export function buildPanelPayload(input: PanelInput) {
           stockVehicleId: d.stockVehicleId, placa: d.plate, severidade: d.severity, codigo: d.code, mensagem: d.message,
         })),
       },
-      aptidaoPendente: { total: aptidaoPendente.length },
-      transferenciasEmAberto: { total: vehicles.filter((v) => v.stockState === 'VENDIDO_AGUARDANDO_CRV').length },
+      aptidaoPendente: {
+        total: aptidaoPendente.length,
+        itens: aptidaoPendente
+          .map((d) => ({ stockVehicleId: d.stockVehicleId, placa: (d.plate || null) as string | null }))
+          .sort(cmpPlateNullLast)
+          .slice(0, QUEUE_LIMIT),
+      },
+      transferenciasEmAberto: {
+        total: transfersOpen.length,
+        itens: transfersOpen
+          .map((v) => ({ stockVehicleId: v.id, placa: v.plate || null, dias: transferDays.get(v.id) ?? null }))
+          .sort((a, b) => {
+            if (a.dias !== b.dias) return a.dias === null ? 1 : b.dias === null ? -1 : b.dias - a.dias;
+            return cmpPlateNullLast(a, b);
+          })
+          .slice(0, QUEUE_LIMIT),
+      },
     },
   );
 
@@ -658,8 +683,15 @@ function parsePage(query: URLSearchParams, defaultSize: number, maxSize: number)
   return { page, pageSize, offset };
 }
 
-function paged<T>(items: T[], total: number, page: number, pageSize: number) {
-  return { page, pageSize, total, totalPages: Math.ceil(total / pageSize), items };
+function paged<T>(items: T[], total: number, page: number, pageSize: number, extra: Record<string, unknown> = {}) {
+  return { page, pageSize, total, totalPages: Math.ceil(total / pageSize), items, ...extra };
+}
+
+/** Contagem por estado: so estados com veiculos aparecem (sem zero inventado para estado ausente). */
+function countsByState(rows: Array<{ state: string; n: number }>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rows) out[r.state] = (out[r.state] ?? 0) + r.n;
+  return out;
 }
 
 function panelListItem(v: Record<string, unknown>) {
@@ -685,6 +717,40 @@ function panelListItem(v: Record<string, unknown>) {
     soldAtSource: v.sold_at_source ? String(v.sold_at_source) : null,
     updatedAt: iso(v.updated_at),
   };
+}
+
+/**
+ * Campos derivados da lista de veiculos (servidor calcula, a tela so formata).
+ * custoTotalCents = compra + preparo (preparo ausente conta 0 so se a compra existir; compra <= 0 = sem dado, igual ao capital).
+ * diasNoPatio = marco de entrada CONFIGURADO ate agora, so para veiculos no patio; sem marco/data/patio = null.
+ */
+export function enrichPanelListItem(
+  item: ReturnType<typeof panelListItem>,
+  milestoneSetting: PanelMilestoneSetting | null,
+  now: Date,
+) {
+  const custoTotalCents =
+    isGarageCents(item.purchaseValueCents) && item.purchaseValueCents > 0
+      ? item.purchaseValueCents + (isGarageCents(item.prepCostCents) ? item.prepCostCents : 0)
+      : null;
+  let diasNoPatio: number | null = null;
+  const milestone: GarageMilestone | null =
+    milestoneSetting === 'ENTRADA_ESTOQUE' ? 'stockEntryAt' : milestoneSetting === 'PRONTO_PARA_VENDA' ? 'readyForSaleAt' : null;
+  if (milestone !== null && YARD_STATES.includes(item.stockState)) {
+    const r = computeDaysInStock(
+      [{
+        id: item.id,
+        situation: 'ESTOQUE',
+        stockEntryAt: item.stockEntryAt,
+        stockEntryAtSource: item.stockEntryAtSource as RenaveDateSource,
+        readyForSaleAt: item.readyForSaleAt,
+        readyForSaleAtSource: item.readyForSaleAtSource as RenaveDateSource,
+      }],
+      { now, milestone },
+    );
+    diasNoPatio = r.items?.[0]?.days ?? null;
+  }
+  return { ...item, custoTotalCents, diasNoPatio };
 }
 
 function snake(v: RenaveStockVehicle): Record<string, unknown> {
@@ -726,9 +792,18 @@ async function listPanelVehiclesPg(
         ORDER BY updated_at DESC, id LIMIT ${f.limit} OFFSET ${f.offset}`,
       params,
     );
+    // contagem por estado de TODA a empresa (independe de page/q/state): chips de filtro
+    const byState = await client.query(
+      `SELECT stock_state, count(*)::int AS n FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 GROUP BY stock_state`,
+      [empresaId],
+    );
+    const setRes = await client.query(SETTINGS_SQL, [empresaId]);
+    const settings = mapSettingsRow(setRes.rows[0] as Record<string, unknown> | undefined);
+    const now = new Date();
     return {
       total: Number((cnt.rows[0] as { n?: number })?.n ?? 0),
-      items: res.rows.map((r) => panelListItem(r as Record<string, unknown>)),
+      items: res.rows.map((r) => enrichPanelListItem(panelListItem(r as Record<string, unknown>), settings.stockEntryMilestone, now)),
+      contagemPorEstado: countsByState(byState.rows.map((r) => ({ state: String((r as Record<string, unknown>).stock_state), n: Number((r as Record<string, unknown>).n) }))),
     };
   });
 }
@@ -796,19 +871,33 @@ export async function handleRenaveDealerPanelRoute(ctx: PanelRouteContext): Prom
     const q = query.get('q')?.trim() || null;
     if (pg) {
       const r = await listPanelVehiclesPg(pg.pool, pg.empresaId, { state, q, limit: pageSize, offset });
-      send(200, paged(r.items, r.total, page, pageSize));
+      send(200, paged(r.items, r.total, page, pageSize, { contagemPorEstado: r.contagemPorEstado }));
       return true;
     }
     const needle = q?.toLowerCase() ?? null;
-    const all = ctx.local.dealer
-      .getVehicles(ctx.tenantId)
+    const everyVehicle: RenaveStockVehicle[] = ctx.local.dealer.getVehicles(ctx.tenantId);
+    const contagemPorEstado = countsByState(
+      Object.entries(
+        everyVehicle.reduce<Record<string, number>>((m, v) => ((m[v.stockState] = (m[v.stockState] ?? 0) + 1), m), {}),
+      ).map(([state, n]) => ({ state, n })),
+    );
+    const localSettings = ctx.local.settings.get(ctx.tenantId);
+    const nowLocal = new Date();
+    const all = everyVehicle
       .filter((v: RenaveStockVehicle) => !state || v.stockState === state)
       .filter(
         (v: RenaveStockVehicle) =>
           !needle || [v.plate, v.brand, v.model, v.vinChassi].some((x) => String(x).toLowerCase().includes(needle)),
       )
       .sort((a: RenaveStockVehicle, b: RenaveStockVehicle) => (a.updatedAt !== b.updatedAt ? (a.updatedAt < b.updatedAt ? 1 : -1) : a.id < b.id ? -1 : 1));
-    send(200, paged(all.slice(offset, offset + pageSize).map((v: RenaveStockVehicle) => panelListItem(snake(v))), all.length, page, pageSize));
+    send(
+      200,
+      paged(
+        all.slice(offset, offset + pageSize).map((v: RenaveStockVehicle) =>
+          enrichPanelListItem(panelListItem(snake(v)), localSettings.stockEntryMilestone, nowLocal)),
+        all.length, page, pageSize, { contagemPorEstado },
+      ),
+    );
     return true;
   }
 
