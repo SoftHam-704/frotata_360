@@ -649,7 +649,8 @@ export function updateDriverApi(
   driverId: string,
   payload: {
     name: string;
-    cpf: string;
+    /** Ausente = manter o CPF gravado (as listas so devolvem o CPF mascarado). */
+    cpf?: string;
     cnhNumber: string;
     cnhCategory: string;
     cnhExpiresAt: string;
@@ -1018,6 +1019,10 @@ export interface PublicNominationPreview {
   sneDiscountedAmountCents: number;
   decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
   expired: boolean;
+  /** Por que o link nao aceita mais resposta (so enquanto PENDING); ausente/null = pode responder. */
+  unavailableReason?: 'PRAZO_LEGAL_ENCERRADO' | 'NAO_ADMITE_INDICACAO' | null;
+  /** Texto pronto para o motorista, sem jargao. */
+  unavailableMessage?: string | null;
   termHashSha256: string | null;
   signedAtIso: string | null;
   contestReason: string | null;

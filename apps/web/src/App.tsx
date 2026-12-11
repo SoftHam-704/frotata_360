@@ -414,7 +414,8 @@ export default function App() {
 
   const handleOpenDriverFlow = (infractionId: string) => {
     setSelectedInfractionId(infractionId);
-    openViewTab('driver-zero-app');
+    // D-49: o simulador do motorista (390px) so existe em desenvolvimento; em producao o motorista usa o link real /m/:token
+    openViewTab(import.meta.env.DEV ? 'driver-zero-app' : 'control-tower');
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -437,24 +438,32 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // urgente = prazo de fonte a 72 h ou menos (deadlineStatus); vencido e prazo sem fonte nao entram
   const openUrgentCount = infractions.filter(
-    (i) => i.status === 'pending_driver' || i.status === 'link_sent',
+    (i) =>
+      (i.status === 'pending_driver' || i.status === 'link_sent') &&
+      i.nominationDeadline?.state === 'URGENTE',
   ).length;
 
   const executiveNavItems: SidebarNavItem[] = [
     {
       id: 'control-tower',
       label: 'Torre de Controle 360°',
-      caption: 'KPIs, Fila 72h & Dossiê',
+      caption: 'KPIs, Fila de Urgência & Dossiê',
       icon: <LayoutDashboard className="w-4 h-4 shrink-0" aria-hidden="true" />,
       counter: openUrgentCount > 0 ? String(openUrgentCount).padStart(2, '0') : undefined,
     },
-    {
-      id: 'driver-zero-app',
-      label: 'Fluxo Zero-App (390px)',
-      caption: 'PWA Motorista & CRLV-e',
-      icon: <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />,
-    },
+    // D-49: simulador so em desenvolvimento (import.meta.env.DEV); producao usa o link real /m/:token
+    ...(import.meta.env.DEV
+      ? [
+          {
+            id: 'driver-zero-app' as const,
+            label: 'Fluxo Zero-App (390px)',
+            caption: 'Simulador do motorista (somente dev)',
+            icon: <Smartphone className="w-4 h-4 shrink-0" aria-hidden="true" />,
+          },
+        ]
+      : []),
     {
       id: 'scale-docs',
       label: 'Escala, SNE & CRLV-e',
@@ -1264,7 +1273,7 @@ export default function App() {
                 />
               )}
 
-              {tabId === 'driver-zero-app' && (
+              {import.meta.env.DEV && tabId === 'driver-zero-app' && (
                 <DriverZeroApp
                   infractions={infractions}
                   selectedInfractionId={selectedInfractionId}

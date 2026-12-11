@@ -22,7 +22,7 @@ export class PublicZeroAppError extends Error {
       | 'NOT_FOUND'
       | 'EXPIRED'
       | 'ALREADY_DECIDED'
-      | 'INVALID_CPF_LAST4'
+        | 'INVALID_CPF_LAST4'
       | 'CONTEST_REASON_REQUIRED',
     message: string,
   ) {
@@ -52,6 +52,14 @@ export function parsePublicNominationToken(rawToken: string): {
   return { empresaId, tokenHash };
 }
 
+/** Por que o link nao permite mais indicar (T4/item 6). null = pode responder (ou ja respondeu). */
+export type PublicNominationUnavailableReason = 'PRAZO_LEGAL_ENCERRADO' | 'NAO_ADMITE_INDICACAO';
+
+export const PUBLIC_MESSAGE_EXPIRED =
+  'O prazo legal para indicar o condutor desta multa terminou, e este link nao vale mais. Fale com o gestor da frota.';
+export const PUBLIC_MESSAGE_NOT_ELIGIBLE =
+  'Esta multa nao permite indicar condutor por este link. Nao e preciso fazer nada aqui; se tiver duvida, fale com o gestor da frota.';
+
 export interface PublicNominationPreview {
   termId: string;
   companyName: string;
@@ -66,6 +74,10 @@ export interface PublicNominationPreview {
   sneDiscountedAmountCents: number;
   decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
   expired: boolean;
+  /** Motivo de o link nao aceitar resposta (so quando ainda PENDING); null caso contrario. */
+  unavailableReason: PublicNominationUnavailableReason | null;
+  /** Texto pronto, sem jargao, para o motorista; null quando unavailableReason e null. */
+  unavailableMessage: string | null;
   termHashSha256: string | null;
   signedAtIso: string | null;
   contestReason: string | null;
@@ -96,6 +108,7 @@ export async function getPublicNominationPreviewPg(
       driver_id_deadline: string | null;
       original_amount_cents: string | number;
       sne_eligible: boolean | null;
+      admite_indicacao?: boolean | null;
     }>(
       `SELECT t.id AS term_id,
               t.decision,
@@ -112,7 +125,8 @@ export async function getPublicNominationPreviewPg(
               f.infraction_date,
               f.driver_id_deadline,
               f.original_amount_cents,
-              f.sne_eligible
+              f.sne_eligible,
+              f.admite_indicacao
          FROM frotas.driver_nomination_terms t
          JOIN frotas.traffic_fines f ON f.id = t.fine_id
          JOIN frotas.drivers d ON d.id = t.driver_id
@@ -135,6 +149,15 @@ export async function getPublicNominationPreviewPg(
     const sneDiscountedCents = row.sne_eligible === true ? sneAmountToPayCents(originalCents) : originalCents;
     const expired = new Date(row.expires_at).getTime() <= nowMs;
     const firstName = (row.driver_name || 'Condutor').trim().split(/\s+/)[0] || 'Condutor';
+    // prazo legal encerrado tem prioridade; admite_indicacao nulo (sem dado) NAO bloqueia, so false bloqueia
+    const unavailableReason: PublicNominationUnavailableReason | null =
+      row.decision !== 'PENDING'
+        ? null
+        : expired
+          ? 'PRAZO_LEGAL_ENCERRADO'
+          : row.admite_indicacao === false
+            ? 'NAO_ADMITE_INDICACAO'
+            : null;
 
     return {
       termId: row.term_id,
@@ -152,6 +175,13 @@ export async function getPublicNominationPreviewPg(
       sneDiscountedAmountCents: sneDiscountedCents,
       decision: row.decision,
       expired,
+      unavailableReason,
+      unavailableMessage:
+        unavailableReason === 'PRAZO_LEGAL_ENCERRADO'
+          ? PUBLIC_MESSAGE_EXPIRED
+          : unavailableReason === 'NAO_ADMITE_INDICACAO'
+            ? PUBLIC_MESSAGE_NOT_ELIGIBLE
+            : null,
       termHashSha256: row.term_hash_sha256,
       signedAtIso: row.signed_at_ntp ? new Date(row.signed_at_ntp).toISOString() : null,
       contestReason: row.contest_reason,
@@ -229,7 +259,7 @@ export async function decidePublicNominationPg(
     if (new Date(row.expires_at).getTime() <= nowMs) {
       throw new PublicZeroAppError(
         'EXPIRED',
-        'Este link de indicacao expirou. Solicite um novo envio ao gestor da frota.',
+        PUBLIC_MESSAGE_EXPIRED,
       );
     }
 

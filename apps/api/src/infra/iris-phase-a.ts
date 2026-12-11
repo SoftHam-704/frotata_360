@@ -84,7 +84,7 @@ export function askIrisPhaseA(params: {
       refusedDataGuess: true,
       suggestedView: 'control-tower',
       answer:
-        'Ainda estou operando na Fase A (Conhecimento) e nao tenho acesso de leitura ao banco de dados da sua frota — por isso nao vou chutar nenhum numero. Voce encontra esses indicadores exatos na Torre de Controle 360° (KPIs de Economia Real Auditada, Fila de Urgencia 72h, Compliance Documental e Ranking por Motorista/Placa). A leitura direta pela IRIS entra na Fase B apos War Game dedicado.',
+        'Ainda estou operando na Fase A (Conhecimento) e nao tenho acesso de leitura ao banco de dados da sua frota — por isso nao vou chutar nenhum numero. Voce encontra esses indicadores exatos na Torre de Controle 360° (KPIs de Economia Real Auditada, Fila de Urgencia, Compliance Documental e Ranking por Motorista/Placa). A leitura direta pela IRIS entra na Fase B apos War Game dedicado.',
       sources: ['PLY-006', 'CODEX-DA-IRIS'],
     };
   }
@@ -164,7 +164,7 @@ export function askIrisPhaseA(params: {
       refusedDataGuess: false,
       suggestedView: 'driver-zero-app',
       answer:
-        'A multa NIC (CTB art. 257 § 8º) multiplica o valor da infracao quando a empresa (PJ) nao indica o condutor real dentro do prazo. No Fluxo Zero-App do Frotas 360, o motorista recebe um link seguro no WhatsApp (salvo apenas como hash SHA-256 no banco), confirma os ultimos 4 digitos do CPF e escolhe "Assumir Indicacao" ou "Contestar com Motivo", gerando prova forense com IP, timestamp NTP.br e trilha WORM.',
+        'A multa NIC (CTB art. 257 § 8º) vale 2x a multa original e e aplicada quando a empresa (PJ) nao indica o condutor real dentro do prazo; a multa original continua devida, entao a exposicao total (multa + NIC) e 3x a multa original. No Fluxo Zero-App do Frotas 360, o motorista recebe um link seguro no WhatsApp (salvo apenas como hash SHA-256 no banco), valido ate o prazo legal informado, confirma os ultimos 4 digitos do CPF e escolhe "Assumir Indicacao" ou "Contestar com Motivo"; o aceite grava IP, data/hora e hash do termo na trilha WORM.',
       sources: ['rascunho-corpus-frotas360-contexto.md §2, §6'],
     };
   }

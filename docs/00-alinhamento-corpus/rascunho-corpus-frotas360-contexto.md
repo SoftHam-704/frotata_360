@@ -39,10 +39,10 @@ relationships:
 |---|---|
 | e-Frotas (SERPRO) | Serviço oficial do SERPRO/SENATRAN que envia notificações push (webhooks) de infrações, restrições e dados de veículos de frotas PJ. Exige resposta HTTP 200 em `< 1s` (reenvio de falhas apenas às 23h). |
 | SNE (Desconto 40%) | Sistema de Notificação Eletrônica (CTB arts. 282-A e 284). Concede 40% de desconto em multas pagas até o vencimento com renúncia de recurso. É benefício legal do governo, não "ganho criado pelo software". |
-| NIC | Multa por Não Identificação do Condutor (CTB art. 257 § 8º). Aplicada a veículos de Pessoa Jurídica quando o condutor real não é indicado no prazo; multiplica o valor da infração original. |
+| NIC | Multa por Não Identificação do Condutor (CTB art. 257 § 8º). Aplicada a veículos de Pessoa Jurídica quando o condutor real não é indicado no prazo; a multa NIC vale 2× a multa original (a original continua devida: exposição total, multa + NIC, = 3×). |
 | AIT | Auto de Infração de Trânsito — identificador único da autuação emitida por órgão autuador (PRF, DNIT, DER, DETRAN, prefeitura). |
 | CRLV-e | Certificado de Registro e Licenciamento de Veículo em meio exclusivamente digital (Resolução CONTRAN nº 1.027/2026). |
-| Indicação de Condutor (Zero-App) | Fluxo digital no qual o motorista recebe link seguro (WhatsApp/PWA), confere a infração e assina termo eletrônico (IP + timestamp NTP.br + hash SHA-256) assumindo ou contestando a condução. |
+| Indicação de Condutor (Zero-App) | Fluxo digital no qual o motorista recebe link seguro (WhatsApp/PWA), confere a infração e assina termo eletrônico (IP + data/hora do servidor + hash SHA-256) assumindo ou contestando a condução. |
 | Economia Medida Real | Valor efetivamente preservado por ação auditada na plataforma: prazos críticos de SNE (≤ 7 dias) resgatados após alerta ou NIC evitada por indicação concluída no prazo. Separado da referência legal SNE. |
 | Cofre A1 | Armazenamento cifrado (AES-256-GCM com envelope encryption) do certificado digital e-CNPJ A1 do cliente; bloqueia operações no segundo exato da expiração (Art. 30 Res. CONTRAN 1.026/2026). |
 | Trilha WORM | Log de auditoria imutável com encadeamento criptográfico `prev_hash` + payload → `event_hash` (SHA-256) e relógio sincronizado via NTP.br, com guarda de 5 anos. |

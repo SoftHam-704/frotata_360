@@ -433,8 +433,8 @@ export function FleetScaleAndDocsView({
                 Liquidação de Multas (SNE 40% ou Integral)
               </h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                ROI Honesto: apenas multas liquidadas na janela crítica (&le;7d do prazo SNE)
-                entram como economia resgatada pelo sistema.
+                ROI Honesto: só entra como economia resgatada a multa com elegibilidade SNE confirmada
+                e paga com desconto até o vencimento.
               </p>
             </div>
             <input

@@ -94,12 +94,13 @@ export function IrisAssistantDrawer({
           role: 'iris',
           text: apiReply.answer,
           sources: apiReply.sources,
+          // D-49: o simulador do motorista so existe em desenvolvimento; em producao a IRIS nao oferece o atalho
           actionId:
-            apiReply.suggestedView === 'driver-zero-app' && firstInfraction
+            import.meta.env.DEV && apiReply.suggestedView === 'driver-zero-app' && firstInfraction
               ? firstInfraction.id
               : undefined,
           actionLabel:
-            apiReply.suggestedView === 'driver-zero-app' && firstInfraction
+            import.meta.env.DEV && apiReply.suggestedView === 'driver-zero-app' && firstInfraction
               ? `Abrir Zero-App de ${firstInfraction.plate}`
               : undefined,
         },

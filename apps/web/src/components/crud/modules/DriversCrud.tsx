@@ -32,11 +32,13 @@ import { StatusPill } from '../StatusPill';
 interface DriverDraft {
   id: string;
   name: string;
+  /** Digitado pelo gestor. Na edicao comeca vazio: vazio = manter o CPF gravado (a API nunca devolve o CPF inteiro). */
   cpf: string;
+  /** CPF ja gravado, mascarado pelo servidor (so exibicao, so na edicao). */
+  cpfCurrentMasked: string;
   cnhNumber: string;
   cnhCategory: DriverRecord['cnhCategory'];
   cnhValidUntil: string;
-  cnhPoints: string;
   whatsapp: string;
   defaultVehiclePlate: string;
   filial: string;
@@ -50,13 +52,13 @@ function createEmptyDriverDraft(nextIndex: number): DriverDraft {
     id: `MOT-${String(nextIndex).padStart(3, '0')}`,
     name: '',
     cpf: '',
+    cpfCurrentMasked: '',
     cnhNumber: '',
-    cnhCategory: 'AE',
-    cnhValidUntil: '2028-06-30',
-    cnhPoints: '0',
+    cnhCategory: '',
+    cnhValidUntil: '',
     whatsapp: '',
     defaultVehiclePlate: '',
-    filial: 'Campinas / SP',
+    filial: '',
     active: true,
     notes: '',
     createdAt: 'Pendente de gravação',
@@ -67,11 +69,11 @@ function toDraft(record: DriverRecord): DriverDraft {
   return {
     id: record.id,
     name: record.name,
-    cpf: record.cpf,
+    cpf: '',
+    cpfCurrentMasked: record.cpf,
     cnhNumber: record.cnhNumber,
     cnhCategory: record.cnhCategory,
     cnhValidUntil: record.cnhValidUntil,
-    cnhPoints: String(record.cnhPoints),
     whatsapp: record.whatsapp,
     defaultVehiclePlate: record.defaultVehiclePlate,
     filial: record.filial,
@@ -95,7 +97,8 @@ export interface DriversCrudProps {
     id: string,
     payload: {
       name: string;
-      cpf: string;
+      /** Ausente na edicao = manter o CPF gravado. */
+      cpf?: string;
       cnhNumber: string;
       cnhCategory: string;
       cnhExpiresAt: string;
@@ -114,24 +117,24 @@ export function DriversCrud({
 }: DriversCrudProps) {
   const records: DriverRecord[] = useMemo(() => {
     return drivers.map((d) => {
-      const cnhIso = d.cnhExpiresAt ? d.cnhExpiresAt.slice(0, 10) : '2028-06-30';
+      const cnhIso = d.cnhExpiresAt ? d.cnhExpiresAt.slice(0, 10) : '';
       const validity = computeDateValidityStatus(cnhIso);
       const validCat = (['B', 'C', 'D', 'E', 'AE'].includes(d.cnhCategory)
         ? d.cnhCategory
-        : 'B') as DriverRecord['cnhCategory'];
+        : '') as DriverRecord['cnhCategory'];
       return {
         id: d.id,
         name: d.name,
-        cpf: maskCpf(d.cpf || d.cpfMasked),
+        // o servidor devolve o CPF ja mascarado; nunca se exibe o inteiro (mesmo que o campo `cpf` venha preenchido)
+        cpf: d.cpfMasked || (d.cpf ? maskCpfPrivacy(d.cpf) : ''),
         cnhNumber: d.cnhNumber,
         cnhCategory: validCat,
         cnhValidUntil: cnhIso,
         cnhStatusLabel: validity.label,
         cnhTone: validity.tone,
-        cnhPoints: 0,
         whatsapp: maskWhatsapp(d.phoneWhatsapp || ''),
         defaultVehiclePlate: d.defaultVehiclePlate || '',
-        filial: 'Frota Ativa',
+        filial: '',
         active: d.status !== 'INACTIVE',
         notes: '',
         createdAt: d.createdAt || '—',
@@ -173,8 +176,9 @@ export function DriversCrud({
     });
   }, [records, search, statusFilter, catFilter]);
 
-  const alertCount = records.filter((r) => r.cnhTone !== 'regular').length;
-  const subtitleSummary = `${records.length} condutores · ${alertCount} alertas CNH / toxicológico`;
+  const noDateCount = records.filter((r) => !r.cnhValidUntil).length;
+  const alertCount = records.filter((r) => r.cnhValidUntil && r.cnhTone !== 'regular').length;
+  const subtitleSummary = `${records.length} condutores · ${alertCount} alertas de CNH (vencida ou vencendo)${noDateCount ? ` · ${noDateCount} sem validade informada` : ''}`;
 
   const handleCreateNew = () => {
     setEditingId(null);
@@ -206,9 +210,14 @@ export function DriversCrud({
   const validateDraft = (): boolean => {
     const nextErrors: Record<string, string> = {};
     if (!draft.name.trim()) nextErrors.name = 'Informe o nome completo do condutor.';
-    if (draft.cpf.replace(/\D/g, '').length < 11) {
+    // CPF: obrigatorio so na criacao; na edicao vazio = manter o gravado, e digitado precisa estar completo
+    const cpfDigits = draft.cpf.replace(/\D/g, '').length;
+    if (!editingId && cpfDigits < 11) {
       nextErrors.cpf = 'CPF deve conter 11 dígitos válidos.';
+    } else if (editingId && cpfDigits > 0 && cpfDigits < 11) {
+      nextErrors.cpf = 'Para trocar o CPF informe os 11 dígitos; deixe em branco para manter o atual.';
     }
+    if (!draft.cnhCategory) nextErrors.cnhCategory = 'Selecione a categoria da CNH.';
     if (draft.cnhNumber.replace(/\D/g, '').length < 9) {
       nextErrors.cnhNumber = 'Informe o número de registro da CNH.';
     }
@@ -229,7 +238,8 @@ export function DriversCrud({
       if (editingId) {
         await onUpdate(editingId, {
           name: draft.name.trim(),
-          cpf: draft.cpf,
+          // vazio = manter (o servidor nao altera o CPF quando ele nao vem)
+          ...(draft.cpf.replace(/\D/g, '').length === 11 ? { cpf: draft.cpf } : {}),
           cnhNumber: draft.cnhNumber.replace(/\D/g, '').slice(0, 11),
           cnhCategory: draft.cnhCategory,
           cnhExpiresAt: draft.cnhValidUntil,
@@ -300,22 +310,11 @@ export function DriversCrud({
         width: 152,
         minWidth: 132,
         sortValue: (r) => r.cnhCategory,
-        exportValue: (r) => `${r.cnhNumber} · Cat ${r.cnhCategory} (${r.cnhPoints} pts)`,
+        exportValue: (r) => `${r.cnhNumber} · Cat ${r.cnhCategory || 'sem categoria'}`,
         render: (r) => (
           <div className="min-w-0">
             <p className="font-data text-[var(--text-primary)] font-medium truncate">
-              Cat. {r.cnhCategory} ·{' '}
-              <span
-                className={
-                  r.cnhPoints >= 25
-                    ? 'text-[var(--status-critical)] font-bold'
-                    : r.cnhPoints >= 18
-                    ? 'text-[var(--status-warning)] font-bold'
-                    : 'text-[var(--text-secondary)]'
-                }
-              >
-                {r.cnhPoints} pts
-              </span>
+              {r.cnhCategory ? `Cat. ${r.cnhCategory}` : 'Sem categoria'}
             </p>
             <p className="font-data text-[10px] text-[var(--text-muted)] truncate">
               {r.cnhNumber}
@@ -416,7 +415,7 @@ export function DriversCrud({
       }
       editingSubtitle={
         editingId
-          ? `ID ${draft.id} · Cadastrado em ${draft.createdAt} · CPF protegido LGPD na listagem`
+          ? `ID ${draft.id} · Cadastrado em ${draft.createdAt} · CPF protegido (LGPD): o sistema não exibe o número inteiro`
           : `ID previsto ${draft.id} · O WhatsApp habilita a indicação Zero-App em 1 clique`
       }
       onCreateNew={handleCreateNew}
@@ -441,7 +440,17 @@ export function DriversCrud({
               <CrudInput id="drv-id" value={draft.id} disabled mono />
             </CrudField>
 
-            <CrudField label="CPF" htmlFor="drv-cpf" required error={errors.cpf}>
+            <CrudField
+              label="CPF"
+              htmlFor="drv-cpf"
+              required={!editingId}
+              error={errors.cpf}
+              hint={
+                editingId
+                  ? `CPF atual: ${draft.cpfCurrentMasked || 'protegido'}. Deixe em branco para manter; digite os 11 dígitos só para trocar.`
+                  : undefined
+              }
+            >
               <CrudInput
                 id="drv-cpf"
                 mono
@@ -449,7 +458,7 @@ export function DriversCrud({
                 onChange={(e) =>
                   setDraft((d) => ({ ...d, cpf: maskCpf(e.target.value) }))
                 }
-                placeholder="000.000.000-00"
+                placeholder={editingId ? 'Em branco = manter o CPF atual' : '000.000.000-00'}
                 hasError={Boolean(errors.cpf)}
               />
             </CrudField>
@@ -517,7 +526,7 @@ export function DriversCrud({
               />
             </CrudField>
 
-            <CrudField label="Categoria CNH" htmlFor="drv-cat" required>
+            <CrudField label="Categoria CNH" htmlFor="drv-cat" required error={errors.cnhCategory}>
               <CrudSelect
                 id="drv-cat"
                 mono
@@ -529,6 +538,7 @@ export function DriversCrud({
                   }))
                 }
               >
+                <option value="">Selecione</option>
                 <option value="B">B</option>
                 <option value="C">C</option>
                 <option value="D">D</option>
@@ -552,24 +562,6 @@ export function DriversCrud({
                   setDraft((d) => ({ ...d, cnhValidUntil: e.target.value }))
                 }
                 hasError={Boolean(errors.cnhValidUntil)}
-              />
-            </CrudField>
-
-            <CrudField
-              label="Pontuação Atual (0–40)"
-              htmlFor="drv-pts"
-              hint="Monitoramento de suspensão Art. 261 CTB"
-            >
-              <CrudInput
-                id="drv-pts"
-                type="number"
-                mono
-                min={0}
-                max={40}
-                value={draft.cnhPoints}
-                onChange={(e) =>
-                  setDraft((d) => ({ ...d, cnhPoints: e.target.value }))
-                }
               />
             </CrudField>
           </CrudFormSection>
@@ -600,7 +592,7 @@ export function DriversCrud({
                 id="drv-filial"
                 value={draft.filial}
                 onChange={(e) => setDraft((d) => ({ ...d, filial: e.target.value }))}
-                placeholder="Ex.: Campinas / SP"
+                placeholder="Ex.: unidade ou base do condutor"
               />
             </CrudField>
 
@@ -619,7 +611,7 @@ export function DriversCrud({
                 id="drv-notes"
                 value={draft.notes}
                 onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
-                placeholder="Exame toxicológico, curso MOPP, histórico de direção defensiva..."
+                placeholder="Curso MOPP, histórico de direção defensiva, observações internas..."
               />
             </CrudField>
           </CrudFormSection>

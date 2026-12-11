@@ -11,11 +11,11 @@ A arquitetura resolve isso em dois modos complementares que alimentam o **mesmo 
 1. **Modo A — Webhooks de Plataformas Existentes (Zero troca de hardware):** o cliente configura o envio push de sua plataforma atual para `POST /v1/telemetry/webhooks/{provider}` (`traccar`, `sascar`, `autotrac`, `cobli`, `omnilink` ou `generic`), e um adaptador normaliza o JSON para o modelo interno.
 2. **Modo B — Gateway TCP/UDP Desacoplado (Rastreadores Diretos):** quando o cliente opta por apontar rastreadores diretamente para a SoftHam (Suntech ST310/ST4310, Teltonika Codec 8 Extended, Queclink GV55/GV300), um serviço leve de borda (`telemetry-tcp-gateway`, separado da API HTTP principal) decodifica pacotes binários/ASCII, agrupa em lotes de até 500 pontos e envia ao endpoint HTTP `/v1/telemetry/ingest/batch`.
 
-## Como a telemetria multiplica o valor dos módulos centrais
+## Como a telemetria amplia o valor dos módulos centrais
 
 | Módulo consumidor | Dado consumido da telemetria | Valor entregue ao cliente |
 | --- | --- | --- |
-| `operations-tco` | Odômetro automático (`odometerKm`) e horas de ignição | Atualiza custo por km em tempo real e dispara manutenção preventiva sem depender de digitação manual |
+| `operations-tco` | Odômetro automático (`odometerKm`) e horas de ignição | Atualiza o custo por km a cada leitura recebida e dispara manutenção preventiva sem depender de digitação manual |
 | `fines-sne-nic` | Posição GNSS, velocidade e crachá RFID no instante da autuação (`corroborate-fine`) | Confirma quem conduzia o veículo no horário exato da multa (prevenção de NIC) e fornece prova técnica para contestação de multas indevidas |
 | `demobilization-renave` | Evento `GEOFENCE_ENTER` no pátio de desmobilização | Abre automaticamente tarefa de vistoria fotográfica no app mobile do pátio assim que o veículo estaciona para venda |
 | `fleet-core` | Alerta `POWER_DISCONNECT` ou `SOS_PANIC` | Notificação imediata de risco patrimonial ou remoção indevida da bateria/rastreador |

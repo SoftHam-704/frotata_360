@@ -54,12 +54,12 @@ function createEmptyVehicleDraft(nextIndex: number): VehicleDraft {
     plate: '',
     model: '',
     renavam: '',
-    uf: 'SP',
-    crlvValidUntil: '2027-10-31',
-    exerciseYear: '2026',
+    uf: '',
+    crlvValidUntil: '',
+    exerciseYear: '',
     hasGravame: false,
-    filialCnpj: '14.892.310/0001-42',
-    filialName: 'Campinas / SP',
+    filialCnpj: '',
+    filialName: '',
     primaryDriver: '',
     active: true,
     notes: '',
@@ -75,7 +75,7 @@ function toDraft(record: VehicleRecord): VehicleDraft {
     renavam: record.renavam,
     uf: record.uf,
     crlvValidUntil: record.crlvValidUntil,
-    exerciseYear: String(record.exerciseYear),
+    exerciseYear: record.exerciseYear ? String(record.exerciseYear) : '',
     hasGravame: record.hasGravame,
     filialCnpj: record.filialCnpj,
     filialName: record.filialName,
@@ -121,18 +121,19 @@ export function VehiclesCrud({
 }: VehiclesCrudProps) {
   const records: VehicleRecord[] = useMemo(() => {
     return vehicles.map((v) => {
-      const crlvIso = v.crlvExpiresAt ? v.crlvExpiresAt.slice(0, 10) : '2027-12-31';
+      const crlvIso = v.crlvExpiresAt ? v.crlvExpiresAt.slice(0, 10) : '';
       const validity = computeDateValidityStatus(crlvIso);
       return {
         id: v.id,
         plate: v.plate,
-        model: v.modelName || 'Veículo da frota',
+        model: v.modelName || '',
         renavam: v.renavam,
         uf: v.uf,
         crlvValidUntil: crlvIso,
         crlvStatusLabel: validity.label,
         crlvTone: validity.tone,
-        exerciseYear: new Date().getFullYear(),
+        // o servidor nao guarda o ano de exercicio; 0 = sem dado (nunca o ano de hoje)
+        exerciseYear: 0,
         hasGravame: v.hasActiveGravame,
         filialCnpj: companyCnpj,
         filialName: `Unidade / ${v.uf}`,
@@ -185,9 +186,10 @@ export function VehiclesCrud({
     });
   }, [records, search, statusFilter, ufFilter]);
 
+  const noDateCount = records.filter((r) => !r.crlvValidUntil).length;
   const expiredCount = records.filter((r) => r.crlvTone === 'critical').length;
-  const warningCount = records.filter((r) => r.crlvTone === 'warning').length;
-  const subtitleSummary = `${records.length} veículos · ${expiredCount} CRLV-e vencido · ${warningCount} vencendo ≤30d`;
+  const warningCount = records.filter((r) => r.crlvValidUntil && r.crlvTone === 'warning').length;
+  const subtitleSummary = `${records.length} veículos · ${expiredCount} CRLV-e vencido · ${warningCount} vencendo ≤30d${noDateCount ? ` · ${noDateCount} sem validade informada` : ''}`;
 
   const handleCreateNew = () => {
     setEditingId(null);
@@ -226,6 +228,9 @@ export function VehiclesCrud({
     }
     if (draft.renavam.trim().length < 9) {
       nextErrors.renavam = 'RENAVAM deve conter entre 9 e 11 dígitos numéricos.';
+    }
+    if (!draft.uf) {
+      nextErrors.uf = 'Selecione a UF de registro.';
     }
     if (!draft.crlvValidUntil) {
       nextErrors.crlvValidUntil = 'Informe a validade do CRLV-e.';
@@ -294,7 +299,7 @@ export function VehiclesCrud({
         exportValue: (r) => r.model,
         render: (r) => (
           <div className="min-w-0">
-            <p className="font-bold text-[var(--text-primary)] truncate">{r.model}</p>
+            <p className="font-bold text-[var(--text-primary)] truncate">{r.model || 'Modelo não informado'}</p>
             <p className="text-[11px] text-[var(--text-muted)] truncate">
               {r.primaryDriver} · {r.filialName}
             </p>
@@ -472,13 +477,14 @@ export function VehiclesCrud({
               />
             </CrudField>
 
-            <CrudField label="UF de Registro" htmlFor="veh-uf" required>
+            <CrudField label="UF de Registro" htmlFor="veh-uf" required error={errors.uf}>
               <CrudSelect
                 id="veh-uf"
                 mono
                 value={draft.uf}
                 onChange={(e) => setDraft((d) => ({ ...d, uf: e.target.value }))}
               >
+                <option value="">Selecione</option>
                 {UF_LIST.map((uf) => (
                   <option key={uf} value={uf}>
                     {uf}
@@ -577,7 +583,7 @@ export function VehiclesCrud({
                 onChange={(e) =>
                   setDraft((d) => ({ ...d, filialName: e.target.value }))
                 }
-                placeholder="Ex.: Campinas / SP"
+                placeholder="Ex.: unidade ou base do veículo"
               />
             </CrudField>
 

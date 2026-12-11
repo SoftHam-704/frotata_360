@@ -90,6 +90,16 @@ function daysLeftFromToday(day: string): number | null {
   return Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
 }
 
+/**
+ * Horas ate o fim do dia civil informado (23:59:59.999 em Sao Paulo, UTC-3 fixo), contadas de agora.
+ * Mesmo criterio de deadlineStatus (shared-domain): vencido = negativo; urgente = ate 72 h. null sem data valida.
+ */
+function hoursUntilEndOfDaySP(day: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const end = Date.parse(`${day}T23:59:59.999-03:00`);
+  return Number.isFinite(end) ? (end - Date.now()) / 3_600_000 : null;
+}
+
 /** ISO -> valor de <input type="datetime-local"> no horario de Sao Paulo. */
 function isoToLocalInput(iso: string): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
@@ -325,6 +335,8 @@ export function FinesCrud({
   const sneSavingsValue = sneKnownEligible ? parsedBaseValue * 0.4 : 0;
   const draftNicDaysLeft =
     draft.deadlineMode === 'informado' && draft.nicDeadline ? daysLeftFromToday(draft.nicDeadline) : null;
+  const draftHoursLeft =
+    draft.deadlineMode === 'informado' && draft.nicDeadline ? hoursUntilEndOfDaySP(draft.nicDeadline) : null;
 
   const openRows = records.filter((r) => r.status !== 'Indicação Confirmada');
   // urgente = prazo de fonte a 72 h ou menos; vencido, desconhecido e a confirmar sao contados a parte
@@ -847,21 +859,23 @@ export function FinesCrud({
             rightBadge={
               <span
                 className={`font-data text-[10px] font-bold px-2 py-0.5 rounded border ${
-                  draftNicDaysLeft === null
+                  draftNicDaysLeft === null || draftHoursLeft === null
                     ? 'bg-[var(--bg-surface-elevated)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                    : draftNicDaysLeft < 0
+                    : draftHoursLeft < 0
                     ? 'bg-[var(--status-critical-bg)] text-[var(--status-critical)] border-[var(--status-critical-border)]'
-                    : draftNicDaysLeft <= 3
+                    : draftHoursLeft <= 72
                     ? 'bg-[var(--status-warning-bg)] text-[var(--status-warning)] border-[var(--status-warning-border)]'
                     : 'bg-[var(--status-regular-bg)] text-[var(--status-regular)] border-[var(--status-regular-border)]'
                 }`}
               >
-                {draftNicDaysLeft === null
+                {draftNicDaysLeft === null || draftHoursLeft === null
                   ? draft.deadlineMode === 'notificacao'
                     ? 'Prazo calculado ao gravar'
                     : 'Prazo desconhecido'
-                  : draftNicDaysLeft < 0
-                  ? `Vencido (${Math.abs(draftNicDaysLeft)}d)`
+                  : draftHoursLeft < 0
+                  ? 'Vencido'
+                  : draftHoursLeft <= 72
+                  ? `Urgente (≤72 h)`
                   : `Faltam ${draftNicDaysLeft}d`}
               </span>
             }

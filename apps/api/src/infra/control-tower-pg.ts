@@ -124,7 +124,12 @@ export async function appendWormEventTx(
 /** Fluxo bloqueado por regra (nao e erro de servidor): a API responde 409 com o codigo. */
 export class FineFlowBlockedError extends Error {
   readonly statusCode = 409;
-  readonly code: 'SEM_CONDUTOR' | 'PRAZO_DESCONHECIDO' | 'PRAZO_A_CONFIRMAR' | 'PRAZO_VENCIDO';
+  readonly code:
+    | 'SEM_CONDUTOR'
+    | 'PRAZO_DESCONHECIDO'
+    | 'PRAZO_A_CONFIRMAR'
+    | 'PRAZO_VENCIDO'
+    | 'MULTA_COM_TRILHA';
   constructor(code: FineFlowBlockedError['code'], message: string) {
     super(message);
     this.name = 'FineFlowBlockedError';
@@ -1222,7 +1227,8 @@ export async function dispatchZeroAppLinkPg(
       '',
       `SoftHam Frotas 360 — Indicação de Condutor (NIC)`,
       `Placa: ${baseResult.plate} | AIT: ${baseResult.aitNumber}`,
-      `Confirme sua indicação em 2 toques (sem instalar app) para evitar multa multiplicada:`,
+      `Confirme sua indicação em 2 toques (sem instalar app). Sem a indicação, a empresa pode receber a multa NIC, que é 2× a multa original (CTB art. 257, § 8º).`,
+      `Este link vale até o prazo legal informado: ${formatDateSP(baseResult.linkExpiresAt)}.`,
       deepLink,
     ].join('\n');
 
@@ -1869,8 +1875,19 @@ export async function deleteFinePg(
   fineId: string,
 ) {
   return withTenantContext(pool, empresaId, async (client) => {
-    await client.query('DELETE FROM frotas.driver_nomination_terms WHERE fine_id = $1', [fineId]);
-    await client.query('DELETE FROM frotas.audited_savings WHERE fine_id = $1', [fineId]);
+    // T4 (T2 desvio 10): a trilha de economia e so de inclusao. Multa com termo de indicacao ou economia registrada
+    // nao e apagada (nem os registros dela); o gestor registra contestacao/cancelamento em vez de excluir.
+    const trail = await client.query<{ has_savings: boolean; has_terms: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM frotas.audited_savings WHERE fine_id = $1) AS has_savings,
+              EXISTS (SELECT 1 FROM frotas.driver_nomination_terms WHERE fine_id = $1) AS has_terms`,
+      [fineId],
+    );
+    if (trail.rows[0]?.has_savings || trail.rows[0]?.has_terms) {
+      throw new FineFlowBlockedError(
+        'MULTA_COM_TRILHA',
+        'Multa com indicação ou economia registrada não pode ser excluída; registre a contestação/cancelamento.',
+      );
+    }
     const res = await client.query<{ id: string; ait_number: string }>(
       'DELETE FROM frotas.traffic_fines WHERE id = $1 RETURNING id, ait_number',
       [fineId],

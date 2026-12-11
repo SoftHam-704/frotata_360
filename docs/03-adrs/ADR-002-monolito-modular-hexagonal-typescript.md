@@ -18,7 +18,7 @@ Adotar na **Fase 1 (Multas & Compliance da Frota Circulante)** uma arquitetura e
    - Organizado apenas nos domínios vivos da Fase 1: `auth-tenant` (porteiro + `search_path`), `certificates-vault` (AES-256-GCM), `fleet-drivers` (veículos, motoristas, escalas), `efrotas-inbox` (webhook `< 1s` + worker interno `SKIP LOCKED`), `fines-sne-nic` (multas, fluxo Zero-App NIC, economia auditada), `audit-worm` (SHA-256 + NTP.br) e `iris` (Fase A).
    - Reutiliza as regras puras já testadas em `packages/shared-domain` e os contratos em `packages/efrotas-contract`.
 2. **Frontend Web + PWA Zero-App para Motorista (`React / Next.js`):**
-   - Portal executivo para gestores (Torre de Controle 360°, Fila de 72h, Extrato Forense de Economia Auditada, Ranking por Motorista/Placa).
+   - Portal executivo para gestores (Torre de Controle 360°, Fila de Urgência, Extrato Forense de Economia Auditada, Ranking por Motorista/Placa).
    - Rotas leves e responsivas (PWA) acessadas via **link seguro no WhatsApp** para o motorista assinar a indicação de condutor (NIC) em 2 toques e visualizar o CRLV-e — eliminando a necessidade de app nativo (`apps/mobile`) na Fase 1.
 3. **Hospedagem e remoção de AWS:**
    - Infraestrutura alvo exclusivamente **Hostinger → Nuvion (Brasil)**. Os diretórios `infra/terraform/*` (AWS) e `apps/mobile/*` ficam congelados/fora de escopo na Fase 1.

@@ -902,7 +902,7 @@ export function LoginBladeView({
                         Economia Auditada
                       </p>
                       <p className="mt-0.5 text-[11px] text-[#78959D] leading-snug">
-                        Prazo ≤7d + trava Art. 257 §8º CTB
+                        Multa NIC = 2× a original (CTB art. 257 §8º)
                       </p>
                     </div>
 
@@ -917,7 +917,7 @@ export function LoginBladeView({
                         Indicação em 15s
                       </p>
                       <p className="mt-0.5 text-[11px] text-[#78959D] leading-snug">
-                        Link WhatsApp + prova NTP.br
+                        Link no WhatsApp, sem senha e sem app
                       </p>
                     </div>
                   </div>

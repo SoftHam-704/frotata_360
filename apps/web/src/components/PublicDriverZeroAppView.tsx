@@ -27,7 +27,7 @@ function formatDateBr(iso: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleDateString('pt-BR');
+  return d.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 }
 
 export function PublicDriverZeroAppView({ token }: PublicDriverZeroAppViewProps) {
@@ -161,6 +161,13 @@ export function PublicDriverZeroAppView({ token }: PublicDriverZeroAppViewProps)
               </div>
             </div>
 
+            {data.decision === 'PENDING' && !decisionResult && !data.unavailableReason && !data.expired && data.driverIdDeadlineIso && (
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Este link vale até o prazo legal para indicar o condutor, em{' '}
+                <strong className="text-[var(--text-secondary)]">{formatDateBr(data.driverIdDeadlineIso)}</strong>.
+              </p>
+            )}
+
             {error && (
               <div className="rounded-xl px-3.5 py-2.5 bg-[var(--status-critical-bg)] border border-[var(--status-critical-border)] text-xs text-[var(--status-critical)] flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -173,10 +180,10 @@ export function PublicDriverZeroAppView({ token }: PublicDriverZeroAppViewProps)
               <div className="rounded-xl p-4 bg-[var(--status-regular-bg)] border border-[var(--status-regular-border)] flex flex-col gap-2">
                 <div className="flex items-center gap-2 text-[var(--status-regular)] font-bold text-sm">
                   <CheckCircle2 className="w-5 h-5" />
-                  Indicação Confirmada com Prova WORM
+                  Indicação confirmada
                 </div>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Sua assinatura eletrônica foi registrada e a multa NIC multiplicada foi evitada.
+                  Sua indicação foi registrada dentro do prazo legal. Guarde o código abaixo como comprovante.
                 </p>
                 <div className="font-data text-[10px] text-[var(--text-muted)] break-all pt-1 border-t border-[var(--status-regular-border)]/40">
                   SHA-256: {decisionResult?.termHashSha256 ?? data.termHashSha256 ?? 'registrado'}
@@ -193,10 +200,13 @@ export function PublicDriverZeroAppView({ token }: PublicDriverZeroAppViewProps)
                   <strong>{decisionResult?.contestReason ?? data.contestReason}</strong>
                 </p>
               </div>
-            ) : data.expired ? (
+            ) : data.unavailableReason || data.expired ? (
               <div className="rounded-xl p-4 bg-[var(--status-critical-bg)] border border-[var(--status-critical-border)] text-xs text-[var(--status-critical)] flex items-center gap-2">
                 <Clock className="w-4 h-4 shrink-0" />
-                <span>Este link expirou. Solicite um novo link ao gestor da frota.</span>
+                <span>
+                  {data.unavailableMessage ??
+                    'O prazo legal para indicar o condutor desta multa terminou, e este link não vale mais. Fale com o gestor da frota.'}
+                </span>
               </div>
             ) : mode === 'idle' ? (
               <div className="flex flex-col gap-2.5">
@@ -284,7 +294,7 @@ export function PublicDriverZeroAppView({ token }: PublicDriverZeroAppViewProps)
 
         <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-center gap-1.5 font-data text-[10px] text-[var(--text-muted)]">
           <Lock className="w-3 h-3" />
-          SoftHam Frotas 360 · Prova Forense WORM SHA-256
+          SoftHam Frotas 360 · Registro auditável com hash SHA-256
         </div>
       </div>
     </div>

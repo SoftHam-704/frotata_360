@@ -247,7 +247,7 @@ export function DriverZeroApp({
                       enviado ao SERPRO e-Frotas. Multa NIC evitada.
                     </p>
                     <p className="mt-1.5 font-data text-[10px] text-[var(--text-muted)] break-all">
-                      Prova digital NTP.br UTC-3 · sha256:9f4a{current.driverCpfLast4}c81e…{current.plate.toLowerCase()}2b
+                      Registro auditável UTC-3 · sha256:9f4a{current.driverCpfLast4}c81e…{current.plate.toLowerCase()}2b
                     </p>
                   </div>
                 </div>
@@ -279,7 +279,7 @@ export function DriverZeroApp({
                           : 'text-[var(--status-warning)]'
                       }`}
                     >
-                      Prazo legal para evitar multa NIC ({current.nicMultiplier}x)
+                      Prazo legal para evitar a multa NIC (2× a multa original)
                     </p>
                     <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
                       Responda antes do encerramento no SENATRAN
@@ -434,7 +434,8 @@ export function DriverZeroApp({
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       CPF validado — pronto para confirmar
                     </p>
-                  ) : (
+                  ) : import.meta.env.DEV ? (
+                    // D-49: atalho de simulacao so em desenvolvimento
                     <button
                       type="button"
                       onClick={() => handleDigitChange(current.driverCpfLast4)}
@@ -442,7 +443,7 @@ export function DriverZeroApp({
                     >
                       Preencher dígito de teste ({current.driverCpfLast4})
                     </button>
-                  )}
+                  ) : null}
 
                   {!showContestForm ? (
                     <div className="flex flex-col gap-2.5 pt-1">
@@ -510,7 +511,7 @@ export function DriverZeroApp({
                     </form>
                   )}
 
-                  {/* Aviso de Prova Digital Jurídica (Timestamp NTP.br + Hash SHA-256) */}
+                  {/* Aviso de registro auditável (hora do servidor + hash SHA-256) */}
                   <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-start gap-2 text-[11px] text-[var(--text-muted)]">
                     <ShieldCheck
                       className="w-3.5 h-3.5 text-[#047C94] dark:text-[#68ACBF] shrink-0 mt-0.5"
@@ -518,10 +519,10 @@ export function DriverZeroApp({
                     />
                     <div className="leading-snug">
                       <p className="font-medium text-[var(--text-secondary)]">
-                        Prova digital auditável · Timestamp NTP.br + Hash SHA-256
+                        Registro auditável · hora do servidor + hash SHA-256
                       </p>
                       <p className="font-data text-[10px] text-[var(--text-muted)] mt-0.5 break-all">
-                        NTP.br UTC-3 · sha256:9f4a{current.driverCpfLast4}c81e…{current.plate.toLowerCase()}2b
+                        UTC-3 · sha256:9f4a{current.driverCpfLast4}c81e…{current.plate.toLowerCase()}2b
                       </p>
                     </div>
                   </div>
@@ -735,10 +736,10 @@ export function DriverZeroApp({
           <section className="rounded-xl glass-surface overflow-hidden">
             <div className="p-5 border-b border-[var(--border-subtle)]">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">
-                Selecionar Auto da Fila 72h para Simulação
+                Selecionar Auto da Fila de Urgência para Simulação
               </h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Qualquer confirmação ou contestação feita no celular atualiza em tempo real a Torre de Controle 360°.
+                Qualquer confirmação ou contestação feita neste simulador atualiza a Torre de Controle 360° na próxima atualização da tela.
               </p>
             </div>
             <div className="divide-y divide-[var(--border-subtle)]">

@@ -17,7 +17,7 @@ Gestores de frota e diretores financeiros ignoram painéis cheios de gráficos g
 Logo após validar o CNPJ e o acesso ao e-Frotas, o sistema varre automaticamente todos os veículos ativos da empresa e apresenta a tela **Dinheiro na Mesa**. Esse painel exibe quatro números em reais e em prazo imediato:
 
 - Valor exato de economia disponível hoje aplicando o desconto de 40% do SNE (CTB art. 284) nas multas abertas dentro do prazo.
-- Valor de multas NIC em risco de cobrança em dobro caso o condutor real não seja indicado antes do vencimento (CTB art. 257 § 8º).
+- Valor de multas NIC em risco: a multa NIC é 2× a multa original (exposição total, multa + NIC, = 3×) caso o condutor real não seja indicado dentro do prazo legal (CTB art. 257 § 8º).
 - Quantidade de veículos circulando com CRLV-e vencido, recall pendente ou restrição RENAJUD/gravame.
 - Projeção de retorno financeiro mensal comparada à assinatura do software.
 
@@ -31,7 +31,7 @@ O gestor não procura problemas em planilhas. A fila de prioridades ordena autom
 
 ### 3. Motorista resolvendo NIC em dois toques no celular
 
-A maior fonte de prejuízo silencioso em frotas PJ é a multa por Não Identificação de Condutor (NIC), que dobra o valor da autuação quando a empresa perde o prazo ou depende de papel assinado. No aplicativo móvel do SoftHam Frotas 360, assim que o webhook do SERPRO registra uma nova autuação, o motorista alocado recebe uma notificação com foto/local da infração, termo digital e dois botões: assumir a indicação ou abrir contestação com justificativa.
+A maior fonte de prejuízo silencioso em frotas PJ é a multa por Não Identificação de Condutor (NIC), que gera uma multa de 2× o valor da autuação original (somada a ela, 3× no total) quando a empresa perde o prazo ou depende de papel assinado. No aplicativo móvel do SoftHam Frotas 360, assim que o webhook do SERPRO registra uma nova autuação, o motorista alocado recebe uma notificação com foto/local da infração, termo digital e dois botões: assumir a indicação ou abrir contestação com justificativa.
 
 No mesmo aplicativo, o motorista carrega o CRLV-e digital sempre atualizado para fiscalização em rodovia e faz checklists fotográficos rápidos na retirada e devolução do veículo.
 
