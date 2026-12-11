@@ -67,8 +67,8 @@ Ver `war-games/war-game-v5-addendum-01-auditoria-e-demonstracao.md`. Decisões r
 
 | ID | Decisão | Status |
 |---|---|---|
-| D-54 | Origem de prazos e CRLV (migration 014) e legado marcado | pendente |
-| D-55 | Economias antigas recalculadas e marcadas "não auditada" | pendente |
+| D-54 | Origem de prazos e CRLV (migration 014) e legado marcado | **aprovada** — direção, 2026-12-11 ("aprovo D-54 e D-55") |
+| D-55 | Economias antigas recalculadas e marcadas "não auditada" | **aprovada** — direção, 2026-12-11 ("aprovo D-54 e D-55") |
 | D-56 | Campo "admite indicação" por multa | pendente |
 | D-57 | Webhook e-Frotas com HMAC obrigatório e marcado não integrado | pendente |
 | D-58 | Portão único de envio externo + modo demonstração | pendente |
