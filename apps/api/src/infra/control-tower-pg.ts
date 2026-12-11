@@ -669,13 +669,13 @@ export async function createVehiclePg(
   empresaId: number,
   actorUserId: string,
   input: {
-    legalEntityId?: string;
+    legalEntityId?: string | undefined;
     plate: string;
     renavam: string;
     uf: BrazilianUf;
-    modelName?: string;
-    crlvExpiresAt?: string | null;
-    hasActiveGravame?: boolean;
+    modelName?: string | undefined;
+    crlvExpiresAt?: string | null | undefined;
+    hasActiveGravame?: boolean | undefined;
   },
 ) {
   if (!(input.uf in UF_CAPABILITIES_2026)) {
@@ -749,9 +749,9 @@ export async function createDriverPg(
     name: string;
     cpf: string;
     cnhNumber: string;
-    cnhCategory?: string;
+    cnhCategory?: string | undefined;
     cnhExpiresAt: string;
-    phoneWhatsapp?: string;
+    phoneWhatsapp?: string | undefined;
   },
 ) {
   const cpf = normalizeCpf(input.cpf);
@@ -801,14 +801,14 @@ export async function createFinePg(
   input: {
     plate: string;
     aitNumber: string;
-    issuingAgency?: string;
-    infractionCode?: string;
+    issuingAgency?: string | undefined;
+    infractionCode?: string | undefined;
     description: string;
     originalAmountCents: number;
-    driverId?: string | null;
-    infractionDateIso?: string;
-    sneDeadlineIso?: string;
-    driverIdDeadlineIso?: string;
+    driverId?: string | null | undefined;
+    infractionDateIso?: string | undefined;
+    sneDeadlineIso?: string | undefined;
+    driverIdDeadlineIso?: string | undefined;
   },
 ) {
   const plate = normalizePlate(input.plate);
@@ -894,7 +894,7 @@ export async function dispatchZeroAppLinkPg(
   empresaId: number,
   actorUserId: string,
   fineId: string,
-  options?: { cnpjDigits?: string },
+  options?: { cnpjDigits?: string | undefined },
 ) {
   const baseResult = await withTenantContext(pool, empresaId, async (client) => {
     const fineRes = await client.query<{
@@ -1059,7 +1059,7 @@ export async function confirmDriverNominationPg(
   empresaId: number,
   actorUserId: string,
   fineId: string,
-  input: { cpfLast4?: string; ipAddress?: string },
+  input: { cpfLast4?: string | undefined; ipAddress?: string | undefined },
 ) {
   return withTenantContext(pool, empresaId, async (client) => {
     const fineRes = await client.query<{
@@ -1296,10 +1296,10 @@ export async function updateVehiclePg(
     plate: string;
     renavam: string;
     uf: BrazilianUf;
-    modelName?: string;
-    crlvExpiresAt?: string | null;
-    hasActiveGravame?: boolean;
-    status?: 'ACTIVE' | 'MAINTENANCE' | 'DEMOBILIZING' | 'INACTIVE';
+    modelName?: string | undefined;
+    crlvExpiresAt?: string | null | undefined;
+    hasActiveGravame?: boolean | undefined;
+    status?: 'ACTIVE' | 'MAINTENANCE' | 'DEMOBILIZING' | 'INACTIVE' | undefined;
   },
 ) {
   if (!(input.uf in UF_CAPABILITIES_2026)) {
@@ -1375,7 +1375,8 @@ export async function deleteVehiclePg(
       'DELETE FROM frotas.vehicles WHERE id = $1 RETURNING id, plate',
       [vehicleId],
     );
-    if (res.rows.length === 0) {
+    const deletedVehicle = res.rows[0];
+    if (!deletedVehicle) {
       throw new Error('Veiculo nao encontrado.');
     }
 
@@ -1384,7 +1385,7 @@ export async function deleteVehiclePg(
       action: 'VEHICLE_DELETED',
       entityType: 'vehicle',
       entityId: vehicleId,
-      payload: { plate: res.rows[0].plate },
+      payload: { plate: deletedVehicle.plate },
     });
 
     return { deleted: true, id: vehicleId };
@@ -1400,10 +1401,10 @@ export async function updateDriverPg(
     name: string;
     cpf: string;
     cnhNumber: string;
-    cnhCategory?: string;
+    cnhCategory?: string | undefined;
     cnhExpiresAt: string;
-    phoneWhatsapp?: string;
-    status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE';
+    phoneWhatsapp?: string | undefined;
+    status?: 'ACTIVE' | 'INACTIVE' | 'ON_LEAVE' | undefined;
   },
 ) {
   const cpf = normalizeCpf(input.cpf);
@@ -1458,7 +1459,8 @@ export async function deleteDriverPg(
       'DELETE FROM frotas.drivers WHERE id = $1 RETURNING id, name',
       [driverId],
     );
-    if (res.rows.length === 0) {
+    const deletedDriver = res.rows[0];
+    if (!deletedDriver) {
       throw new Error('Motorista nao encontrado.');
     }
 
@@ -1467,7 +1469,7 @@ export async function deleteDriverPg(
       action: 'DRIVER_DELETED',
       entityType: 'driver',
       entityId: driverId,
-      payload: { name: res.rows[0].name },
+      payload: { name: deletedDriver.name },
     });
 
     return { deleted: true, id: driverId };
@@ -1482,14 +1484,14 @@ export async function updateFinePg(
   input: {
     plate: string;
     aitNumber: string;
-    issuingAgency?: string;
-    infractionCode?: string;
+    issuingAgency?: string | undefined;
+    infractionCode?: string | undefined;
     description: string;
     originalAmountCents: number;
-    sneEligible?: boolean;
-    driverIdDeadlineIso?: string;
-    driverId?: string | null;
-    status?: string;
+    sneEligible?: boolean | undefined;
+    driverIdDeadlineIso?: string | undefined;
+    driverId?: string | null | undefined;
+    status?: string | undefined;
   },
 ) {
   const plate = normalizePlate(input.plate);
@@ -1566,7 +1568,8 @@ export async function deleteFinePg(
       'DELETE FROM frotas.traffic_fines WHERE id = $1 RETURNING id, ait_number',
       [fineId],
     );
-    if (res.rows.length === 0) {
+    const deletedFine = res.rows[0];
+    if (!deletedFine) {
       throw new Error('Multa nao encontrada.');
     }
 
@@ -1575,7 +1578,7 @@ export async function deleteFinePg(
       action: 'FINE_DELETED',
       entityType: 'traffic_fine',
       entityId: fineId,
-      payload: { aitNumber: res.rows[0].ait_number },
+      payload: { aitNumber: deletedFine.ait_number },
     });
 
     return { deleted: true, id: fineId };

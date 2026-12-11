@@ -102,6 +102,7 @@ export function verifyAuthToken(token: string): AuthTokenPayload | null {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [header, body, sig] = parts;
+  if (header === undefined || body === undefined || sig === undefined) return null;
   const expectedSig = base64UrlEncode(
     crypto.createHmac('sha256', getJwtSecret()).update(`${header}.${body}`).digest(),
   );

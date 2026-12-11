@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { matchGroup } from './route-match.ts';
 import { checkIssuerCoherence, checkNumberAndSeriesMatchKey, checkQuantityPerChassis, type NfeRuleFinding } from '../../../../packages/shared-domain/src/nfe-structural-rules.ts';
 import { getFiscalOperationType } from '../../../../packages/shared-domain/src/fiscal-operation-types.ts';
 import { readFiscalAccessKey, fiscalKeyModel, FISCAL_DOCUMENT_MODELS } from '../../../../packages/shared-domain/src/fiscal-access-key.ts';
@@ -851,7 +852,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
   }
   const docMatch = /^documents\/([^/]+)$/.exec(route);
   if (docMatch && method === 'GET') {
-    const doc = await repo.getDocument(docMatch[1]);
+    const doc = await repo.getDocument(matchGroup(docMatch, 1));
     if (!doc) throw new FiscalError(404, 'Documento fiscal nao encontrado.');
     send(200, { documento: doc, alertas: documentFindings(doc, ctx.storeDocument) });
     return true;
@@ -898,7 +899,8 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     const results: Array<{ status: number; body: Record<string, unknown> }> = [];
     for (const f of files) { if (results.length) await yieldLoop(); results.push(await importOne(ctx, f)); }
     const ok = results.filter((r) => r.status === 201 || r.status === 200).length;
-    send(ok === 0 ? results[0].status === 413 ? 413 : results.every((r) => r.status === results[0].status) ? results[0].status : 422 : 200, {
+    const firstStatus = results[0]?.status;
+    send(ok === 0 ? firstStatus === 413 ? 413 : results.every((r) => r.status === firstStatus) ? firstStatus ?? 422 : 422 : 200, {
       resumo: { recebidos: results.length, importados: ok, recusados: results.length - ok },
       resultados: results.map((r) => r.body), autenticidadeSefazConsultada: false,
       limites: { maxArquivos: XML_MAX_FILES, maxBytesPorArquivo: XML_MAX_BYTES, maxBytesCorpo: XML_MAX_BODY_BYTES } });
@@ -913,7 +915,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     const reason = str(body.reason);
     if (!reason || reason.length < 10) throw new FiscalError(422, 'Informe o motivo da correcao (minimo 10 caracteres).');
     if (reason.length > 500) throw new FiscalError(422, 'O motivo deve ter no maximo 500 caracteres.');
-    const doc = await repo.setDirection(dirMatch[1], { actor: ctx.actor.id, direction, reason, storeDocuments: [...(ctx.storeDocuments ?? []), ...(ctx.storeDocument ? [ctx.storeDocument] : [])] });
+    const doc = await repo.setDirection(matchGroup(dirMatch, 1), { actor: ctx.actor.id, direction, reason, storeDocuments: [...(ctx.storeDocuments ?? []), ...(ctx.storeDocument ? [ctx.storeDocument] : [])] });
     if (!doc) throw new FiscalError(404, 'Documento fiscal nao encontrado.');
     send(200, { documento: doc });
     return true;
@@ -922,7 +924,7 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
   if (linkMatch && method === 'PUT') {
     if (deny(ctx, requireRoles(ctx.actor.role, WRITERS, 'vincular documentos fiscais'))) return true;
     const body = await ctx.readBody();
-    const doc = await repo.getDocument(linkMatch[1]);
+    const doc = await repo.getDocument(matchGroup(linkMatch, 1));
     if (!doc) throw new FiscalError(404, 'Documento fiscal nao encontrado.');
     if (!('assetId' in body) && !('operationId' in body)) throw new FiscalError(422, 'Informe assetId e/ou operationId (null desfaz o vinculo).');
     const assetId = 'assetId' in body ? str(body.assetId) : doc.linkedAssetId;
@@ -964,7 +966,8 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
   }
   const ruleMatch = /^rules\/([^/]+)(?:\/(approve|revoke|new-version))?$/.exec(route);
   if (ruleMatch && (method === 'PUT' || method === 'POST') && (method === 'PUT') === !ruleMatch[2]) {
-    const [, id, action] = ruleMatch;
+    const id = matchGroup(ruleMatch, 1);
+    const action = ruleMatch[2];
     if (action === 'approve' && deny(ctx, requireAdmin(ctx.actor.role, 'aprovar regras da matriz fiscal'))) return true;
     if (action === 'revoke' && deny(ctx, requireAdmin(ctx.actor.role, 'revogar regras da matriz fiscal'))) return true;
     if (action !== 'approve' && action !== 'revoke' && deny(ctx, requireRoles(ctx.actor.role, WRITERS, 'alterar regras da matriz fiscal'))) return true;
@@ -1070,7 +1073,10 @@ export async function buildReconciliation(ctx: Pick<FiscalRouteContext, 'repo' |
   // o XML so e lido (e reparseado) onde o chassi lido pode ser comparado: ha documento autorizado com XML E alguma outra via do fato traz chassi
   // (as vias do fato, exceto o documento, vem do contrato do dominio: o nome da terceira nao e citado aqui)
   const hasOtherChassis = (s: ReconciliationSeed) => Object.entries(s.fact).some(([k, v]) => k !== 'document' && Boolean((v as { chassis?: unknown } | null)?.chassis));
-  const withXmlIds = matched.flatMap((d, i) => (d && d.status !== 'RECEBIDA_NAO_AUTORIZADA' && d.hasXml && hasOtherChassis(seeds[i]) ? [d.id] : []));
+  const withXmlIds = matched.flatMap((d, i) => {
+    const seed = seeds[i];
+    return d && seed && d.status !== 'RECEBIDA_NAO_AUTORIZADA' && d.hasXml && hasOtherChassis(seed) ? [d.id] : [];
+  });
   const chassis = withXmlIds.length ? await ctx.repo.chassisFor(withXmlIds) : new Map<string, string>();
   const extra = new Map<string, Array<{ tipo: string; severidade: 'ERRO' | 'ALERTA'; vias: string[]; mensagem: string }>>();
   const facts: ReconciliationFact[] = seeds.map((s, i) => {

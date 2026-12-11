@@ -144,7 +144,7 @@ export function scanFreeText(raw: string | null): { chassi: string | null; placa
   }
   const pl = /PLACA\s*[:\-]?\s*([A-Z]{3}-?\d[A-Z0-9]\d{2})(?![A-Z0-9])/.exec(t) ?? /(?<![A-Z0-9])([A-Z]{3}-?\d[A-Z0-9]\d{2})(?![A-Z0-9])/.exec(t);
   const rn = /RENAVAM\s*[:\-]?\s*(\d{9,11})(?!\d)/.exec(t);
-  return { chassi, placa: pl ? pl[1].replace('-', '') : null, renavam: rn ? rn[1] : null };
+  return { chassi, placa: pl?.[1]?.replace('-', '') ?? null, renavam: rn?.[1] ?? null };
 }
 
 function onlyDigitsOrKey(v: unknown): string | null {
@@ -318,7 +318,7 @@ export function readFiscalXml(xmlInput: unknown): FiscalXmlReading {
   const cStat = cStatRaw && /^\d{1,4}$/.test(cStatRaw) ? Number(cStatRaw) : null;
   const protocolo = text(infProt?.nProt);
   // a chave do protocolo e parte da prova de autorizacao: ausente = nao autorizada
-  const autorizada = Boolean(infProt) && protKey === chave && cStat !== null && FISCAL_AUTHORIZED_CSTAT[ex.model].includes(cStat) && Boolean(protocolo);
+  const autorizada = Boolean(infProt) && protKey === chave && cStat !== null && FISCAL_AUTHORIZED_CSTAT[ex.model]?.includes(cStat) === true && Boolean(protocolo);
   if (!infProt) avisos.push(`XML sem protocolo de autorizacao (${ex.protName}): o documento consta como recebido, nao autorizado.`);
   else if (!protKey) avisos.push(`O protocolo nao traz a chave do documento (${ex.protKeyField}): nao conta como autorizacao.`);
   else if (!autorizada) avisos.push(`O protocolo traz o codigo ${cStat ?? 'ilegivel'}, que nao e de documento autorizado.`);

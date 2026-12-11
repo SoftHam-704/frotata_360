@@ -100,12 +100,12 @@ export async function createDemobilizationCasePg(
   actorUserId: string,
   input: {
     vehicleId: string;
-    sellerPrimaryCnae?: string;
-    sellerSecondaryCnaes?: string[];
-    isIteBodybuilder?: boolean;
-    buyerName?: string | null;
-    buyerDocument?: string | null;
-    saleValueCents?: number;
+    sellerPrimaryCnae?: string | undefined;
+    sellerSecondaryCnaes?: string[] | undefined;
+    isIteBodybuilder?: boolean | undefined;
+    buyerName?: string | null | undefined;
+    buyerDocument?: string | null | undefined;
+    saleValueCents?: number | undefined;
   },
 ): Promise<DemobilizationCaseRecord> {
   return withTenantContext(pool, empresaId, async (client) => {
@@ -358,7 +358,7 @@ export async function getAuditTrailWithVerificationPg(
       expectedPrevHash = row.event_hash;
     }
 
-    const latestHash = rows.length > 0 ? rows[rows.length - 1].event_hash : null;
+    const latestHash = rows[rows.length - 1]?.event_hash ?? null;
     const recentDesc = rows
       .slice(-Math.max(1, limit))
       .reverse()

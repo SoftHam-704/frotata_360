@@ -137,6 +137,7 @@ export function reconcileFiscalFacts(facts: ReconciliationFact[]): Reconciliatio
       if (present.length < 2) return; // um campo so numa via nao e comparacao
       viasComparadas.push({ campo, vias: present.map((p) => p.via), simulado: present.some((p) => p.via === 'RENAVE') });
       const base = present[0];
+      if (base === undefined) return;
       for (const other of present.slice(1)) {
         if (other.value === base.value) continue;
         const tipo = FIELD_TYPE[campo];
@@ -144,7 +145,7 @@ export function reconcileFiscalFacts(facts: ReconciliationFact[]): Reconciliatio
           divergencias.push({ tipo: 'CHAVE_DIVERGENTE', severidade: 'ERRO', vias: [base.via, other.via], mensagem: `A chave da operacao e a do documento fiscal sao diferentes.` });
           continue;
         }
-        divergencias.push({ tipo, severidade: FIELD_SEVERITY[tipo], vias: [base.via, other.via], mensagem: `${FIELD_LABEL[campo][0].toUpperCase()}${FIELD_LABEL[campo].slice(1)} difere entre ${base.via} e ${other.via}.` });
+        divergencias.push({ tipo, severidade: FIELD_SEVERITY[tipo], vias: [base.via, other.via], mensagem: `${FIELD_LABEL[campo].charAt(0).toUpperCase()}${FIELD_LABEL[campo].slice(1)} difere entre ${base.via} e ${other.via}.` });
       }
     });
 

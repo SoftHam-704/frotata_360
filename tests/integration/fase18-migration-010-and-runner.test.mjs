@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { listOrderedMigrations, runMigrationsPlan } from '../../scripts/run-migrations.mjs';
+import { PRIMARY_HINT, listOrderedMigrations, runMigrationsPlan } from '../../scripts/run-migrations.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,7 +18,9 @@ function createMockMigrationPool({ roleName = 'webadmin' } = {}) {
     async connect() {
       return {
         async query(sql, params = []) {
-          const q = sql.trim();
+          const raw = sql.trim();
+          assert.ok(raw.startsWith(PRIMARY_HINT), `consulta sem a dica de primario: ${raw.slice(0, 40)}`);
+          const q = raw.slice(PRIMARY_HINT.length);
           if (q === 'BEGIN' || q === 'COMMIT' || q === 'ROLLBACK') {
             return { rows: [], rowCount: 0 };
           }

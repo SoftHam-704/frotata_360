@@ -204,12 +204,11 @@ export class RenaveDealerError extends Error {
 }
 
 export function computeNfeCheckDigit(first43Digits: string): number {
-  const weights = [2, 3, 4, 5, 6, 7, 8, 9];
+  // pesos 2..9 ciclicos, do ultimo digito para o primeiro
   let sum = 0;
-  let wIdx = 0;
   for (let i = first43Digits.length - 1; i >= 0; i--) {
-    sum += Number(first43Digits[i]) * weights[wIdx];
-    wIdx = (wIdx + 1) % weights.length;
+    const weight = 2 + ((first43Digits.length - 1 - i) % 8);
+    sum += Number(first43Digits[i]) * weight;
   }
   const mod = sum % 11;
   return mod < 2 ? 0 : 11 - mod;

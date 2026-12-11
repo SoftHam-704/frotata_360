@@ -80,10 +80,10 @@ export async function createAssignmentPg(
   input: {
     vehicleId: string;
     driverId: string;
-    startedAtIso?: string;
-    endedAtIso?: string | null;
-    source?: AssignmentSource;
-    closePreviousActive?: boolean;
+    startedAtIso?: string | undefined;
+    endedAtIso?: string | null | undefined;
+    source?: AssignmentSource | undefined;
+    closePreviousActive?: boolean | undefined;
   },
 ): Promise<{ id: string; vehicleId: string; driverId: string; startedAtIso: string }> {
   const startedAtIso = input.startedAtIso
@@ -222,10 +222,10 @@ export async function settleFinePg(
   fineId: string,
   input: {
     mode: 'PAID_SNE' | 'PAID_FULL';
-    paidAmountCents?: number;
-    paidAtIso?: string;
-    receiptRef?: string;
-    nowMs?: number;
+    paidAmountCents?: number | undefined;
+    paidAtIso?: string | undefined;
+    receiptRef?: string | undefined;
+    nowMs?: number | undefined;
   },
 ): Promise<{
   fineId: string;
@@ -414,11 +414,11 @@ export async function uploadVehicleDocumentPg(
   input: {
     vehicleId: string;
     docType: VehicleDocType;
-    exerciseYear?: number | null;
+    exerciseYear?: number | null | undefined;
     fileName: string;
     mimeType: string;
     contentBase64: string;
-    expiresAtIso?: string | null;
+    expiresAtIso?: string | null | undefined;
   },
 ): Promise<{ id: string; fileName: string; fileSizeBytes: number }> {
   if (!ALLOWED_DOC_MIMES.has(input.mimeType)) {

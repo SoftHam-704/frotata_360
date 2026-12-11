@@ -160,11 +160,11 @@ export async function decidePublicNominationPg(
   rawToken: string,
   input: {
     decision: 'ACCEPTED' | 'CONTESTED';
-    cpfLast4?: string;
-    contestReason?: string;
+    cpfLast4?: string | undefined;
+    contestReason?: string | undefined;
     ipAddress: string;
     userAgent: string;
-    nowMs?: number;
+    nowMs?: number | undefined;
   },
 ): Promise<{
   decision: 'ACCEPTED' | 'CONTESTED';

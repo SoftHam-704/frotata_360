@@ -93,8 +93,12 @@ function median(sorted: number[]): number | null {
   const n = sorted.length;
   if (n === 0) return null;
   const mid = Math.floor(n / 2);
-  if (n % 2 === 1) return sorted[mid];
-  return Math.floor((sorted[mid - 1] + sorted[mid]) / 2); // centavos inteiros (arredonda para baixo)
+  const upper = sorted[mid];
+  if (upper === undefined) return null;
+  if (n % 2 === 1) return upper;
+  const lower = sorted[mid - 1];
+  if (lower === undefined) return null;
+  return Math.floor((lower + upper) / 2); // centavos inteiros (arredonda para baixo)
 }
 
 function daysBetween(from: number, to: number): number | null {
@@ -178,6 +182,7 @@ export function validateAgingBands(bands: GarageAgingBand[] | null | undefined):
     }
     if (i > 0) {
       const prev = sorted[i - 1];
+      if (prev === undefined) return;
       if (prev.maxDays === null || prev.maxDays >= b.minDays) {
         throw new Error(`Faixas de aging se sobrepoem: "${prev.label}" e "${b.label}".`);
       }

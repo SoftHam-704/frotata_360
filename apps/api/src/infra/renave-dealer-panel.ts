@@ -30,6 +30,7 @@ import {
   type createInMemoryRenaveDealerService,
 } from './renave-dealer-pg.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
+import { matchGroup } from './route-match.ts';
 
 /**
  * API do painel da garagem (War Game v4, G4). O servidor calcula; a tela so exibe.
@@ -130,10 +131,13 @@ function toFact(v: PanelVehicle): GarageVehicleFact | null {
 }
 
 export function bandsFromLimits(limits: readonly number[]): GarageAgingBand[] {
-  return limits.map((max, i) => {
-    const min = i === 0 ? 0 : limits[i - 1] + 1;
+  let previousMax = -1;
+  const bands: GarageAgingBand[] = limits.map((max) => {
+    const min = previousMax + 1;
+    previousMax = max;
     return { label: `${min} a ${max} dias`, minDays: min, maxDays: max };
-  }).concat([{ label: `${limits[limits.length - 1] + 1}+ dias`, minDays: limits[limits.length - 1] + 1, maxDays: null }]);
+  });
+  return bands.concat([{ label: `${previousMax + 1}+ dias`, minDays: previousMax + 1, maxDays: null }]);
 }
 
 function bloco<T extends Record<string, unknown>>(
@@ -947,8 +951,8 @@ export async function handleRenaveDealerPanelRoute(ctx: PanelRouteContext): Prom
     }
     const body = await ctx.readBody();
     const saved = pg
-      ? await setListedPricePg(pg.pool, pg.empresaId, ctx.actor.id, priceMatch[1], body)
-      : ctx.local.dealer.setListedPrice(ctx.tenantId, ctx.actor.id, priceMatch[1], body);
+      ? await setListedPricePg(pg.pool, pg.empresaId, ctx.actor.id, matchGroup(priceMatch, 1), body)
+      : ctx.local.dealer.setListedPrice(ctx.tenantId, ctx.actor.id, matchGroup(priceMatch, 1), body);
     send(200, saved);
     return true;
   }

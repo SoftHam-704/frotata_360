@@ -45,6 +45,24 @@ function extractVersionNumber(raw) {
   return m ? m[1] : s;
 }
 
+// Pgpool-II da SaveInCloud balanceia SELECTs para o standby, que pode estar atrasado: o runner le o
+// registro de migrations e aplica DDL, e tudo precisa ir ao primario. A dica tem de ser a primeira
+// coisa do texto da consulta.
+export const PRIMARY_HINT = '/*NO LOAD BALANCE*/ ';
+
+export function withPrimaryHint(client) {
+  return new Proxy(client, {
+    get(target, prop) {
+      if (prop === 'query') {
+        return (text, ...rest) =>
+          target.query(typeof text === 'string' ? PRIMARY_HINT + text : text, ...rest);
+      }
+      const value = target[prop];
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 export function buildPoolSslOption(env = process.env) {
   return env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false;
 }
@@ -111,7 +129,8 @@ export async function runMigrationsPlan({
   expectPending = null,
 }) {
   const migrations = listOrderedMigrations(migrationsDir);
-  const client = await pool.connect();
+  const rawClient = await pool.connect();
+  const client = withPrimaryHint(rawClient);
 
   try {
     const whoRes = await client.query('SELECT current_user AS role_name, current_database() AS db_name');
@@ -220,7 +239,7 @@ export async function runMigrationsPlan({
 
     throw new Error(`Modo invalido: ${mode}`);
   } finally {
-    client.release();
+    rawClient.release();
   }
 }
 

@@ -42,13 +42,13 @@ export function buildLoginKey(nome: string, sobrenome: string): string {
 }
 
 export interface CreateUserInput {
-  id?: string;
+  id?: string | undefined;
   nome: string;
   sobrenome: string;
-  email?: string | null;
+  email?: string | null | undefined;
   senha: string;
-  role?: UserRole;
-  deveTrocarSenha?: boolean;
+  role?: UserRole | undefined;
+  deveTrocarSenha?: boolean | undefined;
 }
 
 export interface AuthenticatedUserSummary {
@@ -293,11 +293,11 @@ export async function updateUserPg(
   input: {
     nome: string;
     sobrenome: string;
-    email?: string | null;
+    email?: string | null | undefined;
     role: UserRole;
     deveTrocarSenha: boolean;
     ativo: boolean;
-    senha?: string;
+    senha?: string | undefined;
   },
 ): Promise<AuthenticatedUserSummary> {
   const nome = input.nome.trim();
@@ -333,6 +333,9 @@ export async function updateUserPg(
       throw new Error('Usuario nao encontrado.');
     }
     const current = currentRes.rows[0];
+    if (!current) {
+      throw new Error('Usuario nao encontrado.');
+    }
     if (current.role === 'ADMIN' && current.ativo && (input.role !== 'ADMIN' || !input.ativo)) {
       const otherAdmins = await client.query<{ cnt: number }>(
         `SELECT COUNT(*)::int AS cnt
@@ -439,7 +442,11 @@ export async function deleteUserPg(
     if (targetRes.rows.length === 0) {
       throw new Error('Usuario nao encontrado.');
     }
-    if (targetRes.rows[0].role === 'ADMIN' && targetRes.rows[0].ativo) {
+    const target = targetRes.rows[0];
+    if (!target) {
+      throw new Error('Usuario nao encontrado.');
+    }
+    if (target.role === 'ADMIN' && target.ativo) {
       const otherAdmins = await client.query<{ cnt: number }>(
         `SELECT COUNT(*)::int AS cnt
            FROM frotas.usuarios

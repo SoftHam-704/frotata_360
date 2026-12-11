@@ -289,6 +289,15 @@ export function normalizeNicheList(niches: readonly string[]): MarketNicheId[] {
   return unique;
 }
 
+/** Primeiro nicho de uma lista ja normalizada (normalizeNicheList garante lista nao vazia). */
+export function firstNiche(niches: readonly MarketNicheId[]): MarketNicheId {
+  const first = niches[0];
+  if (first === undefined) {
+    throw new Error('Selecione ao menos um nicho de mercado.');
+  }
+  return first;
+}
+
 export function isCommerceNiche(niche: MarketNicheId): boolean {
   return niche === 'REVENDA_USADOS' || niche === 'CONCESSIONARIA';
 }
@@ -347,9 +356,9 @@ export function isRouteAllowedForNiches(
 
 export function validateCnaeForNiches(params: {
   niches: readonly MarketNicheId[];
-  primaryCnae?: string | null;
-  secondaryCnaes?: readonly string[];
-  isIteBodybuilder?: boolean;
+  primaryCnae?: string | null | undefined;
+  secondaryCnaes?: readonly string[] | undefined;
+  isIteBodybuilder?: boolean | undefined;
 }): CnaeValidationResult {
   const normalized = normalizeNicheList(params.niches);
   const commerceNiches = normalized.filter(isCommerceNiche);

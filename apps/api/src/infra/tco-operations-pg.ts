@@ -313,14 +313,14 @@ export async function createFuelLogPg(
   actorUserId: string,
   input: {
     vehicleId: string;
-    driverId?: string | null;
-    fueledAtIso?: string;
+    driverId?: string | null | undefined;
+    fueledAtIso?: string | undefined;
     odometerKm: number;
     fuelType: FuelType;
     liters: number;
     totalCostCents: number;
-    stationName?: string | null;
-    notes?: string | null;
+    stationName?: string | null | undefined;
+    notes?: string | null | undefined;
   },
 ): Promise<{ id: string }> {
   if (!Number.isFinite(input.odometerKm) || input.odometerKm < 0) {
@@ -416,13 +416,13 @@ export async function createMaintenanceOrderPg(
   input: {
     vehicleId: string;
     orderType: MaintenanceOrderType;
-    status?: MaintenanceOrderStatus;
+    status?: MaintenanceOrderStatus | undefined;
     description: string;
-    providerName?: string | null;
-    odometerKm?: number;
-    nextDueKm?: number | null;
-    nextDueDateIso?: string | null;
-    costCents?: number;
+    providerName?: string | null | undefined;
+    odometerKm?: number | undefined;
+    nextDueKm?: number | null | undefined;
+    nextDueDateIso?: string | null | undefined;
+    costCents?: number | undefined;
   },
 ): Promise<{ id: string }> {
   if (!input.description?.trim()) {
@@ -492,7 +492,7 @@ export async function updateMaintenanceStatusPg(
   empresaId: number,
   actorUserId: string,
   orderId: string,
-  input: { status: MaintenanceOrderStatus; costCents?: number },
+  input: { status: MaintenanceOrderStatus; costCents?: number | undefined },
 ): Promise<{ id: string; status: MaintenanceOrderStatus }> {
   return withTenantContext(pool, empresaId, async (client) => {
     const res = await client.query<{ id: string; vehicle_id: string }>(

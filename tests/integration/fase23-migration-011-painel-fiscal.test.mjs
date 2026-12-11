@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  PRIMARY_HINT,
   buildPoolSslOption,
   listOrderedMigrations,
   runMigrationsPlan,
@@ -61,7 +62,9 @@ function createRecordingPool({ roleName = 'webadmin', appliedVersions = [], sele
       return {
         on() {},
         async query(sql, params = []) {
-          const q = sql.trim();
+          const raw = sql.trim();
+          assert.ok(raw.startsWith(PRIMARY_HINT), `consulta sem a dica de primario: ${raw.slice(0, 40)}`);
+          const q = raw.slice(PRIMARY_HINT.length);
           queries.push({ q, params });
           if (q === 'ROLLBACK' && rollbackFails) throw new Error('rollback quebrou');
           if (failOn && q.includes(failOn)) throw new Error('erro-do-sql');

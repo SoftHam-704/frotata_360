@@ -329,7 +329,9 @@ export async function createPgPoolFromEnv(
   if (connectionString) {
     return pinPoolToPrimary(new pgModule.Pool({
       connectionString,
-      max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+      max: Number(process.env.DATABASE_POOL_MAX ?? 5),
+      idleTimeoutMillis: 30000,
+      application_name: 'frotas360',
     }));
   }
   if (!process.env.DB_HOST || !process.env.DB_NAME || !process.env.DB_USER) {
@@ -342,7 +344,9 @@ export async function createPgPoolFromEnv(
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     ssl: parsePgSsl(process.env.DB_SSL),
-    max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+    max: Number(process.env.DATABASE_POOL_MAX ?? 5),
+    idleTimeoutMillis: 30000,
+    application_name: 'frotas360',
   }));
 }
 
@@ -366,7 +370,9 @@ export async function createAppPgPoolFromEnv(): Promise<PgPoolLike> {
     user,
     password,
     ssl: parsePgSsl(process.env.DB_SSL),
-    max: Number(process.env.DATABASE_POOL_MAX ?? 20),
+    max: Number(process.env.DATABASE_POOL_MAX ?? 5),
+    idleTimeoutMillis: 30000,
+    application_name: 'frotas360',
   }));
 }
 
@@ -393,6 +399,8 @@ export async function createMasterPgPoolFromEnv(): Promise<PgPoolLike> {
     user: process.env.MASTER_DB_USER,
     password: process.env.MASTER_DB_PASSWORD,
     ssl: parsePgSsl(process.env.MASTER_DB_SSL),
-    max: Number(process.env.MASTER_DB_POOL_MAX ?? 10),
+    max: Number(process.env.MASTER_DB_POOL_MAX ?? 2),
+    idleTimeoutMillis: 30000,
+    application_name: 'frotas360-master',
   }));
 }

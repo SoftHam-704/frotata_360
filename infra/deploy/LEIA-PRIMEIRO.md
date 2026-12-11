@@ -1,5 +1,7 @@
 # Publicar o Frotas 360 (SaveInCloud / Jelastic) — porta 8110
 
+> **Atualizado em 11/12/2026:** o roteiro de publicacao valido e o [DEPLOY-PASSO-A-PASSO.md](../../DEPLOY-PASSO-A-PASSO.md). Onde os dois divergirem, vale ele. Em especial: o PM2 sobe o `start.mjs` (nao o `main.ts`), com limite de reinicios.
+
 Preparado em 2026-12-10. **Nada foi enviado ao servidor**: estes são os arquivos para você enviar.
 
 ## 1. Nginx
@@ -48,3 +50,21 @@ Use `infra/deploy/ecosystem.frota360.config.js` (PM2) para fixar isso sem mexer 
 curl -I https://frotas360.softham.com.br/
 curl -s https://frotas360.softham.com.br/health
 ```
+
+## 6. Conexões com o banco
+
+O Pgpool compartilhado por ~12 produtos aceita **80 conexões no total** (`num_init_children=80`) e o Postgres já está perto do limite. Por isso o padrão do Frotas 360 é pequeno:
+
+- `DATABASE_POOL_MAX=5` por pool de aplicação (padrão do código, antes 20);
+- `MASTER_DB_POOL_MAX=2` para o banco porteiro (padrão do código, antes 10);
+- conexão ociosa é fechada em 30 s (`idleTimeoutMillis`) e aparece no banco como `application_name = 'frotas360'` (porteiro: `'frotas360-master'`), para identificar de quem é cada conexão.
+
+As duas variáveis continuam configuráveis no `.env`, mas **não aumente sem medir**. Antes, conferir o teto e o uso real:
+
+```
+PGPOOL SHOW num_init_children;
+select application_name, count(*) from pg_stat_activity group by 1 order by 2 desc;
+select count(*) from pg_stat_activity;
+```
+
+Se a soma de todos os produtos já está perto de 80, subir o pool aqui derruba os outros produtos (e este) com "too many clients".

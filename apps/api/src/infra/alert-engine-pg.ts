@@ -217,7 +217,7 @@ export async function runAlertSweepForTenantPg(
   pool: PgPoolLike,
   empresaId: number,
   actorUserId: string,
-  options?: { cnpjDigits?: string; dryRun?: boolean; nowMs?: number },
+  options?: { cnpjDigits?: string | undefined; dryRun?: boolean | undefined; nowMs?: number | undefined },
 ): Promise<{
   dryRun: boolean;
   detectedCount: number;

@@ -91,8 +91,8 @@ export function normalizeCnae(rawCnae: string): string {
 export function decideDemobilizationTrack(params: {
   vehicleUf: BrazilianUf;
   sellerPrimaryCnae: string;
-  sellerSecondaryCnaes?: string[];
-  isIteBodybuilder?: boolean;
+  sellerSecondaryCnaes?: string[] | undefined;
+  isIteBodybuilder?: boolean | undefined;
   hasActiveFinancingGravame: boolean;
   isCertificateExpired: boolean;
 }): DemobilizationRoutingDecision {

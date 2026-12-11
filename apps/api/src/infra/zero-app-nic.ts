@@ -184,7 +184,8 @@ export async function submitDriverNominationDecisionPg(
   const tokenHash = hashNominationToken(params.rawToken);
   const cleanCpfLast4 = params.cpfLast4.replace(/\D/g, '');
 
-  let cpfMismatchAudit: { termId: string; fineId: string; driverId: string } | null = null;
+  // objeto-suporte: a atribuicao ocorre dentro do callback e o TS nao a enxerga em variavel solta
+  const cpfMismatch: { audit: { termId: string; fineId: string; driverId: string } | null } = { audit: null };
 
   const outcome = await withTenantSchema(pool, schemaName, async (client) => {
     const res = await client.query<{
@@ -224,7 +225,7 @@ export async function submitDriverNominationDecisionPg(
 
     const expectedLast4 = row.driver_cpf.replace(/\D/g, '').slice(-4);
     if (cleanCpfLast4.length !== 4 || cleanCpfLast4 !== expectedLast4) {
-      cpfMismatchAudit = { termId: row.term_id, fineId: row.fine_id, driverId: row.driver_id };
+      cpfMismatch.audit = { termId: row.term_id, fineId: row.fine_id, driverId: row.driver_id };
       return null;
     }
 
@@ -324,6 +325,7 @@ export async function submitDriverNominationDecisionPg(
     };
   });
 
+  const cpfMismatchAudit = cpfMismatch.audit;
   if (cpfMismatchAudit) {
     await appendAuditEventPg(pool, schemaName, {
       actorUserId: `driver:${cpfMismatchAudit.driverId}`,

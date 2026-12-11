@@ -10,7 +10,10 @@ module.exports = {
       name: 'frota360',
       cwd: '/home/jelastic/ROOT/frota360',
       // O app executa TypeScript direto (Node >= 22.18, sem etapa de build da API).
-      script: 'apps/api/src/main.ts',
+      // start.mjs (e nao o main.ts): pelo PM2 o main.ts so seria importado e nada escutaria na porta.
+      script: 'start.mjs',
+      // Se o Node global do servidor for anterior a 22.18, aponte para um Node proprio deste processo
+      // (NAO atualize o Node global: ele serve os outros apps). Ex.: '/home/jelastic/node-22.18/bin/node'
       interpreter: 'node',
       env: {
         NODE_ENV: 'production',
@@ -20,6 +23,11 @@ module.exports = {
       },
       max_memory_restart: '512M', // o servidor e compartilhado por varios sistemas
       autorestart: true,
+      // Reinicio em laco esgota o Pgpool de TODA a frota (ja derrubou 10 sistemas): no maximo 5 tentativas,
+      // 10 s entre elas, e so conta como subida estavel depois de 30 s no ar. Parou? 'pm2 stop frota360'.
+      max_restarts: 5,
+      restart_delay: 10000,
+      min_uptime: '30s',
       time: true,
     },
   ],

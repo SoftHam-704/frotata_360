@@ -32,13 +32,13 @@ export function isValidCnpj(raw: string): boolean {
   const w2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
 
   let sum = 0;
-  for (let i = 0; i < 12; i++) sum += Number(digits[i]) * w1[i];
+  for (const [i, weight] of w1.entries()) sum += Number(digits[i]) * weight;
   let rem = sum % 11;
   const d1 = rem < 2 ? 0 : 11 - rem;
   if (d1 !== Number(digits[12])) return false;
 
   sum = 0;
-  for (let i = 0; i < 13; i++) sum += Number(digits[i]) * w2[i];
+  for (const [i, weight] of w2.entries()) sum += Number(digits[i]) * weight;
   rem = sum % 11;
   const d2 = rem < 2 ? 0 : 11 - rem;
   return d2 === Number(digits[13]);

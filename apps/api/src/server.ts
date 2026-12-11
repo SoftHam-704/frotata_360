@@ -158,6 +158,7 @@ import {
 } from './infra/fiscal-documents.ts';
 import { createGarageFiscalPort } from './infra/fiscal-garage-adapter.ts';
 import { XML_MAX_BODY_BYTES } from './infra/fiscal-xml-reader.ts';
+import { matchGroup } from './infra/route-match.ts';
 
 const fallbackCompanySettings = new Map<string, CompanySettingsRecord>();
 const fallbackCompanyProfiles = new LocalCompanyProfileStore();
@@ -618,7 +619,7 @@ export function createFrotasServer(
         }
         const preview = await getPublicNominationPreviewPg(
           options.authPools.appPool,
-          decodeURIComponent(publicGetMatch[1]),
+          decodeURIComponent(matchGroup(publicGetMatch, 1)),
         );
         sendJson(res, 200, preview);
         return;
@@ -644,7 +645,7 @@ export function createFrotasServer(
           clientIpFromForwardedFor(req.headers['x-forwarded-for'], req.socket.remoteAddress);
         const result = await decidePublicNominationPg(
           options.authPools.appPool,
-          decodeURIComponent(publicDecideMatch[1]),
+          decodeURIComponent(matchGroup(publicDecideMatch, 1)),
           {
             decision: body.decision,
             cpfLast4: body.cpfLast4,
@@ -1019,8 +1020,8 @@ export function createFrotasServer(
                 aptitudeSource?: string;
               }>(req);
               const result = usePg
-                ? await runAptitudeCheckPg(appPool!, pgEmpresaId!, auth.sub, aptMatch[1], body)
-                : fallbackRenaveDealer.runAptitude(tenantId, auth.sub, aptMatch[1], body);
+                ? await runAptitudeCheckPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(aptMatch, 1), body)
+                : fallbackRenaveDealer.runAptitude(tenantId, auth.sub, matchGroup(aptMatch, 1), body);
               sendJson(res, 200, result);
               return;
             }
@@ -1040,8 +1041,8 @@ export function createFrotasServer(
                 readyForSaleAt?: string | null;
               }>(req);
               const result = usePg
-                ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, entryMatch[1], body)
-                : fallbackRenaveDealer.submitEntry(tenantId, auth.sub, entryMatch[1], body);
+                ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(entryMatch, 1), body)
+                : fallbackRenaveDealer.submitEntry(tenantId, auth.sub, matchGroup(entryMatch, 1), body);
               sendJson(res, 200, result);
               return;
             }
@@ -1059,8 +1060,8 @@ export function createFrotasServer(
                 soldAt?: string | null;
               }>(req);
               const result = usePg
-                ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, saleMatch[1], body)
-                : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, saleMatch[1], body);
+                ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(saleMatch, 1), body)
+                : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, matchGroup(saleMatch, 1), body);
               sendJson(res, 200, result);
               return;
             }
@@ -1068,8 +1069,8 @@ export function createFrotasServer(
             const crvMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/confirm-crv$/.exec(pathname);
             if (method === 'POST' && crvMatch) {
               const result = usePg
-                ? await confirmNewCrvIssuedPg(appPool!, pgEmpresaId!, auth.sub, crvMatch[1])
-                : fallbackRenaveDealer.confirmCrv(tenantId, crvMatch[1]);
+                ? await confirmNewCrvIssuedPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(crvMatch, 1))
+                : fallbackRenaveDealer.confirmCrv(tenantId, matchGroup(crvMatch, 1));
               sendJson(res, 200, result);
               return;
             }
@@ -1078,8 +1079,8 @@ export function createFrotasServer(
             if (method === 'POST' && linkedMatch) {
               const body = await readJsonBody<{ reason?: string }>(req);
               const result = usePg
-                ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, linkedMatch[1], body.reason || '')
-                : fallbackRenaveDealer.flagLinked(tenantId, linkedMatch[1], body.reason || '');
+                ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(linkedMatch, 1), body.reason || '')
+                : fallbackRenaveDealer.flagLinked(tenantId, matchGroup(linkedMatch, 1), body.reason || '');
               sendJson(res, 200, result);
               return;
             }
@@ -1282,7 +1283,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              dispatchMatch[1],
+              matchGroup(dispatchMatch, 1),
               { cnpjDigits: auth.cnpj },
             );
             sendJson(res, 200, result);
@@ -1296,7 +1297,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              confirmMatch[1],
+              matchGroup(confirmMatch, 1),
               { cpfLast4: body.cpfLast4, ipAddress: clientIp },
             );
             sendJson(res, 200, result);
@@ -1314,7 +1315,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              contestMatch[1],
+              matchGroup(contestMatch, 1),
               { reason: body.reason, ipAddress: clientIp },
             );
             sendJson(res, 200, result);
@@ -1336,7 +1337,7 @@ export function createFrotasServer(
               sendJson(res, 400, { error: 'Campos obrigatorios: plate, renavam e uf.' });
               return;
             }
-            const updated = await updateVehiclePg(appPool, pgEmpresaId, auth.sub, vehicleIdMatch[1], {
+            const updated = await updateVehiclePg(appPool, pgEmpresaId, auth.sub, matchGroup(vehicleIdMatch, 1), {
               plate: body.plate,
               renavam: body.renavam,
               uf: body.uf,
@@ -1350,7 +1351,7 @@ export function createFrotasServer(
           }
 
           if (method === 'DELETE' && vehicleIdMatch) {
-            const deleted = await deleteVehiclePg(appPool, pgEmpresaId, auth.sub, vehicleIdMatch[1]);
+            const deleted = await deleteVehiclePg(appPool, pgEmpresaId, auth.sub, matchGroup(vehicleIdMatch, 1));
             sendJson(res, 200, deleted);
             return;
           }
@@ -1372,7 +1373,7 @@ export function createFrotasServer(
               });
               return;
             }
-            const updated = await updateDriverPg(appPool, pgEmpresaId, auth.sub, driverIdMatch[1], {
+            const updated = await updateDriverPg(appPool, pgEmpresaId, auth.sub, matchGroup(driverIdMatch, 1), {
               name: body.name,
               cpf: body.cpf,
               cnhNumber: body.cnhNumber,
@@ -1386,7 +1387,7 @@ export function createFrotasServer(
           }
 
           if (method === 'DELETE' && driverIdMatch) {
-            const deleted = await deleteDriverPg(appPool, pgEmpresaId, auth.sub, driverIdMatch[1]);
+            const deleted = await deleteDriverPg(appPool, pgEmpresaId, auth.sub, matchGroup(driverIdMatch, 1));
             sendJson(res, 200, deleted);
             return;
           }
@@ -1426,7 +1427,7 @@ export function createFrotasServer(
               });
               return;
             }
-            const updated = await updateFinePg(appPool, pgEmpresaId, auth.sub, fineIdMatch[1], {
+            const updated = await updateFinePg(appPool, pgEmpresaId, auth.sub, matchGroup(fineIdMatch, 1), {
               plate: body.plate,
               aitNumber: body.aitNumber,
               issuingAgency: body.issuingAgency,
@@ -1443,7 +1444,7 @@ export function createFrotasServer(
           }
 
           if (method === 'DELETE' && fineIdMatch) {
-            const deleted = await deleteFinePg(appPool, pgEmpresaId, auth.sub, fineIdMatch[1]);
+            const deleted = await deleteFinePg(appPool, pgEmpresaId, auth.sub, matchGroup(fineIdMatch, 1));
             sendJson(res, 200, deleted);
             return;
           }
@@ -1514,7 +1515,7 @@ export function createFrotasServer(
               sendJson(res, 400, { error: 'Informe nome e sobrenome.' });
               return;
             }
-            const updated = await updateUserPg(appPool, pgEmpresaId, userIdMatch[1], {
+            const updated = await updateUserPg(appPool, pgEmpresaId, matchGroup(userIdMatch, 1), {
               nome: body.nome,
               sobrenome: body.sobrenome,
               email: body.email,
@@ -1533,7 +1534,7 @@ export function createFrotasServer(
               sendJson(res, authz.statusCode, { error: authz.error });
               return;
             }
-            const deleted = await deleteUserPg(appPool, pgEmpresaId, userIdMatch[1], auth.sub);
+            const deleted = await deleteUserPg(appPool, pgEmpresaId, matchGroup(userIdMatch, 1), auth.sub);
             sendJson(res, 200, deleted);
             return;
           }
@@ -1637,7 +1638,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              certRevokeMatch[1],
+              matchGroup(certRevokeMatch, 1),
             );
             sendJson(res, 200, revoked);
             return;
@@ -1703,7 +1704,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              demobStatusMatch[1],
+              matchGroup(demobStatusMatch, 1),
               body.status,
             );
             sendJson(res, 200, updated);
@@ -1754,7 +1755,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              closeAssignMatch[1],
+              matchGroup(closeAssignMatch, 1),
               body.endedAtIso,
             );
             sendJson(res, 200, closed);
@@ -1773,7 +1774,7 @@ export function createFrotasServer(
               sendJson(res, 400, { error: 'Informe mode: PAID_SNE ou PAID_FULL.' });
               return;
             }
-            const settled = await settleFinePg(appPool, pgEmpresaId, auth.sub, settleFineMatch[1], {
+            const settled = await settleFinePg(appPool, pgEmpresaId, auth.sub, matchGroup(settleFineMatch, 1), {
               mode: body.mode,
               paidAmountCents: body.paidAmountCents,
               paidAtIso: body.paidAtIso,
@@ -1821,14 +1822,14 @@ export function createFrotasServer(
 
           const docDownloadMatch = pathname.match(/^\/api\/v1\/documents\/([^/]+)\/download$/);
           if (method === 'GET' && docDownloadMatch) {
-            const doc = await downloadVehicleDocumentPg(appPool, pgEmpresaId, docDownloadMatch[1]);
+            const doc = await downloadVehicleDocumentPg(appPool, pgEmpresaId, matchGroup(docDownloadMatch, 1));
             sendJson(res, 200, doc);
             return;
           }
 
           const docIdMatch = pathname.match(/^\/api\/v1\/documents\/([^/]+)$/);
           if (method === 'DELETE' && docIdMatch) {
-            const deleted = await deleteVehicleDocumentPg(appPool, pgEmpresaId, auth.sub, docIdMatch[1]);
+            const deleted = await deleteVehicleDocumentPg(appPool, pgEmpresaId, auth.sub, matchGroup(docIdMatch, 1));
             sendJson(res, 200, deleted);
             return;
           }
@@ -1880,7 +1881,7 @@ export function createFrotasServer(
 
           const fuelIdMatch = pathname.match(/^\/api\/v1\/tco\/fuel-logs\/([^/]+)$/);
           if (method === 'DELETE' && fuelIdMatch) {
-            const deleted = await deleteFuelLogPg(appPool, pgEmpresaId, auth.sub, fuelIdMatch[1]);
+            const deleted = await deleteFuelLogPg(appPool, pgEmpresaId, auth.sub, matchGroup(fuelIdMatch, 1));
             sendJson(res, 200, deleted);
             return;
           }
@@ -1932,7 +1933,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              maintStatusMatch[1],
+              matchGroup(maintStatusMatch, 1),
               { status: body.status, costCents: body.costCents },
             );
             sendJson(res, 200, updated);
@@ -1980,7 +1981,7 @@ export function createFrotasServer(
               appPool,
               pgEmpresaId,
               auth.sub,
-              ackAlertMatch[1],
+              matchGroup(ackAlertMatch, 1),
             );
             sendJson(res, 200, out);
             return;
@@ -2167,7 +2168,7 @@ export function createFrotasServer(
 
         const nominateMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/nominate-driver$/);
         if (method === 'POST' && nominateMatch) {
-          const fineId = nominateMatch[1];
+          const fineId = matchGroup(nominateMatch, 1);
           const body = await readJsonBody<{ driverId?: string }>(req);
           if (!body.driverId) {
             sendJson(res, 400, { error: 'Informe driverId.' });
@@ -2185,7 +2186,7 @@ export function createFrotasServer(
 
         const paySneMatch = pathname.match(/^\/api\/v1\/fines\/([^/]+)\/pay-sne$/);
         if (method === 'POST' && paySneMatch) {
-          const fineId = paySneMatch[1];
+          const fineId = matchGroup(paySneMatch, 1);
           const result = store.payFineWithSne({
             tenantId,
             fineId,

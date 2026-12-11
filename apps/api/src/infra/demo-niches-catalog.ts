@@ -16,8 +16,8 @@ export function computeSyntheticCnpj(base12: string): string {
   }
   const calcDigit = (slice: string, weights: number[]): number => {
     let sum = 0;
-    for (let i = 0; i < weights.length; i += 1) {
-      sum += Number(slice[i]) * weights[i];
+    for (const [i, weight] of weights.entries()) {
+      sum += Number(slice[i]) * weight;
     }
     const mod = sum % 11;
     return mod < 2 ? 0 : 11 - mod;

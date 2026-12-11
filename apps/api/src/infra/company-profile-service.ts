@@ -5,6 +5,7 @@ import {
   isCommerceNiche,
   isRouteAllowedForNiches,
   nichesFromLegacyProfile,
+  firstNiche,
   normalizeNicheList,
   resolveEnabledModules,
   resolveHomeView,
@@ -23,7 +24,7 @@ import {
   buildDefaultCompanySettings,
   defaultSubtitleForProfile,
   getCompanySettingsPg,
-  upsertCompanySettingsPg,
+  upsertCompanySettingsTx,
   type BusinessProfile,
   type CompanySettingsRecord,
   type RenaveIntegratorProvider,
@@ -159,7 +160,12 @@ export function checkModuleAccess(
 
 export function buildDefaultEstablishmentProfile(
   empresaId: string | number,
-  defaults?: { cnpj?: string | null; legalName?: string | null; uf?: string | null; primaryCnae?: string | null },
+  defaults?: {
+    cnpj?: string | null | undefined;
+    legalName?: string | null | undefined;
+    uf?: string | null | undefined;
+    primaryCnae?: string | null | undefined;
+  },
 ): CompanyEstablishmentProfile {
   return {
     id: `le_primary_${empresaId}`,
@@ -201,7 +207,7 @@ export function buildDefaultEstablishmentProfile(
 export function computeNicheSwitchPreview(params: {
   currentNiches: readonly MarketNicheId[];
   targetNiches: readonly string[];
-  targetPrimaryNiche?: string;
+  targetPrimaryNiche?: string | undefined;
   counts: Pick<
     TenantOperationalCounts,
     'pendingRenaveOps' | 'garageVehicles' | 'fleetVehicles' | 'fleetFines'
@@ -217,7 +223,7 @@ export function computeNicheSwitchPreview(params: {
   const targetPrimary: MarketNicheId =
     params.targetPrimaryNiche && normalizedTarget.includes(params.targetPrimaryNiche as MarketNicheId)
       ? (params.targetPrimaryNiche as MarketNicheId)
-      : normalizedTarget[0];
+      : firstNiche(normalizedTarget);
 
   const currentMods = new Set(resolveEnabledModules(params.currentNiches));
   const targetMods = new Set(resolveEnabledModules(normalizedTarget));
@@ -273,7 +279,7 @@ function normalizeAndValidateUpdate(
     primaryNiche =
       input.primaryNiche && activeNiches.includes(input.primaryNiche as MarketNicheId)
         ? (input.primaryNiche as MarketNicheId)
-        : activeNiches[0];
+        : firstNiche(activeNiches);
   } else if (input.businessProfile) {
     if (!['FROTA', 'GARAGEM_RENAVE', 'HIBRIDO'].includes(input.businessProfile)) {
       throw new CompanyProfileError(
@@ -443,7 +449,7 @@ export class LocalCompanyProfileStore {
 
   getFull(
     tenantId: string,
-    defaults?: { cnpj?: string | null; legalName?: string | null },
+    defaults?: { cnpj?: string | null | undefined; legalName?: string | null | undefined },
     counts?: Partial<TenantOperationalCounts>,
   ): CompanySettingsFullRecord {
     const existing = this.records.get(tenantId);
@@ -542,7 +548,7 @@ export class LocalCompanyProfileStore {
     tenantId: string,
     actorUserId: string,
     input: UpdateFullCompanySettingsInput,
-    defaults?: { cnpj?: string | null; legalName?: string | null },
+    defaults?: { cnpj?: string | null | undefined; legalName?: string | null | undefined },
     counts?: Partial<TenantOperationalCounts>,
   ): CompanySettingsFullRecord {
     const safeCounts: TenantOperationalCounts = {
@@ -673,7 +679,7 @@ export async function loadOperationalCountsPg(
 export async function getFullCompanySettingsPg(
   appPool: PgPoolLike,
   empresaId: number,
-  defaults?: { cnpj?: string | null; legalName?: string | null },
+  defaults?: { cnpj?: string | null | undefined; legalName?: string | null | undefined },
 ): Promise<CompanySettingsFullRecord> {
   const base = await getCompanySettingsPg(appPool, empresaId);
   const counts = await loadOperationalCountsPg(appPool, empresaId, { strict: false });
@@ -697,7 +703,7 @@ export async function getFullCompanySettingsPg(
       ]);
       if (csNiche.rows?.[0]?.active_niches?.length) {
         activeNiches = normalizeNicheList(csNiche.rows[0].active_niches);
-        primaryNiche = csNiche.rows[0].primary_niche ?? activeNiches[0];
+        primaryNiche = csNiche.rows[0].primary_niche ?? firstNiche(activeNiches);
       }
     } catch {
       // Migration 010 ainda nao aplicada na nuvem: deriva do business_profile
@@ -795,7 +801,7 @@ export async function previewNicheChangePg(
   appPool: PgPoolLike,
   empresaId: number,
   targetNiches: readonly string[],
-  targetPrimaryNiche?: string,
+  targetPrimaryNiche?: string | undefined,
 ): Promise<NicheSwitchPreview> {
   const current = await getFullCompanySettingsPg(appPool, empresaId);
   const counts = await loadOperationalCountsPg(appPool, empresaId);
@@ -812,34 +818,31 @@ export async function upsertFullCompanySettingsPg(
   empresaId: number,
   actorUserId: string,
   input: UpdateFullCompanySettingsInput,
-  defaults?: { cnpj?: string | null; legalName?: string | null },
+  defaults?: { cnpj?: string | null | undefined; legalName?: string | null | undefined },
 ): Promise<CompanySettingsFullRecord> {
   const current = await getFullCompanySettingsPg(appPool, empresaId, defaults);
   const counts = await loadOperationalCountsPg(appPool, empresaId);
   const { next, changedFields } = normalizeAndValidateUpdate(current, input, counts);
 
-  await upsertCompanySettingsPg(appPool, empresaId, actorUserId, {
-    businessProfile: next.businessProfile,
-    brandSubtitle: next.brandSubtitle,
-    dealerCnaePrincipal: next.profile.primaryCnae,
-    dealerUf: next.profile.uf,
-    renaveIntegratorProvider: next.renaveIntegratorProvider,
-    showDealerPrepCosts: next.showDealerPrepCosts,
-  });
-
+  // Uma transacao so (antes eram duas: a primeira confirmava e a segunda podia falhar, gravando pela metade).
+  // Sem catch silencioso: a 010 ja esta aplicada, e engolir erro dentro da transacao a deixa inutilizavel.
   await withTenantContext(appPool, empresaId, async (client) => {
-    try {
-      await client.query(
-        `UPDATE frotas.company_settings
-            SET active_niches = $2, primary_niche = $3, updated_at = NOW()
-          WHERE empresa_id = $1`,
-        [empresaId, next.activeNiches, next.primaryNiche],
-      );
-    } catch {
-      // Migration 010 ainda nao aplicada na nuvem
-    }
+    await upsertCompanySettingsTx(
+      client,
+      empresaId,
+      actorUserId,
+      {
+        businessProfile: next.businessProfile,
+        brandSubtitle: next.brandSubtitle,
+        dealerCnaePrincipal: next.profile.primaryCnae,
+        dealerUf: next.profile.uf,
+        renaveIntegratorProvider: next.renaveIntegratorProvider,
+        showDealerPrepCosts: next.showDealerPrepCosts,
+      },
+      { activeNiches: next.activeNiches, primaryNiche: next.primaryNiche },
+    );
 
-    try {
+    {
       await client.query(
         `UPDATE frotas.legal_entities
             SET legal_name = $2,
@@ -908,12 +911,9 @@ export async function upsertFullCompanySettingsPg(
           next.profile.nfeIssuerProvider,
         ],
       );
-    } catch {
-      // Migration 010 ainda nao aplicada na nuvem
     }
 
-    await appendWormEventTx(client, {
-      empresaId,
+    await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'COMPANY_PROFILE_UPDATED',
       entityType: 'company_settings',

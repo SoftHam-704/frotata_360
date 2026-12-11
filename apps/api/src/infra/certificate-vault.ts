@@ -47,6 +47,7 @@ export class CertificateComplianceError extends Error {
     | 'INVALID_PASSPHRASE'
     | 'CERTIFICATE_EXPIRED'
     | 'CERTIFICATE_REVOKED'
+    | 'CNPJ_MISMATCH'
     | 'VAULT_INTEGRITY_ERROR';
 
   constructor(
@@ -55,6 +56,7 @@ export class CertificateComplianceError extends Error {
       | 'INVALID_PASSPHRASE'
       | 'CERTIFICATE_EXPIRED'
       | 'CERTIFICATE_REVOKED'
+      | 'CNPJ_MISMATCH'
       | 'VAULT_INTEGRITY_ERROR',
     message: string,
   ) {
@@ -487,8 +489,8 @@ export async function uploadCertificateA1RlsPg(
   input: {
     pfxBase64: string;
     passphrase: string;
-    subjectCnpjOverride?: string;
-    fileName?: string;
+    subjectCnpjOverride?: string | undefined;
+    fileName?: string | undefined;
   },
 ): Promise<SafeCertificateA1Item> {
   if (!input.pfxBase64 || typeof input.pfxBase64 !== 'string') {
@@ -693,7 +695,7 @@ export async function getSerproHomologReadinessPg(
     {
       id: 'ntp_clock',
       label: 'Relogio NTP dentro do limite legal (<= 200ms)',
-      detail: `Drift atual: ${clockHealth.offsetMs}ms (${clockHealth.status})`,
+      detail: `Limite de drift: ${clockHealth.maxDriftMs}ms (${clockHealth.status})`,
       ok: clockHealth.status === 'OK',
     },
     {
@@ -742,7 +744,7 @@ export async function simulateSerproWebhookPg(
   pool: PgPoolLike,
   empresaId: number,
   actorUserId: string,
-  input?: { plate?: string; aitNumber?: string },
+  input?: { plate?: string | undefined; aitNumber?: string | undefined },
 ): Promise<{
   accepted: true;
   durationMs: number;

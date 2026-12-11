@@ -2,10 +2,10 @@ export interface OpenFineSnapshot {
   originalAmountCents: number;
   sneDiscount40Eligible: boolean;
   /** Dias restantes para perda do prazo do desconto SNE 40% (opcional). */
-  daysToSneDeadline?: number;
+  daysToSneDeadline?: number | undefined;
   driverIdentificationPending: boolean;
   /** Dias restantes para fim do prazo de indicacao de condutor (evita NIC). */
-  daysToDriverIdDeadline?: number;
+  daysToDriverIdDeadline?: number | undefined;
 }
 
 export interface AuditedSavingsEvent {

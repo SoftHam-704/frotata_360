@@ -559,7 +559,7 @@ export class FrotasStore {
     payload: Record<string, unknown>,
   ): AuditEventRecord {
     const tenantEvents = this.listAuditEvents(tenantId);
-    const prevHash = tenantEvents.length > 0 ? tenantEvents[tenantEvents.length - 1].eventHash : 'GENESIS';
+    const prevHash = tenantEvents.length > 0 ? tenantEvents[tenantEvents.length - 1]?.eventHash ?? 'GENESIS' : 'GENESIS';
     const occurredAtIso = new Date().toISOString();
     const payloadJson = JSON.stringify(payload);
     const event: AuditEventRecord = {

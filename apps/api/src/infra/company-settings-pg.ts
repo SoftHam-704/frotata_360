@@ -1,5 +1,6 @@
 import { appendWormEventTx } from './control-tower-pg.ts';
-import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
+import { withTenantContext, type PgClientLike, type PgPoolLike } from './tenant-schema.ts';
+import { nichesFromLegacyProfile } from '../../../../packages/shared-domain/src/niches-catalog.ts';
 
 export type BusinessProfile = 'FROTA' | 'GARAGEM_RENAVE' | 'HIBRIDO';
 export type RenaveIntegratorProvider = 'SERPRO_HOMOLOG' | 'DATASTOCK_TRILLIA' | 'B3' | 'OUTRA';
@@ -149,6 +150,9 @@ export async function getCompanySettingsPg(
     }
 
     const row = res.rows[0];
+    if (!row) {
+      return buildDefaultCompanySettings(empresaId);
+    }
     return {
       empresaId: String(row.empresa_id),
       businessProfile: row.business_profile,
@@ -164,15 +168,40 @@ export async function getCompanySettingsPg(
   });
 }
 
+/** Nichos gravados junto com o tipo de perfil (a regra chk_company_settings_profile_consistent exige coerencia). */
+export interface CompanySettingsNiches {
+  activeNiches: string[];
+  primaryNiche: string;
+}
+
 export async function upsertCompanySettingsPg(
   appPool: PgPoolLike,
   empresaId: number,
   actorUserId: string,
   input: UpdateCompanySettingsInput,
+  niches?: CompanySettingsNiches,
+): Promise<CompanySettingsRecord> {
+  return withTenantContext(appPool, empresaId, (client) => upsertCompanySettingsTx(client, empresaId, actorUserId, input, niches));
+}
+
+/**
+ * Grava as configuracoes DENTRO de uma transacao de tenant ja aberta.
+ * O Postgres confere as regras CHECK na linha PROPOSTA do INSERT antes de resolver o ON CONFLICT: se a linha
+ * proposta nao trouxer nichos, entra o padrao ARRAY['FROTA'] e garagem/hibrido violam
+ * chk_company_settings_profile_consistent mesmo quando a linha ja existe (bug achado em 2026-12-11).
+ * Por isso a linha proposta sempre leva nichos coerentes: os informados, ou os derivados do tipo de perfil.
+ * Sem nichos informados, uma linha existente MANTEM os nichos dela (nao troca CONCESSIONARIA por REVENDA_USADOS).
+ */
+export async function upsertCompanySettingsTx(
+  client: PgClientLike,
+  empresaId: number,
+  actorUserId: string,
+  input: UpdateCompanySettingsInput,
+  niches?: CompanySettingsNiches,
 ): Promise<CompanySettingsRecord> {
   const clean = validateCompanySettingsInput(input);
-
-  const saved = await withTenantContext(appPool, empresaId, async (client) => {
+  const proposed = niches ?? nichesFromLegacyProfile(clean.businessProfile);
+  {
     const res = await client.query<{
       empresa_id: number;
       business_profile: BusinessProfile;
@@ -187,9 +216,11 @@ export async function upsertCompanySettingsPg(
       `INSERT INTO frotas.company_settings (
          empresa_id, business_profile, brand_subtitle, dealer_cnae_principal,
          dealer_uf, renave_integrator_provider, show_dealer_prep_costs,
-         updated_by_user_id, updated_at
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+         updated_by_user_id, updated_at, active_niches, primary_niche
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9::text[], $10)
        ON CONFLICT (empresa_id) DO UPDATE SET
+         active_niches = CASE WHEN $11::boolean THEN EXCLUDED.active_niches ELSE frotas.company_settings.active_niches END,
+         primary_niche = CASE WHEN $11::boolean THEN EXCLUDED.primary_niche ELSE frotas.company_settings.primary_niche END,
          business_profile = EXCLUDED.business_profile,
          brand_subtitle = EXCLUDED.brand_subtitle,
          dealer_cnae_principal = EXCLUDED.dealer_cnae_principal,
@@ -210,10 +241,16 @@ export async function upsertCompanySettingsPg(
         clean.renaveIntegratorProvider,
         clean.showDealerPrepCosts,
         actorUserId,
+        proposed.activeNiches,
+        proposed.primaryNiche,
+        niches !== undefined,
       ],
     );
 
     const row = res.rows[0];
+    if (!row) {
+      throw new Error('Falha ao gravar as configuracoes da empresa (nenhuma linha retornada).');
+    }
     const record: CompanySettingsRecord = {
       empresaId: String(row.empresa_id),
       businessProfile: row.business_profile,
@@ -242,7 +279,5 @@ export async function upsertCompanySettingsPg(
     });
 
     return record;
-  });
-
-  return saved;
+  }
 }

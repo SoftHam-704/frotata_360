@@ -88,7 +88,7 @@ async function evolutionRequest<T = Record<string, unknown>>(
       apikey: apiKey,
       'Content-Type': 'application/json',
     },
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     signal: AbortSignal.timeout(15000),
   });
 

@@ -79,10 +79,12 @@ export async function startFrotasApi() {
   return server;
 }
 
+const entryArg = process.argv[1];
 const isDirectExecution =
-  Boolean(process.argv[1]) &&
+  entryArg !== undefined &&
+  entryArg !== '' &&
   path.resolve(fileURLToPath(import.meta.url)).toLowerCase() ===
-    path.resolve(process.argv[1]).toLowerCase();
+    path.resolve(entryArg).toLowerCase();
 
 if (isDirectExecution) {
   startFrotasApi().catch((err) => {
