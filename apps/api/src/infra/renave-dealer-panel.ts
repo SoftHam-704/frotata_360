@@ -19,6 +19,7 @@ import {
   RenaveDealerError,
   buildReconciliationDivergences,
   listBookArt330Pg,
+  livePendingOperations,
   parseStrictInstant,
   isPlausibleYearText,
   setListedPricePg,
@@ -605,21 +606,35 @@ export async function upsertPanelSettingsPg(
   });
 }
 
+/**
+ * Fila que limpa (H1, item 14): aptidao rejeitada nao conta como pendente quando ha declaracao posterior do
+ * mesmo veiculo ou quando ele ja saiu da avaliacao. Mesma regra de `livePendingOperations` (modo memoria).
+ */
+const SUPERSEDED_APTITUDE_SQL = `o.operation_type = 'CONSULTA_APTIDAO' AND o.status = 'REJEITADA_COM_CRITICA' AND (
+  EXISTS (SELECT 1 FROM frotas.renave_operations_queue o2
+           WHERE o2.empresa_id = o.empresa_id AND o2.stock_vehicle_id = o.stock_vehicle_id
+             AND o2.operation_type = 'CONSULTA_APTIDAO' AND o2.occurred_at > o.occurred_at)
+  OR EXISTS (SELECT 1 FROM frotas.renave_stock_vehicles v
+              WHERE v.empresa_id = o.empresa_id AND v.id = o.stock_vehicle_id
+                AND v.stock_state NOT IN ('EM_AVALIACAO', 'APTIDAO_CONSULTADA')))`;
+
 async function loadPanelInputPg(appPool: PgPoolLike, empresaId: number) {
   return withTenantContext(appPool, empresaId, async (client) => {
     const [vehRes, setRes, cntRes, opsRes] = await Promise.all([
       client.query(`SELECT ${PANEL_VEHICLE_COLUMNS} FROM frotas.renave_stock_vehicles WHERE empresa_id = $1`, [empresaId]),
       client.query(SETTINGS_SQL, [empresaId]),
       client.query(
-        `SELECT count(*)::int AS n FROM frotas.renave_operations_queue
-          WHERE empresa_id = $1 AND status IN ('PENDENTE', 'REJEITADA_COM_CRITICA')`,
+        `SELECT count(*)::int AS n FROM frotas.renave_operations_queue o
+          WHERE o.empresa_id = $1 AND o.status IN ('PENDENTE', 'REJEITADA_COM_CRITICA')
+            AND NOT (${SUPERSEDED_APTITUDE_SQL})`,
         [empresaId],
       ),
       client.query(
-        `SELECT id, stock_vehicle_id, operation_type, status, occurred_at, error_message_user
-           FROM frotas.renave_operations_queue
-          WHERE empresa_id = $1 AND status IN ('PENDENTE', 'REJEITADA_COM_CRITICA')
-          ORDER BY occurred_at DESC, id LIMIT ${QUEUE_LIMIT}`,
+        `SELECT o.id, o.stock_vehicle_id, o.operation_type, o.status, o.occurred_at, o.error_message_user
+           FROM frotas.renave_operations_queue o
+          WHERE o.empresa_id = $1 AND o.status IN ('PENDENTE', 'REJEITADA_COM_CRITICA')
+            AND NOT (${SUPERSEDED_APTITUDE_SQL})
+          ORDER BY o.occurred_at DESC, o.id LIMIT ${QUEUE_LIMIT}`,
         [empresaId],
       ),
     ]);
@@ -651,10 +666,9 @@ function cmpOpsDesc(a: { occurredAt: string; id: string }, b: { occurredAt: stri
 }
 
 function loadPanelInputLocal(local: LocalDealer, settings: LocalPanelSettingsStore, tenantId: string) {
-  const pending = local
-    .getOperations(tenantId)
-    .filter((o: RenaveOperationRecord) => o.status === 'PENDENTE' || o.status === 'REJEITADA_COM_CRITICA')
-    .sort(cmpOpsDesc);
+  const pending = livePendingOperations(local.getOperations(tenantId) as RenaveOperationRecord[], local.getVehicles(tenantId) as RenaveStockVehicle[]).sort(
+    cmpOpsDesc,
+  );
   return {
     vehicles: local.getVehicles(tenantId) as PanelVehicle[],
     settings: settings.get(tenantId),
@@ -825,6 +839,7 @@ function listBookLocal(local: LocalDealer, tenantId: string, page: { limit: numb
       legalTitle: op.legalTitle,
       status: op.status,
       protocolId: op.protocolId,
+      providerId: op.providerId,
       vinChassi: v?.vinChassi ?? '',
       plate: v?.plate ?? '',
       model: v ? `${v.brand} ${v.model}`.trim() : '',

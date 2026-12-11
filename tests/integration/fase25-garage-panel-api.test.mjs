@@ -45,7 +45,7 @@ async function newVehicle(api, token, extra = {}) {
   const n = String(seqVeh).padStart(6, '0');
   const r = await api('POST', '/api/v1/renave-dealer/vehicles', token, {
     vinChassi: `9BWZZZ377VT${n}`, plate: `AAA${String(seqVeh).padStart(4, '0')}`, renavam: '01234567890',
-    brand: extra.brand ?? 'Toyota', model: 'Corolla', yearFab: 2023, yearModel: 2024,
+    brand: extra.brand ?? 'Toyota', model: 'Corolla', yearFab: 2023, yearModel: 2024, color: 'Branca', odometerKm: 1000,
     crvNumber: 'CRV-1', crvSecurityCode: 'SEC-1', uf: 'PE',
   });
   assert.equal(r.status, 201);

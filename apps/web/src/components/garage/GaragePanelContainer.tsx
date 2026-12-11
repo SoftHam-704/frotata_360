@@ -32,6 +32,8 @@ interface GaragePanelContainerProps {
   authToken: string;
   companyName: string;
   onNavigate: (target: GarageNavigateTarget) => void;
+  /** "Registrar venda" de um veículo do painel: guarda o veículo para a tela de venda abrir com ele. */
+  onPickSaleVehicle?: (vehicleId: string) => void;
   userRole?: string;
   activeNiches?: string[];
 }
@@ -75,6 +77,7 @@ export function GaragePanelContainer({
   authToken,
   companyName,
   onNavigate,
+  onPickSaleVehicle,
   userRole,
   activeNiches,
 }: GaragePanelContainerProps) {
@@ -210,7 +213,7 @@ export function GaragePanelContainer({
       await confirmRenaveNewCrvApi(authToken, id);
       reloadAll();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Falha ao confirmar a transferência.');
+      setActionError(err instanceof Error ? err.message : 'Falha ao registrar o novo CRV (CRLV-e).');
     } finally {
       setBusyId(null);
     }
@@ -241,7 +244,10 @@ export function GaragePanelContainer({
         onRefresh={reloadAll}
         onOpenSettings={() => setSettingsOpen(true)}
         onNewEntry={() => onNavigate('dealer-entry')}
-        onNewSale={(_vehicle?: GarageVehicleRow) => onNavigate('dealer-sale')}
+        onNewSale={(vehicle?: GarageVehicleRow) => {
+          if (vehicle) onPickSaleVehicle?.(vehicle.id);
+          onNavigate('dealer-sale');
+        }}
         onOpenRenaveBook={() => onNavigate('dealer-renave-book')}
         storeMeta={{
           companyName,

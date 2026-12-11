@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MapPin, RefreshCw, Users } from 'lucide-react';
 import { UF_LIST } from '../../data/crudSeedData';
+import { normalizeCnpjAlfanumerico } from '../../../../../packages/shared-domain/src/value-objects/br-validators.ts';
+import { maskGarageCnpj } from '../garage/format';
 import {
   fetchRenaveDealerOverviewApi,
   fetchRenaveDealerPeopleApi,
@@ -12,7 +14,6 @@ import {
   CrudFormSection,
   CrudInput,
   CrudSelect,
-  maskCnpj,
   maskCpf,
   maskWhatsapp,
 } from '../crud/CrudFormSection';
@@ -38,30 +39,36 @@ interface PersonDraft {
   uf: string;
 }
 
-function emptyPersonDraft(uf = 'PE'): PersonDraft {
+function emptyPersonDraft(uf = ''): PersonDraft {
   return {
     personType: 'PF',
     document: '',
     fullName: '',
     phone: '',
     email: '',
-    city: 'Recife',
+    city: '',
     uf,
   };
 }
 
+/** CPF so numerico; CNPJ com letras (alfanumerico). Mascara propria da garagem: o `maskCnpj` da frota nao muda. */
 function formatDoc(type: 'PF' | 'PJ', raw: string): string {
-  return type === 'PJ' ? maskCnpj(raw) : maskCpf(raw);
+  return type === 'PJ' ? maskGarageCnpj(raw) : maskCpf(raw);
+}
+
+/** Documento enviado ao servidor: CPF so digitos; CNPJ normalizado (maiusculas, sem pontuacao), sem apagar as letras. */
+function documentForApi(type: 'PF' | 'PJ', formatted: string): string {
+  return type === 'PJ' ? normalizeCnpjAlfanumerico(formatted) : formatted.replace(/[^0-9]/g, '');
 }
 
 export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
   const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
-  const [pilotUf, setPilotUf] = useState('PE');
+  const [pilotUf, setPilotUf] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<CrudTabId>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<PersonDraft>(() => emptyPersonDraft('PE'));
+  const [draft, setDraft] = useState<PersonDraft>(() => emptyPersonDraft(''));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<CrudToast | null>(null);
   const [search, setSearch] = useState('');
@@ -76,7 +83,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
     try {
       const [ov, list] = await Promise.all([fetchRenaveDealerOverviewApi(authToken), fetchRenaveDealerPeopleApi(authToken)]);
       setPeople(list);
-      setPilotUf(ov.pilotUf || 'PE');
+      setPilotUf(ov.pilotUf || '');
     } catch (err) {
       showToast('critical', err instanceof Error ? err.message : 'Falha ao carregar clientes.');
     } finally {
@@ -126,12 +133,12 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
 
   const validate = () => {
     const next: Record<string, string> = {};
-    const digits = draft.document.replace(/\D/g, '');
-    if (draft.personType === 'PF' && digits.length !== 11) {
+    const doc = documentForApi(draft.personType, draft.document);
+    if (draft.personType === 'PF' && doc.length !== 11) {
       next.document = 'Informe um CPF válido com 11 dígitos.';
     }
-    if (draft.personType === 'PJ' && digits.length !== 14) {
-      next.document = 'Informe um CNPJ válido com 14 dígitos.';
+    if (draft.personType === 'PJ' && !/^[0-9A-Z]{12}[0-9]{2}$/.test(doc)) {
+      next.document = 'Informe um CNPJ válido com 14 caracteres (12 letras ou números + 2 dígitos).';
     }
     if (draft.fullName.trim().length < 3) {
       next.fullName = 'Informe o nome completo ou razão social.';
@@ -146,18 +153,20 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
     try {
       const saved = await upsertRenaveDealerPersonApi(authToken, {
         personType: draft.personType,
-        document: draft.document.replace(/\D/g, ''),
+        document: documentForApi(draft.personType, draft.document),
         fullName: draft.fullName.trim(),
         phone: draft.phone.trim() || null,
         email: draft.email.trim() || null,
         city: draft.city.trim() || null,
-        uf: draft.uf || pilotUf,
+        uf: draft.uf || pilotUf || null,
         roleTags: ['VENDEDOR', 'COMPRADOR'],
       });
       await load();
       showToast(
-        'regular',
-        `${saved.fullName} (${formatDoc(saved.personType, saved.document)}) salvo com sucesso.`,
+        saved.avisos?.length ? 'warning' : 'regular',
+        saved.avisos?.length
+          ? `${saved.fullName} salvo. ${saved.avisos.join(' ')}`
+          : `${saved.fullName} (${formatDoc(saved.personType, saved.document)}) salvo com sucesso.`,
       );
       if (mode === 'save-and-new') {
         setEditingId(null);
@@ -341,7 +350,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
                     document: formatDoc(d.personType, e.target.value),
                   }))
                 }
-                placeholder={draft.personType === 'PJ' ? '00.000.000/0001-00' : '000.000.000-00'}
+                placeholder={draft.personType === 'PJ' ? '00.000.000/0000-00 (aceita letras)' : '000.000.000-00'}
               />
             </CrudField>
             <CrudField
@@ -380,7 +389,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
               <CrudInput
                 value={draft.city}
                 onChange={(e) => setDraft((d) => ({ ...d, city: e.target.value }))}
-                placeholder="Recife"
+                placeholder="cidade"
               />
             </CrudField>
             <CrudField label="UF">
@@ -388,6 +397,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
                 value={draft.uf}
                 onChange={(e) => setDraft((d) => ({ ...d, uf: e.target.value }))}
               >
+                <option value="">UF</option>
                 {UF_LIST.map((u) => (
                   <option key={u} value={u}>
                     {u}

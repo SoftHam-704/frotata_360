@@ -81,7 +81,7 @@ test('Fase 35 item 1 — HTTP: painel com periodo 0000..0001 responde 400 sem tr
     const r = await api('GET', '/api/v1/renave-dealer/panel?from=0000-06-01&to=0001-01-15', t);
     assert.equal(r.status, 400);
     assert.match(r.body.error, /1990 a 2100/);
-    const veh = await api('POST', '/api/v1/renave-dealer/vehicles', t, { vinChassi: '9BWZZZ377VT000351', plate: 'AAA0351', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, crvNumber: 'C', crvSecurityCode: 'S', uf: 'PE' });
+    const veh = await api('POST', '/api/v1/renave-dealer/vehicles', t, { vinChassi: '9BWZZZ377VT000351', plate: 'AAA0351', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, color: 'Branca', odometerKm: 1000, crvNumber: 'C', crvSecurityCode: 'S', uf: 'PE' });
     assert.equal(veh.status, 201);
     const sale = await api('POST', `/api/v1/renave-dealer/vehicles/${veh.body.id}/sale-exit`, t, {
       buyerPersonId: 'p', saleValueCents: 1, nfeExitNumber: '1', nfeExitKey: nfeKey(1), soldAt: '0000-06-15',
@@ -96,7 +96,7 @@ test('Fase 35 item 1 — HTTP: painel com periodo 0000..0001 responde 400 sem tr
 // Item 2 — reentrada abre novo ciclo; entrada dupla => 409
 // ---------------------------------------------------------------------------
 function localVehicle(svc, T, n) {
-  const v = svc.createVehicle(T, { vinChassi: `9BWZZZ377VT00035${n}`, plate: `AAA035${n}`, renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
+  const v = svc.createVehicle(T, { vinChassi: `9BWZZZ377VT00035${n}`, plate: `AAA035${n}`, renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, color: 'Branca', odometerKm: 1000, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
   svc.runAptitude(T, 'u1', v.id, { hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria da loja' });
   return v;
 }

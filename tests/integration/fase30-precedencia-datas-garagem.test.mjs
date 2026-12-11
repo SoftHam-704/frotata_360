@@ -53,7 +53,7 @@ function nfeKey(seq) {
 test('Fase 30 item 1 — caminho real (servico local): derivada nunca derruba informada', () => {
   const svc = createInMemoryRenaveDealerService();
   const T = 'tnt_f30';
-  const v = svc.createVehicle(T, { vinChassi: '9BWZZZ377VT000030', plate: 'AAA0030', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
+  const v = svc.createVehicle(T, { vinChassi: '9BWZZZ377VT000030', plate: 'AAA0030', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, color: 'Branca', odometerKm: 1000, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
   svc.runAptitude(T, 'u1', v.id, { hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria da loja' });
   svc.submitEntry(T, 'u1', v.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, stockEntryAt: '2026-05-01T10:00:00Z', readyForSaleAt: '2026-05-03T10:00:00Z' });
   assert.equal(v.stockEntryAtSource, 'INFORMADA');
@@ -72,7 +72,7 @@ test('Fase 30 item 1 — caminho real (servico local): derivada nunca derruba in
   // venda: informada vence derivada; derivada sem informada fica DERIVADA
   svc.submitSaleExit(T, 'u1', v.id, { buyerPersonId: 'p1', saleValueCents: 2000, nfeExitNumber: '1', nfeExitKey: nfeKey(1), soldAt: '2026-05-10T10:00:00Z' });
   assert.equal(v.soldAtSource, 'INFORMADA');
-  const w = svc.createVehicle(T, { vinChassi: '9BWZZZ377VT000031', plate: 'AAA0031', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
+  const w = svc.createVehicle(T, { vinChassi: '9BWZZZ377VT000031', plate: 'AAA0031', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, color: 'Branca', odometerKm: 1000, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
   svc.runAptitude(T, 'u1', w.id, { hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria da loja' });
   svc.submitEntry(T, 'u1', w.id, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000 });
   assert.equal(w.stockEntryAtSource, 'DERIVADA');

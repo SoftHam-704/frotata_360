@@ -1450,7 +1450,8 @@ export interface RenaveStockVehicleApi {
   odometerKm: number;
   crvNumber: string | null;
   crvType: 'DIGITAL' | 'PAPEL';
-  crvSecurityCode: string | null;
+  /** O codigo de seguranca do CRV nunca volta do servidor (D-69): so se ja foi informado. */
+  crvSecurityCodeInformed: boolean;
   uf: string;
   stockState: string;
   renaveAnnotation: string | null;
@@ -1463,6 +1464,8 @@ export interface RenaveStockVehicleApi {
   purchaseValueCents: number;
   prepCostCents: number;
   saleValueCents: number | null;
+  /** Preço anunciado (referência na venda); nulo = não definido. */
+  listedPriceCents: number | null;
   nfeEntryNumber: string | null;
   nfeEntryKey: string | null;
   nfeExitNumber: string | null;
@@ -1508,7 +1511,8 @@ export interface RenaveUfFeeConfigApi {
 }
 
 export interface RenaveDealerOverviewApi {
-  pilotUf: string;
+  /** Nulo quando a loja ainda nao configurou a UF. */
+  pilotUf: string | null;
   kpis: {
     emAvaliacao: number;
     emEstoque: number;
@@ -1536,7 +1540,25 @@ export interface RenaveDealerOverviewApi {
     code: string;
     message: string;
   }>;
-  ufFeeConfig: RenaveUfFeeConfigApi;
+  ufFeeConfig: RenaveUfFeeConfigApi | null;
+}
+
+/** Linha do Livro (art. 330) da rota paginada `/book`. */
+export interface RenaveBookEntryApi {
+  id: string;
+  occurredAt: string;
+  operationType: string;
+  legalTitle: string | null;
+  status: string;
+  protocolId: string | null;
+  providerId: string;
+  vinChassi: string;
+  plate: string;
+  model: string;
+  nfeNumber: string | null;
+  nfeKey: string | null;
+  valueCents: number;
+  operatorUserId: string;
 }
 
 async function renaveDealerRequest<T>(
@@ -1761,7 +1783,7 @@ export function upsertRenaveDealerPersonApi(
     roleTags?: string[];
   },
 ) {
-  return renaveDealerRequest<RenaveDealerPersonApi>(authToken, '/api/v1/renave-dealer/people', {
+  return renaveDealerRequest<RenaveDealerPersonApi & { avisos?: string[] }>(authToken, '/api/v1/renave-dealer/people', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -1812,7 +1834,8 @@ export function submitRenaveEntryApi(
   payload: {
     entryMode: 'USADO_TERCEIRO' | 'VEICULO_PROPRIO';
     sellerPersonId?: string | null;
-    purchaseValueCents: number;
+    /** Omitido = sem dado (campo em branco na tela); 0 explicito e recusado pelo servidor. */
+    purchaseValueCents?: number;
     prepCostCents?: number;
     nfeEntryNumber?: string | null;
     nfeEntryKey?: string | null;
@@ -1867,6 +1890,18 @@ export function updateRenaveUfFeesApi(authToken: string, payload: RenaveUfFeeCon
     method: 'PUT',
     body: JSON.stringify(payload),
   });
+}
+
+export function fetchRenaveBookPageApi(authToken: string, page: number, pageSize: number) {
+  return renaveDealerRequest<{
+    legalBasis: string;
+    generatedAtIso: string;
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    items: RenaveBookEntryApi[];
+  }>(authToken, `/api/v1/renave-dealer/book?page=${page}&pageSize=${pageSize}`);
 }
 
 export function fetchRenaveElectronicBookApi(authToken: string) {

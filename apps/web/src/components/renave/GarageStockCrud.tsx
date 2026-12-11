@@ -38,6 +38,8 @@ import { StatusPill } from '../crud/StatusPill';
 interface GarageStockCrudProps {
   authToken: string;
   onNavigate?: (target: 'dealer-entry' | 'dealer-sale' | 'dealer-renave-book') => void;
+  /** Abre a venda já com este veículo escolhido; sem ela, "Vender" só navega. */
+  onSellVehicle?: (vehicleId: string) => void;
 }
 
 interface VehicleDraft {
@@ -55,17 +57,18 @@ interface VehicleDraft {
   uf: string;
 }
 
-function emptyDraft(uf = 'PE'): VehicleDraft {
+/** Cadastro sem valor de reserva: ano, cor, km e UF vêm do documento e do painel do veículo. */
+function emptyDraft(uf = ''): VehicleDraft {
   return {
     vinChassi: '',
     plate: '',
     renavam: '',
     brand: '',
     model: '',
-    yearFab: '2024',
-    yearModel: '2024',
-    color: 'Prata',
-    odometerKm: '25000',
+    yearFab: '',
+    yearModel: '',
+    color: '',
+    odometerKm: '',
     crvNumber: '',
     crvSecurityCode: '',
     uf,
@@ -73,7 +76,7 @@ function emptyDraft(uf = 'PE'): VehicleDraft {
 }
 
 function fmtBrl(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return 'R$ 0,00';
+  if (cents === null || cents === undefined) return '—';
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
@@ -94,14 +97,14 @@ function stateToPill(state: string): { label: string; tone: 'regular' | 'warning
   }
 }
 
-export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps) {
+export function GarageStockCrud({ authToken, onNavigate, onSellVehicle }: GarageStockCrudProps) {
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [activeTab, setActiveTab] = useState<CrudTabId>('list');
   const [editingVehicle, setEditingVehicle] = useState<RenaveStockVehicleApi | null>(null);
-  const [draft, setDraft] = useState<VehicleDraft>(() => emptyDraft('PE'));
+  const [draft, setDraft] = useState<VehicleDraft>(() => emptyDraft(''));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<CrudToast | null>(null);
   const [search, setSearch] = useState('');
@@ -155,7 +158,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
 
   const handleCreateNew = () => {
     setEditingVehicle(null);
-    setDraft(emptyDraft(data?.pilotUf || 'PE'));
+    setDraft(emptyDraft(data?.pilotUf ?? ''));
     setErrors({});
     setActiveTab('form');
   };
@@ -173,6 +176,11 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
     if (draft.renavam.trim().length < 9) next.renavam = 'RENAVAM deve ter entre 9 e 11 dígitos.';
     if (!draft.brand.trim()) next.brand = 'Informe a marca.';
     if (!draft.model.trim()) next.model = 'Informe o modelo.';
+    if (!/^\d{4}$/.test(draft.yearFab)) next.yearFab = 'Informe o ano de fabricação (4 dígitos).';
+    if (!/^\d{4}$/.test(draft.yearModel)) next.yearModel = 'Informe o ano do modelo (4 dígitos).';
+    if (!draft.color.trim()) next.color = 'Informe a cor do documento.';
+    if (draft.odometerKm === '') next.odometerKm = 'Informe a quilometragem do painel.';
+    if (!draft.uf) next.uf = 'Escolha a UF de emplacamento.';
     setErrors(next);
     return Object.keys(next).length === 0;
   };
@@ -188,18 +196,19 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
         renavam: draft.renavam.trim(),
         brand: draft.brand.trim(),
         model: draft.model.trim(),
-        yearFab: Number(draft.yearFab) || 2024,
-        yearModel: Number(draft.yearModel) || 2024,
-        color: draft.color.trim() || 'Prata',
-        odometerKm: Number(draft.odometerKm) || 0,
+        yearFab: Number(draft.yearFab),
+        yearModel: Number(draft.yearModel),
+        color: draft.color.trim(),
+        odometerKm: Number(draft.odometerKm),
         crvNumber: draft.crvNumber.trim() || null,
+        // só escrita: o servidor nunca devolve o código de segurança do CRV
         crvSecurityCode: draft.crvSecurityCode.trim() || null,
-        uf: draft.uf || 'PE',
+        uf: draft.uf,
       });
       await load();
       showToast('regular', `Veículo ${created.plate} cadastrado no pátio em avaliação.`);
       if (mode === 'save-and-new') {
-        setDraft(emptyDraft(data?.pilotUf || 'PE'));
+        setDraft(emptyDraft(data?.pilotUf ?? ''));
         setErrors({});
       } else {
         setActiveTab('list');
@@ -301,13 +310,19 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
             <div className="flex flex-wrap items-center gap-1.5">
               <StatusPill tone={pill.tone} label={pill.label} />
               {renaveOk && (
-                <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-data text-[9px] font-bold text-emerald-300">
-                  RENAVE ✓
+                <span
+                  title="Registro interno (RENAVE simulado, não enviado)"
+                  className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-data text-[9px] font-bold text-emerald-300"
+                >
+                  Registro interno
                 </span>
               )}
               {renaveWarn && (
-                <span className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-data text-[9px] font-bold text-amber-300">
-                  RENAVE !
+                <span
+                  title="Pendência registrada na loja (RENAVE simulado, não enviado)"
+                  className="rounded border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-data text-[9px] font-bold text-amber-300"
+                >
+                  Pendência
                 </span>
               )}
             </div>
@@ -348,17 +363,22 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
         sortValue: (r) => r.saleValueCents ?? r.purchaseValueCents + r.prepCostCents,
         exportValue: (r) => ((r.saleValueCents ?? r.purchaseValueCents + r.prepCostCents) / 100).toFixed(2),
         render: (r) => {
-          const totalCost = r.purchaseValueCents + r.prepCostCents;
-          const margin = r.saleValueCents ? r.saleValueCents - totalCost : null;
+          // compra 0 = sem dado (o painel trata igual): custo e margem ficam "—", nunca um número inventado
+          const costKnown = r.purchaseValueCents > 0;
+          const totalCost = costKnown ? r.purchaseValueCents + r.prepCostCents : null;
+          const margin = r.saleValueCents && totalCost !== null ? r.saleValueCents - totalCost : null;
           return (
             <div className="font-data text-right">
               <p className="text-xs font-bold text-[var(--text-primary)]">
                 {r.saleValueCents ? fmtBrl(r.saleValueCents) : fmtBrl(totalCost)}
               </p>
-              <p className={`text-[10px] ${margin && margin > 0 ? 'text-emerald-400' : 'text-[var(--text-muted)]'}`}>
+              <p
+                title="Margem bruta estimada = venda − compra − preparação"
+                className={`text-[10px] ${margin === null ? 'text-[var(--text-muted)]' : margin < 0 ? 'text-red-400' : 'text-emerald-400'}`}
+              >
                 {r.saleValueCents
-                  ? margin !== null && margin > 0
-                    ? `Margem +${fmtBrl(margin)}`
+                  ? margin !== null
+                    ? `Margem bruta ${margin < 0 ? '−' : '+'}${fmtBrl(Math.abs(margin))}`
                     : 'Valor Venda'
                   : 'Custo Total'}
               </p>
@@ -370,7 +390,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
     [],
   );
 
-  const subtitleSummary = `${vehicles.length} veículos · ${data?.kpis.emEstoque ?? 0} disponíveis · ${data?.kpis.estoqueVinculado ?? 0} pendência(s) · UF ${data?.pilotUf ?? 'PE'}`;
+  const subtitleSummary = `${vehicles.length} veículos · ${data?.kpis.emEstoque ?? 0} disponíveis · ${data?.kpis.estoqueVinculado ?? 0} pendência(s) · ${data?.pilotUf ? `UF ${data.pilotUf}` : 'UF da loja não configurada'}`;
 
   return (
     <>
@@ -432,7 +452,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
       extraHeaderActions={
         <div className="flex flex-wrap items-center gap-2">
           <span
-            title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
+            title="Registros RENAVE são internos e simulados: nada é enviado até haver integradora autorizada em produção."
             className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-data text-[10px] font-bold text-amber-300"
           >
             RENAVE · Homologação (Simulado)
@@ -457,10 +477,10 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
               onClick={() =>
                 void runQuickAction(async () => {
                   await confirmRenaveNewCrvApi(authToken, row.id);
-                  return `Transferência (novo CRV) confirmada para ${row.plate}.`;
+                  return `Novo CRV (CRLV-e) registrado internamente para ${row.plate}.`;
                 })
               }
-              title="Confirmar emissão do novo CRV"
+              title="Registrar o novo CRV (CRLV-e) — registro interno"
               className="h-8 px-2 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] font-data text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               CRV ✓
@@ -473,7 +493,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
               type="button"
               disabled={busyAction}
               onClick={() => openAptitudeDialog({ id: row.id, plate: row.plate })}
-              title="Declarar aptidão prévia (Art. 11)"
+              title="Consulta de débitos e restrições (art. 11, § 2º)"
               className="h-8 px-2 rounded-lg bg-[#033744] hover:bg-[#047C94] text-[#68ACBF] hover:text-white border border-[#68ACBF]/30 font-data text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               Declarar aptidão
@@ -484,7 +504,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
           return (
             <button
               type="button"
-              onClick={() => onNavigate('dealer-sale')}
+              onClick={() => (onSellVehicle ? onSellVehicle(row.id) : onNavigate('dealer-sale'))}
               title="Registrar venda deste veículo"
               className="h-8 px-2 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/35 font-data text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -540,11 +560,14 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                   value={editingVehicle.saleValueCents ? fmtBrl(editingVehicle.saleValueCents) : 'Em aberto'}
                 />
               </CrudField>
-              <CrudField label="Protocolo Entrada RENAVE">
+              <CrudField label="Registro interno de entrada (RENAVE simulado, não enviado)">
                 <CrudInput mono disabled value={editingVehicle.renaveEntryProtocol ?? 'Pendente'} />
               </CrudField>
-              <CrudField label="Protocolo Saída RENAVE">
+              <CrudField label="Registro interno de saída (RENAVE simulado, não enviado)">
                 <CrudInput mono disabled value={editingVehicle.renaveExitProtocol ?? '—'} />
+              </CrudField>
+              <CrudField label="Código de segurança do CRV">
+                <CrudInput mono disabled value={`informado: ${editingVehicle.crvSecurityCodeInformed ? 'sim' : 'não'}`} />
               </CrudField>
             </CrudFormSection>
 
@@ -581,7 +604,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                 {editingVehicle.stockState === 'EM_ESTOQUE' && onNavigate && (
                   <button
                     type="button"
-                    onClick={() => onNavigate('dealer-sale')}
+                    onClick={() => (onSellVehicle ? onSellVehicle(editingVehicle.id) : onNavigate('dealer-sale'))}
                     className="h-9 px-4 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     Registrar Venda deste Veículo
@@ -596,13 +619,13 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                     onClick={() =>
                       void runQuickAction(async () => {
                         await confirmRenaveNewCrvApi(authToken, editingVehicle.id);
-                        return `Novo CRV confirmado! Veículo ${editingVehicle.plate} baixado.`;
+                        return `Novo CRV (CRLV-e) registrado internamente. Veículo ${editingVehicle.plate} baixado.`;
                       })
                     }
                     className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    Confirmar Emissão Novo CRV (Baixar)
+                    Registrar novo CRV (CRLV-e) e baixar
                   </button>
                 )}
               </div>
@@ -689,11 +712,12 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                   placeholder="Ex.: Corolla Cross XRE"
                 />
               </CrudField>
-              <CrudField label="UF de Emplacamento">
+              <CrudField label="UF de Emplacamento" required error={errors.uf}>
                 <CrudSelect
                   value={draft.uf}
                   onChange={(e) => setDraft((d) => ({ ...d, uf: e.target.value }))}
                 >
+                  <option value="">Escolha a UF…</option>
                   {UF_LIST.map((u) => (
                     <option key={u} value={u}>
                       {u}
@@ -707,41 +731,45 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
               title="Especificações & Documento CRV"
               icon={<FileBadge2 className="w-3.5 h-3.5" />}
             >
-              <CrudField label="Ano Fabricação">
+              <CrudField label="Ano Fabricação" required error={errors.yearFab}>
                 <CrudInput
                   mono
                   value={draft.yearFab}
+                  hasError={Boolean(errors.yearFab)}
                   onChange={(e) =>
                     setDraft((d) => ({ ...d, yearFab: e.target.value.replace(/\D/g, '').slice(0, 4) }))
                   }
-                  placeholder="2024"
+                  placeholder="AAAA"
                 />
               </CrudField>
-              <CrudField label="Ano Modelo">
+              <CrudField label="Ano Modelo" required error={errors.yearModel}>
                 <CrudInput
                   mono
                   value={draft.yearModel}
+                  hasError={Boolean(errors.yearModel)}
                   onChange={(e) =>
                     setDraft((d) => ({ ...d, yearModel: e.target.value.replace(/\D/g, '').slice(0, 4) }))
                   }
-                  placeholder="2024"
+                  placeholder="AAAA"
                 />
               </CrudField>
-              <CrudField label="Cor">
+              <CrudField label="Cor" required error={errors.color}>
                 <CrudInput
                   value={draft.color}
+                  hasError={Boolean(errors.color)}
                   onChange={(e) => setDraft((d) => ({ ...d, color: e.target.value }))}
-                  placeholder="Prata"
+                  placeholder="cor do documento"
                 />
               </CrudField>
-              <CrudField label="Quilometragem (KM)">
+              <CrudField label="Quilometragem (KM)" required error={errors.odometerKm}>
                 <CrudInput
                   mono
                   value={draft.odometerKm}
+                  hasError={Boolean(errors.odometerKm)}
                   onChange={(e) =>
                     setDraft((d) => ({ ...d, odometerKm: e.target.value.replace(/\D/g, '').slice(0, 7) }))
                   }
-                  placeholder="25000"
+                  placeholder="km do painel"
                 />
               </CrudField>
               <CrudField label="Nº do CRV">
@@ -752,7 +780,7 @@ export function GarageStockCrud({ authToken, onNavigate }: GarageStockCrudProps)
                   placeholder="Opcional na avaliação"
                 />
               </CrudField>
-              <CrudField label="Cód. Segurança CRV">
+              <CrudField label="Cód. Segurança CRV" hint="Só escrita: depois de gravado, o sistema não mostra o código.">
                 <CrudInput
                   mono
                   value={draft.crvSecurityCode}

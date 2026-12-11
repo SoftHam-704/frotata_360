@@ -153,9 +153,9 @@ export const DATE_SOURCE_CHIP_META: Record<
   string,
   { short: string; full: string }
 > = {
-  INFORMADA: { short: 'INFORMADA', full: 'Data informada pela loja' },
-  DERIVADA: { short: 'DERIVADA', full: 'Data derivada do registro no sistema' },
-  NOTA_FISCAL: { short: 'NOTA_FISCAL', full: 'Data obtida da nota fiscal' },
+  INFORMADA: { short: 'Informada', full: 'Data informada pela loja' },
+  DERIVADA: { short: 'Derivada', full: 'Data derivada do registro no sistema' },
+  NOTA_FISCAL: { short: 'Nota fiscal', full: 'Data obtida da nota fiscal' },
 };
 
 export type StatusTone = 'regular' | 'warning' | 'critical' | 'neutral';
@@ -252,3 +252,67 @@ export const BRAND_CHART_PALETTE = [
   'var(--chart-cat-5)',
   'var(--chart-cat-6)',
 ];
+
+// ---------------------------------------------------------------------------
+// LIVRO DO ART. 330 (H1 do v6): tipo, titulo e situacao por mapa unico, em portugues.
+// A operacao gravada nunca muda; o rotulo so a descreve. "Simulada" = provedor SERPRO_HOMOLOG (nada enviado).
+// ---------------------------------------------------------------------------
+export const OPERATION_TYPE_LABEL: Record<string, string> = {
+  CONSULTA_APTIDAO: 'Declaração de aptidão',
+  ENTRADA_USADO: 'Entrada · compra de usado',
+  ENTRADA_PROPRIO: 'Entrada · veículo próprio',
+  SAIDA_VENDA: 'Saída · venda',
+  CANCELAMENTO: 'Cancelamento',
+  CONFIRMACAO_CRV: 'Novo CRV (CRLV-e)',
+  MARCAR_ESTOQUE_VINCULADO: 'Estoque vinculado',
+};
+
+export const LEGAL_TITLE_LABEL: Record<string, string> = {
+  COMPRA: 'Compra',
+  VENDA: 'Venda',
+  ENTRADA_VEICULO_PROPRIO: 'Veículo próprio',
+};
+
+export function getOperationTypeLabel(type: string): string {
+  return OPERATION_TYPE_LABEL[type] ?? type;
+}
+
+export function getLegalTitleLabel(title: string): string {
+  return LEGAL_TITLE_LABEL[title] ?? title;
+}
+
+/** Os 5 status gravados na fila (valores reais da API). */
+export const BOOK_STATUS_META: Record<string, { label: string; tone: StatusTone }> = {
+  CONFIRMADA: { label: 'Confirmada', tone: 'regular' },
+  REJEITADA_COM_CRITICA: { label: 'Rejeitada com crítica', tone: 'critical' },
+  CANCELADA: { label: 'Cancelada', tone: 'critical' },
+  PENDENTE: { label: 'Pendente', tone: 'warning' },
+  ENVIADA: { label: 'Enviada', tone: 'warning' },
+};
+
+export function getBookStatusMeta(
+  status: string,
+  providerId?: string | null,
+): { label: string; tone: StatusTone } {
+  const meta = BOOK_STATUS_META[status] ?? { label: status, tone: 'neutral' as StatusTone };
+  const simulated = providerId === 'SERPRO_HOMOLOG' && status === 'CONFIRMADA';
+  return simulated ? { ...meta, label: 'Confirmada (simulada)' } : meta;
+}
+
+/**
+ * Mascara de CNPJ da garagem: aceita letras (NT Conjunta 2025.001: 12 posicoes alfanumericas + 2 digitos).
+ * Propria da garagem: o `maskCnpj` da frota (so numerico) nao muda.
+ */
+export function maskGarageCnpj(raw: string): string {
+  const c = String(raw ?? '')
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, '')
+    .slice(0, 14);
+  const parts = [c.slice(0, 2), c.slice(2, 5), c.slice(5, 8), c.slice(8, 12), c.slice(12, 14)];
+  let out = parts[0];
+  if (parts[1]) out += `.${parts[1]}`;
+  if (parts[2]) out += `.${parts[2]}`;
+  if (parts[3]) out += `/${parts[3]}`;
+  if (parts[4]) out += `-${parts[4]}`;
+  return out;
+}

@@ -8,3 +8,4 @@ export * from './fiscal-access-key.js';
 export * from './fiscal-operation-types.js';
 export * from './nfe-structural-rules.js';
 export * from './fiscal-reconciliation.js';
+export * from './brl-money.js';

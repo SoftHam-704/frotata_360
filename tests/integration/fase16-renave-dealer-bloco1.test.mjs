@@ -80,7 +80,7 @@ test('Fase 16 (Bloco 1 RENAVE): Guarda 403 para FROTA e ciclo completo PE (Usado
         headers,
         body: JSON.stringify({
           personType: 'PF',
-          document: '12345678901',
+          document: '12345678909',
           fullName: 'Joao Vendedor Recife',
           uf: 'PE',
           roleTags: ['VENDEDOR'],
@@ -113,6 +113,8 @@ test('Fase 16 (Bloco 1 RENAVE): Guarda 403 para FROTA e ciclo completo PE (Usado
         model: 'Corolla XEi',
         yearFab: 2023,
         yearModel: 2024,
+        color: 'Branca',
+        odometerKm: 1000,
         crvNumber: 'CRV-PE-9988',
         crvSecurityCode: 'SEC-4455',
         uf: 'PE',
@@ -161,7 +163,7 @@ test('Fase 16 (Bloco 1 RENAVE): Guarda 403 para FROTA e ciclo completo PE (Usado
     assert.equal(entryRes.status, 200);
     const entryData = await entryRes.json();
     assert.equal(entryData.vehicle.stockState, 'EM_ESTOQUE');
-    assert.ok(entryData.operation.protocolId.startsWith('RENAVE-ENT-'));
+    assert.ok(entryData.operation.protocolId.startsWith('SIM-ENT-'));
 
     // 8. Venda Guiada Art. 18 -> VENDIDO_AGUARDANDO_CRV -> Confirmar Novo CRV Art. 18 par. 4o
     const saleRes = await fetch(`${baseUrl}/api/v1/renave-dealer/vehicles/${veh.id}/sale-exit`, {

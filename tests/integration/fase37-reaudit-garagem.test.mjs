@@ -115,7 +115,7 @@ test('Fase 37 B1 — modo local: direcao divergente nao bloqueia a operacao e na
   const svc = createInMemoryRenaveDealerService({
     onDocument: (d) => pending.push(insertDeclaredDocument(repo, { accessKey: d.accessKey, direction: d.direction, actor: d.actor, assetId: d.vehicleId, operationId: d.operationId }).then(() => null, (e) => e)),
   });
-  const v = svc.createVehicle('t37', { vinChassi: '9BWZZZ377VT003703', plate: 'AAA3703', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
+  const v = svc.createVehicle('t37', { vinChassi: '9BWZZZ377VT003703', plate: 'AAA3703', renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, color: 'Branca', odometerKm: 1000, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
   svc.runAptitude('t37', 'u1', v.id, { hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria da loja' });
   const r = svc.submitEntry('t37', 'u1', v.id, purchase(k));
   assert.equal(r.operation.operationType, 'ENTRADA_USADO');
@@ -131,7 +131,7 @@ test('Fase 37 B1 — modo local: direcao divergente nao bloqueia a operacao e na
 // B2 — conciliacao por operacao
 // ---------------------------------------------------------------------------
 function localVehicle(svc, T, n) {
-  const v = svc.createVehicle(T, { vinChassi: `9BWZZZ377VT00370${n}`, plate: `AAA370${n}`, renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
+  const v = svc.createVehicle(T, { vinChassi: `9BWZZZ377VT00370${n}`, plate: `AAA370${n}`, renavam: '01234567890', brand: 'Fiat', model: 'Uno', yearFab: 2020, yearModel: 2020, color: 'Branca', odometerKm: 1000, uf: 'PE', crvNumber: 'C', crvSecurityCode: 'S' });
   svc.runAptitude(T, 'u1', v.id, { hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria da loja' });
   return v;
 }

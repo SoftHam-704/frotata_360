@@ -143,6 +143,7 @@ import {
   getElectronicBookArt330Pg,
   getRenaveDealerOverviewPg,
   RenaveDealerError,
+  toPublicVehicle,
   mapOperationRow,
   mapVehicleRow,
   runAptitudeCheckPg,
@@ -751,7 +752,7 @@ export function createFrotasServer(
 
         if (method === 'GET' && pathname === '/api/v1/settings/company') {
           const tenant = store.getTenant(tenantId);
-          const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, 'PE', null, 'SERPRO_HOMOLOG');
+          const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, null, null, 'SERPRO_HOMOLOG');
           const currentSettings =
             pgEmpresaId !== null && options?.authPools
               ? await getFullCompanySettingsPg(options.authPools.appPool, pgEmpresaId, {
@@ -800,7 +801,7 @@ export function createFrotasServer(
               sendJson(res, 200, preview);
               return;
             }
-            const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, 'PE', null, 'SERPRO_HOMOLOG');
+            const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, null, null, 'SERPRO_HOMOLOG');
             const preview = fallbackCompanyProfiles.previewNicheChange(
               tenantId,
               body.activeNiches,
@@ -854,7 +855,7 @@ export function createFrotasServer(
               sendJson(res, 200, saved);
               return;
             }
-            const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, 'PE', null, 'SERPRO_HOMOLOG');
+            const localDealerOv = fallbackRenaveDealer.getOverview(tenantId, null, null, 'SERPRO_HOMOLOG');
             const localSaved = fallbackCompanyProfiles.upsertFull(
               tenantId,
               auth.sub,
@@ -994,12 +995,12 @@ export function createFrotasServer(
                 ? await getRenaveDealerOverviewPg(appPool!, pgEmpresaId!)
                 : fallbackRenaveDealer.getOverview(
                     tenantId,
-                    activeSettings.dealerUf || 'PE',
+                    activeSettings.dealerUf || null,
                     activeSettings.dealerCnaePrincipal,
                     activeSettings.renaveIntegratorProvider,
                     Boolean(activeSettings.dealerUf),
                   );
-              sendJson(res, 200, ov);
+              sendJson(res, 200, { ...ov, vehicles: ov.vehicles.map(toPublicVehicle) });
               return;
             }
 
@@ -1051,7 +1052,7 @@ export function createFrotasServer(
               const saved = usePg
                 ? await createStockVehicleEvaluationPg(appPool!, pgEmpresaId!, auth.sub, body)
                 : fallbackRenaveDealer.createVehicle(tenantId, body);
-              sendJson(res, 201, saved);
+              sendJson(res, 201, toPublicVehicle(saved));
               return;
             }
 
@@ -1066,7 +1067,7 @@ export function createFrotasServer(
               const result = usePg
                 ? await runAptitudeCheckPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(aptMatch, 1), body)
                 : fallbackRenaveDealer.runAptitude(tenantId, auth.sub, matchGroup(aptMatch, 1), body);
-              sendJson(res, 200, result);
+              sendJson(res, 200, { ...result, vehicle: toPublicVehicle(result.vehicle) });
               return;
             }
 
@@ -1085,9 +1086,9 @@ export function createFrotasServer(
                 readyForSaleAt?: string | null;
               }>(req);
               const result = usePg
-                ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(entryMatch, 1), body)
-                : fallbackRenaveDealer.submitEntry(tenantId, auth.sub, matchGroup(entryMatch, 1), body);
-              sendJson(res, 200, result);
+                ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(entryMatch, 1), body, { allowRepurchase: false })
+                : fallbackRenaveDealer.submitEntry(tenantId, auth.sub, matchGroup(entryMatch, 1), body, { allowRepurchase: false });
+              sendJson(res, 200, { ...result, vehicle: toPublicVehicle(result.vehicle) });
               return;
             }
 
@@ -1106,7 +1107,7 @@ export function createFrotasServer(
               const result = usePg
                 ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(saleMatch, 1), body)
                 : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, matchGroup(saleMatch, 1), body);
-              sendJson(res, 200, result);
+              sendJson(res, 200, { ...result, vehicle: toPublicVehicle(result.vehicle) });
               return;
             }
 
@@ -1115,7 +1116,7 @@ export function createFrotasServer(
               const result = usePg
                 ? await confirmNewCrvIssuedPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(crvMatch, 1))
                 : fallbackRenaveDealer.confirmCrv(tenantId, matchGroup(crvMatch, 1));
-              sendJson(res, 200, result);
+              sendJson(res, 200, toPublicVehicle(result));
               return;
             }
 
@@ -1125,7 +1126,7 @@ export function createFrotasServer(
               const result = usePg
                 ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(linkedMatch, 1), body.reason || '')
                 : fallbackRenaveDealer.flagLinked(tenantId, matchGroup(linkedMatch, 1), body.reason || '');
-              sendJson(res, 200, result);
+              sendJson(res, 200, toPublicVehicle(result));
               return;
             }
 
@@ -1137,7 +1138,7 @@ export function createFrotasServer(
               }
               const ov = fallbackRenaveDealer.getOverview(
                 tenantId,
-                activeSettings.dealerUf || 'PE',
+                activeSettings.dealerUf || null,
                 activeSettings.dealerCnaePrincipal,
                 activeSettings.renaveIntegratorProvider,
               );
@@ -1170,6 +1171,19 @@ export function createFrotasServer(
             if (err instanceof RenaveDealerError || err instanceof FiscalError) {
               sendJson(res, err.statusCode, { error: err.message });
               return;
+            }
+            // duplicidade em portugues de garagem (o 23505 global diz "placa, RENAVAM, CPF ou AIT", que e da frota)
+            const pgDup = err as { code?: string; constraint?: string; detail?: string } | null;
+            if (pgDup?.code === '23505') {
+              const where = `${pgDup.constraint ?? ''} ${pgDup.detail ?? ''}`;
+              if (/vin_chassi/.test(where)) {
+                sendJson(res, 409, { error: 'Chassi ja cadastrado nesta loja: abra a ficha do veiculo.' });
+                return;
+              }
+              if (/idempotency_key/.test(where)) {
+                sendJson(res, 409, { error: 'Operacao ja registrada.' });
+                return;
+              }
             }
             throw err;
           }

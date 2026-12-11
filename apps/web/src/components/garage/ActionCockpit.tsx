@@ -818,7 +818,7 @@ export function ActionCockpit({
                         className="flex-1 min-h-[40px] px-3 rounded-lg bg-[var(--brand-cyan-teal)] hover:bg-[var(--brand-deep-petrol)] disabled:opacity-50 text-[var(--brand-pure-white)] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <FileCheck2 className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Confirmar transferência</span>
+                        <span>Registrar novo CRV (CRLV-e)</span>
                       </button>
                     )}
                     <button

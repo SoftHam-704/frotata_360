@@ -191,6 +191,8 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>(() =>
     resolveHomeViewFromState(null, loadStoredSession()?.user?.businessProfile),
   );
+  // Veículo escolhido em "Registrar venda" (painel ou lista da garagem): a tela de venda abre já com ele.
+  const [dealerSaleVehicleId, setDealerSaleVehicleId] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<ActiveView[]>(() => [
     resolveHomeViewFromState(null, loadStoredSession()?.user?.businessProfile),
   ]);
@@ -1398,6 +1400,7 @@ export default function App() {
                   userRole={session.user.role}
                   activeNiches={activeNiches}
                   onNavigate={(target) => openViewTab(target)}
+                  onPickSaleVehicle={setDealerSaleVehicleId}
                 />
               )}
 
@@ -1410,6 +1413,9 @@ export default function App() {
                 <RenaveDealerOperationsView
                   authToken={session.accessToken}
                   onNavigate={(target) => openViewTab(target)}
+                  saleVehicleId={dealerSaleVehicleId}
+                  onPickSaleVehicle={setDealerSaleVehicleId}
+                  onSaleVehicleConsumed={() => setDealerSaleVehicleId(null)}
                   initialTab={
                     tabId === 'dealer-entry'
                       ? 'entry'

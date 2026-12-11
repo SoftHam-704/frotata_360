@@ -14,15 +14,23 @@ import {
   Sliders,
 } from 'lucide-react';
 import {
+  fetchRenaveBookPageApi,
   fetchRenaveDealerOverviewApi,
   fetchRenaveDealerPeopleApi,
   fetchRenaveElectronicBookApi,
   submitRenaveEntryApi,
   submitRenaveSaleExitApi,
   updateRenaveUfFeesApi,
+  type RenaveBookEntryApi,
   type RenaveDealerOverviewApi,
   type RenaveDealerPersonApi,
 } from '../../lib/apiClient';
+import {
+  centsToReaisText,
+  maskBrlInput,
+  parseBrlToCents,
+} from '../../../../../packages/shared-domain/src/brl-money.ts';
+import { getBookStatusMeta, getLegalTitleLabel, getOperationTypeLabel } from '../garage/format';
 import {
   CrudField,
   CrudFormSection,
@@ -35,8 +43,21 @@ import { StatusPill } from '../crud/StatusPill';
 import { PetrolAtmosphere, ReticleMark } from '../ui/PetrolAtmosphere';
 
 function fmtBrl(cents: number | null | undefined): string {
-  if (cents === null || cents === undefined) return 'R$ 0,00';
+  if (cents === null || cents === undefined) return '—';
   return (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+/** Campo em reais -> centavos: texto vazio = sem dado (null); texto inválido lança erro com o nome do campo. */
+function readMoneyField(label: string, text: string): number | null {
+  const r = parseBrlToCents(text);
+  if ('error' in r) throw new Error(`${label}: ${r.error}`);
+  return r.vazio ? null : r.cents;
+}
+
+/** Mesma leitura, sem lançar: para mostrar o total enquanto o usuário digita (inválido = sem total). */
+function previewMoneyField(text: string): number | null {
+  const r = parseBrlToCents(text);
+  return 'error' in r || r.vazio ? null : r.cents;
 }
 
 interface DsHeaderProps {
@@ -64,7 +85,7 @@ function DsModuleHeader({ breadcrumb, title, subtitle, actions, subTabs }: DsHea
               {breadcrumb}
             </p>
             <span
-              title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
+              title="Registros RENAVE são internos e simulados: nada é enviado até haver integradora autorizada em produção."
               className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 font-data text-[10px] font-bold text-amber-300"
             >
               RENAVE · Homologação (Simulado)
@@ -107,8 +128,8 @@ export function GarageEntryView({
   const [entryVehicleId, setEntryVehicleId] = useState('');
   const [entryMode, setEntryMode] = useState<'USADO_TERCEIRO' | 'VEICULO_PROPRIO'>('USADO_TERCEIRO');
   const [sellerPersonId, setSellerPersonId] = useState('');
-  const [purchaseReais, setPurchaseReais] = useState('85000');
-  const [prepReais, setPrepReais] = useState('1500');
+  const [purchaseReais, setPurchaseReais] = useState('');
+  const [prepReais, setPrepReais] = useState('');
   const [nfeEntryNumber, setNfeEntryNumber] = useState('');
   const [nfeEntryKey, setNfeEntryKey] = useState('');
 
@@ -133,9 +154,10 @@ export function GarageEntryView({
     (v) => v.stockState === 'EM_AVALIACAO' || v.stockState === 'APTIDAO_CONSULTADA',
   );
   const selectedVehicle = eligibleVehicles.find((v) => v.id === entryVehicleId) ?? null;
-  const purchaseCents = Math.round((Number(purchaseReais.replace(',', '.')) || 0) * 100);
-  const prepCents = Math.round((Number(prepReais.replace(',', '.')) || 0) * 100);
-  const totalCostCents = purchaseCents + prepCents;
+  const previewPurchase = previewMoneyField(purchaseReais);
+  const previewPrep = previewMoneyField(prepReais);
+  // sem compra informada não há custo total: "—", nunca um número de reserva
+  const totalCostCents = previewPurchase !== null ? previewPurchase + (previewPrep ?? 0) : null;
   const nfeDigits = nfeEntryKey.replace(/\D/g, '').length;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -145,16 +167,20 @@ export function GarageEntryView({
     setFeedback('');
     try {
       if (!entryVehicleId) throw new Error('Selecione um veículo em avaliação ou apto.');
+      const purchaseCents = readMoneyField('Valor de compra', purchaseReais);
+      const prepCents = readMoneyField('Preparação', prepReais);
+      if (purchaseCents === 0) throw new Error('Valor de compra: informe um valor maior que zero ou deixe em branco (sem dado).');
       const res = await submitRenaveEntryApi(authToken, entryVehicleId, {
         entryMode,
         sellerPersonId: entryMode === 'USADO_TERCEIRO' ? sellerPersonId || null : null,
-        purchaseValueCents: purchaseCents,
-        prepCostCents: prepCents,
+        // em branco = sem dado: o campo nem vai no corpo
+        ...(purchaseCents !== null ? { purchaseValueCents: purchaseCents } : {}),
+        ...(prepCents !== null ? { prepCostCents: prepCents } : {}),
         nfeEntryNumber: entryMode === 'USADO_TERCEIRO' ? nfeEntryNumber : null,
         nfeEntryKey: entryMode === 'USADO_TERCEIRO' ? nfeEntryKey.replace(/\D/g, '') : null,
       });
       setFeedback(
-        `Entrada registrada com sucesso! Veículo ${res.vehicle.plate} disponível no pátio (Protocolo ${res.operation.protocolId}).`,
+        `Entrada registrada. Veículo ${res.vehicle.plate} disponível no pátio. Registro interno nº ${res.operation.protocolId} (RENAVE simulado, não enviado).`,
       );
       setEntryVehicleId('');
       setNfeEntryNumber('');
@@ -172,7 +198,11 @@ export function GarageEntryView({
       <DsModuleHeader
         breadcrumb="Garagem · Compra & Entrada de Veículos"
         title="Compra & Entrada no Pátio"
-        subtitle={`Registre a aquisição e custos iniciais — a escrituração RENAVE (UF ${data?.pilotUf ?? 'PE'}) roda automaticamente nos bastidores.`}
+        subtitle={
+          data?.pilotUf
+            ? `Registre a aquisição e os custos iniciais. O registro RENAVE (UF ${data.pilotUf}) é interno e simulado: nada é enviado à integradora.`
+            : 'Registre a aquisição e os custos iniciais. UF da loja não configurada: ajuste em Configurações. O registro RENAVE é interno e simulado.'
+        }
         actions={
           <>
             <button
@@ -250,7 +280,7 @@ export function GarageEntryView({
               onChange={(e) => setEntryMode(e.target.value as 'USADO_TERCEIRO' | 'VEICULO_PROPRIO')}
             >
               <option value="USADO_TERCEIRO">Compra de Terceiro (Art. 15 · com NF-e)</option>
-              <option value="VEICULO_PROPRIO">Veículo Próprio da Loja (Art. 16 · sem NF-e)</option>
+              <option value="VEICULO_PROPRIO">Veículo próprio da loja (art. 16: o registro não pede chave de NF-e)</option>
             </CrudSelect>
           </CrudField>
 
@@ -267,26 +297,28 @@ export function GarageEntryView({
             </CrudField>
           )}
 
-          <CrudField label="Valor de Compra (R$)" required>
+          <CrudField label="Valor de Compra (R$)" hint="Em branco = sem dado. Use vírgula nos centavos (85.000,00).">
             <CrudInput
               mono
+              inputMode="decimal"
               value={purchaseReais}
-              onChange={(e) => setPurchaseReais(e.target.value)}
-              placeholder="85000"
+              onChange={(e) => setPurchaseReais(maskBrlInput(e.target.value))}
+              placeholder="0,00"
             />
           </CrudField>
           <CrudField label="Preparação / Recondicionamento (R$)">
             <CrudInput
               mono
+              inputMode="decimal"
               value={prepReais}
-              onChange={(e) => setPrepReais(e.target.value)}
-              placeholder="1500"
+              onChange={(e) => setPrepReais(maskBrlInput(e.target.value))}
+              placeholder="0,00"
             />
           </CrudField>
 
           <div className="sm:col-span-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/60 px-4 py-3 flex items-center justify-between">
             <span className="text-xs font-semibold text-[var(--text-secondary)]">
-              Custo Total Estimado no Pátio
+              Custo Total Estimado no Pátio (compra + preparação)
             </span>
             <span className="font-data text-base font-bold text-[#68ACBF] tabular-nums">
               {fmtBrl(totalCostCents)}
@@ -327,9 +359,8 @@ export function GarageEntryView({
             </>
           ) : (
             <div className="sm:col-span-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-emerald-200">
-              <strong>Veículo Próprio da Loja (Art. 16):</strong> dispensa NF-e de entrada de
-              compra. A escrituração no estoque RENAVE será feita diretamente com base no cadastro do
-              veículo.
+              <strong>Veículo próprio da loja (art. 16):</strong> o registro não pede chave de NF-e;
+              obrigação fiscal a confirmar com o contador. O registro interno usa o cadastro do veículo.
             </div>
           )}
 
@@ -355,9 +386,14 @@ export function GarageEntryView({
 export function GarageSaleView({
   authToken,
   onNavigate,
+  presetVehicleId,
+  onPresetConsumed,
 }: {
   authToken: string;
   onNavigate?: (target: 'dealer-stock' | 'dealer-people' | 'dealer-renave-book') => void;
+  /** Veículo escolhido em outra tela ("Registrar venda" no painel ou na lista). */
+  presetVehicleId?: string | null;
+  onPresetConsumed?: () => void;
 }) {
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
   const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
@@ -390,14 +426,24 @@ export function GarageSaleView({
   }, [load]);
 
   const availableVehicles = (data?.vehicles ?? []).filter((v) => v.stockState === 'EM_ESTOQUE');
+
+  // "Registrar venda" leva o carro: escolhe o veículo pedido assim que a lista chega
+  useEffect(() => {
+    if (!presetVehicleId || !data) return;
+    if (availableVehicles.some((v) => v.id === presetVehicleId)) setSaleVehicleId(presetVehicleId);
+    onPresetConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presetVehicleId, data]);
+
   const selectedVehicle = availableVehicles.find((v) => v.id === saleVehicleId) ?? null;
-  const costCents = selectedVehicle
-    ? selectedVehicle.purchaseValueCents + selectedVehicle.prepCostCents
-    : 0;
-  const saleCents = Math.round((Number(saleReais.replace(',', '.')) || 0) * 100);
-  const marginCents = selectedVehicle && saleCents > 0 ? saleCents - costCents : null;
+  // compra 0 = sem dado: sem custo conhecido não há margem (mostra "—")
+  const costKnown = selectedVehicle !== null && selectedVehicle.purchaseValueCents > 0;
+  const costCents = selectedVehicle && costKnown ? selectedVehicle.purchaseValueCents + selectedVehicle.prepCostCents : null;
+  const saleCents = previewMoneyField(saleReais);
+  const marginCents = costCents !== null && saleCents !== null && saleCents > 0 ? saleCents - costCents : null;
+  // percentual sobre o PREÇO DE VENDA (não sobre o custo)
   const marginPct =
-    marginCents !== null && costCents > 0 ? ((marginCents / costCents) * 100).toFixed(1) : null;
+    marginCents !== null && saleCents !== null && saleCents > 0 ? ((marginCents / saleCents) * 100).toFixed(1) : null;
   const nfeDigits = nfeExitKey.replace(/\D/g, '').length;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -408,15 +454,16 @@ export function GarageSaleView({
     try {
       if (!saleVehicleId) throw new Error('Selecione um veículo disponível para venda.');
       if (!buyerPersonId) throw new Error('Selecione o comprador.');
-      if (saleCents <= 0) throw new Error('Informe o valor da venda.');
+      const saleValue = readMoneyField('Valor de venda', saleReais);
+      if (saleValue === null || saleValue <= 0) throw new Error('Informe o valor da venda (maior que zero).');
       const res = await submitRenaveSaleExitApi(authToken, saleVehicleId, {
         buyerPersonId,
-        saleValueCents: saleCents,
+        saleValueCents: saleValue,
         nfeExitNumber,
         nfeExitKey: nfeExitKey.replace(/\D/g, ''),
       });
       setFeedback(
-        `Venda registrada! Veículo ${res.vehicle.plate} baixado do pátio e aguardando transferência (Protocolo ${res.operation.protocolId}).`,
+        `Venda registrada. Veículo ${res.vehicle.plate} saiu do pátio. Registro interno nº ${res.operation.protocolId} (RENAVE simulado, não enviado).`,
       );
       setSaleVehicleId('');
       setSaleReais('');
@@ -435,7 +482,7 @@ export function GarageSaleView({
       <DsModuleHeader
         breadcrumb="Garagem · Vendas & Fechamento"
         title="Vendas & Fechamento Comercial"
-        subtitle="Calcule a margem líquida real na hora, vincule a chave da NF-e de saída e registre a baixa RENAVE (modo homologação)."
+        subtitle="Veja a margem bruta estimada na hora, vincule a chave da NF-e de saída e registre a saída do estoque (registro interno, RENAVE simulado, não enviado)."
         actions={
           <button
             type="button"
@@ -467,22 +514,12 @@ export function GarageSaleView({
           <CrudField label="Veículo Disponível no Pátio" required span={2}>
             <CrudSelect
               value={saleVehicleId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setSaleVehicleId(nextId);
-                const found = availableVehicles.find((v) => v.id === nextId);
-                if (found && !saleReais) {
-                  const suggested = Math.round(
-                    ((found.purchaseValueCents + found.prepCostCents) * 1.12) / 100,
-                  );
-                  setSaleReais(String(suggested));
-                }
-              }}
+              onChange={(e) => setSaleVehicleId(e.target.value)}
             >
               <option value="">Selecione um veículo livre para venda...</option>
               {availableVehicles.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.plate} — {v.brand} {v.model} (Custo {fmtBrl(v.purchaseValueCents + v.prepCostCents)})
+                  {v.plate} — {v.brand} {v.model} (Custo {fmtBrl(v.purchaseValueCents > 0 ? v.purchaseValueCents + v.prepCostCents : null)})
                 </option>
               ))}
             </CrudSelect>
@@ -497,7 +534,7 @@ export function GarageSaleView({
                     {selectedVehicle.brand} {selectedVehicle.model}
                   </p>
                   <p className="font-data text-[10px] text-[var(--text-muted)]">
-                    Compra {fmtBrl(selectedVehicle.purchaseValueCents)} · Prep.{' '}
+                    Compra {fmtBrl(selectedVehicle.purchaseValueCents > 0 ? selectedVehicle.purchaseValueCents : null)} · Prep.{' '}
                     {fmtBrl(selectedVehicle.prepCostCents)}
                   </p>
                 </div>
@@ -519,22 +556,40 @@ export function GarageSaleView({
             </CrudSelect>
           </CrudField>
 
-          <CrudField label="Valor de Venda (R$)" required span={2}>
+          <CrudField
+            label="Valor de Venda (R$)"
+            required
+            span={2}
+            hint={
+              selectedVehicle?.listedPriceCents
+                ? `Preço anunciado (referência): ${fmtBrl(selectedVehicle.listedPriceCents)}`
+                : 'Use vírgula nos centavos (168.000,00).'
+            }
+          >
             <CrudInput
               mono
+              inputMode="decimal"
               value={saleReais}
-              onChange={(e) => setSaleReais(e.target.value)}
-              placeholder="168000"
+              onChange={(e) => setSaleReais(maskBrlInput(e.target.value))}
+              placeholder="0,00"
             />
           </CrudField>
 
           <div className="sm:col-span-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/65 px-4 py-3 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                Margem Líquida Estimada
+                Margem bruta estimada (venda − compra − preparação){' '}
+                <span
+                  role="img"
+                  aria-label="Como é calculada"
+                  title="Margem bruta = valor de venda − valor de compra − preparação. O percentual é sobre o preço de venda. Não inclui impostos, comissões nem outras despesas."
+                  className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-subtle)] text-[10px] cursor-help"
+                >
+                  ?
+                </span>
               </p>
               <p className="text-[10px] text-[var(--text-muted)]">
-                Venda menos compra e preparação
+                {costKnown ? 'Sem impostos, comissões e outras despesas.' : 'Custo de compra não informado: sem margem.'}
               </p>
             </div>
             <div className="text-right font-data">
@@ -550,7 +605,9 @@ export function GarageSaleView({
                 {marginCents !== null ? fmtBrl(marginCents) : '—'}
               </p>
               {marginPct && (
-                <p className="text-[10px] text-emerald-400/90">{marginPct}% sobre custo</p>
+                <p className={`text-[10px] ${marginCents !== null && marginCents < 0 ? 'text-red-400' : 'text-emerald-400/90'}`}>
+                  {marginPct}% sobre o preço de venda
+                </p>
               )}
             </div>
           </div>
@@ -584,8 +641,8 @@ export function GarageSaleView({
           </CrudField>
 
           <div className="sm:col-span-2 rounded-xl border border-[#047C94]/35 bg-[#047C94]/10 p-3.5 text-[11px] text-[#9CB9C1]">
-            A saída do estoque RENAVE e o lançamento no Livro Eletrônico Art. 330 CTB são
-            registrados automaticamente ao concluir a venda.
+            O registro de saída e o lançamento no Livro são internos (RENAVE simulado, não enviado).
+            As etapas legais depois da venda não são controladas por este sistema nesta versão.
           </div>
 
           <div className="sm:col-span-2 pt-2 flex flex-wrap justify-end gap-2">
@@ -616,8 +673,16 @@ export function GarageSaleView({
 /* ============================================================================
  * 3. RENAVE, FILA DE OPERAÇÕES, LIVRO ART. 330 & TAXAS UF
  * ============================================================================ */
+const BOOK_PAGE_SIZE = 50;
+
 export function GarageRenaveBookView({ authToken }: { authToken: string }) {
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
+  const [book, setBook] = useState<{ items: RenaveBookEntryApi[]; total: number; totalPages: number }>({
+    items: [],
+    total: 0,
+    totalPages: 1,
+  });
+  const [bookPage, setBookPage] = useState(1);
   const [subTab, setSubTab] = useState<'book' | 'fees'>('book');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -634,50 +699,46 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const ov = await fetchRenaveDealerOverviewApi(authToken);
+      // o Livro vem da rota paginada /book (o /overview corta em 100 operações)
+      const [ov, page] = await Promise.all([
+        fetchRenaveDealerOverviewApi(authToken),
+        fetchRenaveBookPageApi(authToken, bookPage, BOOK_PAGE_SIZE),
+      ]);
       setData(ov);
-      setFeeSerproReais(
-        ov.ufFeeConfig.serproOpFeeCents !== null
-          ? (ov.ufFeeConfig.serproOpFeeCents / 100).toFixed(2)
-          : '',
-      );
-      setFeeIntegReais(
-        ov.ufFeeConfig.integratorFeeCents !== null
-          ? (ov.ufFeeConfig.integratorFeeCents / 100).toFixed(2)
-          : '',
-      );
-      setFeeDetranReais(
-        ov.ufFeeConfig.detranTransferFeeCents !== null
-          ? (ov.ufFeeConfig.detranTransferFeeCents / 100).toFixed(2)
-          : '',
-      );
-      setFeeSource(ov.ufFeeConfig.sourceReference ?? '');
-      setFeeVerifiedAt(ov.ufFeeConfig.verifiedAt ?? '');
-      setFeeNotes(ov.ufFeeConfig.localNotes ?? '');
+      setBook({ items: page.items, total: page.total, totalPages: Math.max(1, page.totalPages) });
+      const fees = ov.ufFeeConfig;
+      setFeeSerproReais(fees && fees.serproOpFeeCents !== null ? centsToReaisText(fees.serproOpFeeCents) : '');
+      setFeeIntegReais(fees && fees.integratorFeeCents !== null ? centsToReaisText(fees.integratorFeeCents) : '');
+      setFeeDetranReais(fees && fees.detranTransferFeeCents !== null ? centsToReaisText(fees.detranTransferFeeCents) : '');
+      setFeeSource(fees?.sourceReference ?? '');
+      setFeeVerifiedAt(fees?.verifiedAt ?? '');
+      setFeeNotes(fees?.localNotes ?? '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao carregar Livro RENAVE.');
     } finally {
       setLoading(false);
     }
-  }, [authToken]);
+  }, [authToken, bookPage]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const ufLabel = data?.pilotUf ?? null;
 
   const handleExportBook = async (format: 'json' | 'csv') => {
     setBusy(true);
     setError('');
     setFeedback('');
     try {
-      const book = await fetchRenaveElectronicBookApi(authToken);
-      const entries = (book.entries as Array<Record<string, unknown>>) ?? [];
-      let content = JSON.stringify(book, null, 2);
+      const exported = await fetchRenaveElectronicBookApi(authToken);
+      const entries = (exported.entries as Array<Record<string, unknown>>) ?? [];
+      let content = JSON.stringify(exported, null, 2);
       let mime = 'application/json';
       let ext = 'json';
       if (format === 'csv') {
         const header =
-          'data,operacao,titulo,status,protocolo,chassi,placa,nfe_numero,nfe_chave,valor_centavos,operador';
+          'data,operacao,titulo,status,registro_interno,chassi,placa,nfe_numero,nfe_chave,valor_centavos,operador';
         const rows = entries.map((e) =>
           [
             e.occurredAt,
@@ -720,17 +781,18 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
     setError('');
     setFeedback('');
     try {
+      if (!data?.pilotUf) throw new Error('UF da loja não configurada: ajuste em Configurações antes de salvar as taxas.');
       await updateRenaveUfFeesApi(authToken, {
-        uf: data?.pilotUf || 'PE',
-        serproOpFeeCents: feeSerproReais ? Math.round(Number(feeSerproReais) * 100) : null,
-        integratorFeeCents: feeIntegReais ? Math.round(Number(feeIntegReais) * 100) : null,
-        detranTransferFeeCents: feeDetranReais ? Math.round(Number(feeDetranReais) * 100) : null,
-        requiresLocalInspection: data?.ufFeeConfig.requiresLocalInspection ?? false,
+        uf: data.pilotUf,
+        serproOpFeeCents: readMoneyField('Taxa operacional SERPRO', feeSerproReais),
+        integratorFeeCents: readMoneyField('Tarifa da integradora', feeIntegReais),
+        detranTransferFeeCents: readMoneyField('Taxa de transferência DETRAN', feeDetranReais),
+        requiresLocalInspection: data.ufFeeConfig?.requiresLocalInspection ?? false,
         sourceReference: feeSource || null,
         verifiedAt: feeVerifiedAt || null,
         localNotes: feeNotes || null,
       });
-      setFeedback(`Taxas e regras locais da UF ${data?.pilotUf ?? 'PE'} atualizadas.`);
+      setFeedback(`Taxas e regras locais da UF ${data.pilotUf} atualizadas.`);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar taxas da UF.');
@@ -743,8 +805,8 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
     <div className="flex flex-col gap-5">
       <DsModuleHeader
         breadcrumb="Documentação · RENAVE & Livro Art. 330"
-        title={`RENAVE & Livro Eletrônico Art. 330 (UF ${data?.pilotUf ?? 'PE'})`}
-        subtitle="Histórico auditável das operações enviadas à integradora, exportação para fiscalização e taxas configuráveis por UF."
+        title={ufLabel ? `RENAVE & Livro Eletrônico Art. 330 (UF ${ufLabel})` : 'RENAVE & Livro Eletrônico Art. 330'}
+        subtitle="Histórico auditável das operações registradas na loja (RENAVE simulado, não enviado à integradora), exportação para fiscalização e taxas configuráveis por UF."
         actions={
           <>
             <button
@@ -777,7 +839,7 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
               }`}
             >
               <ListChecks className="w-3.5 h-3.5 text-[#68ACBF]" />
-              Fila & Livro Art. 330 ({data?.operations.length ?? 0})
+              Fila & Livro Art. 330 ({book.total})
               {subTab === 'book' && (
                 <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#68ACBF]" />
               )}
@@ -790,7 +852,7 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
               }`}
             >
               <Sliders className="w-3.5 h-3.5 text-[#68ACBF]" />
-              Taxas & Regras UF ({data?.pilotUf ?? 'PE'})
+              {ufLabel ? `Taxas & Regras UF (${ufLabel})` : 'Taxas & Regras UF'}
               {subTab === 'fees' && (
                 <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-[#68ACBF]" />
               )}
@@ -821,88 +883,117 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
                   <th className="py-3 px-4">Data / Hora</th>
                   <th className="py-3 px-4">Operação</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Protocolo</th>
+                  <th className="py-3 px-4">Registro interno</th>
                   <th className="py-3 px-4">NF-e</th>
                   <th className="py-3 px-4 text-right">Valor</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-subtle)]">
-                {(data?.operations ?? []).length === 0 ? (
+                {book.items.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-8 text-center text-[var(--text-muted)]">
                       Nenhuma operação RENAVE registrada ainda.
                     </td>
                   </tr>
                 ) : (
-                  (data?.operations ?? []).map((op) => (
-                    <tr key={op.id} className="hover:bg-[var(--bg-surface-elevated)]/40">
-                      <td className="py-3 px-4 font-data text-[11px] text-[var(--text-muted)]">
-                        {new Date(op.occurredAt).toLocaleString('pt-BR')}
-                      </td>
-                      <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
-                        {op.operationType}
-                        {op.legalTitle && (
-                          <span className="ml-2 font-data text-[10px] text-[var(--text-muted)]">
-                            · {op.legalTitle}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4">
-                        <StatusPill
-                          tone={
-                            op.status === 'CONFIRMED'
-                              ? 'regular'
-                              : op.status === 'REJECTED' || op.status === 'FAILED'
-                                ? 'critical'
-                                : 'warning'
-                          }
-                          label={op.status}
-                        />
-                      </td>
-                      <td className="py-3 px-4 font-data text-[11px] text-[#68ACBF]">
-                        {op.protocolId ?? '—'}
-                      </td>
-                      <td className="py-3 px-4 font-data text-[11px] text-[var(--text-secondary)]">
-                        {op.nfeNumber ?? '—'}
-                      </td>
-                      <td className="py-3 px-4 text-right font-data font-bold text-[var(--text-primary)]">
-                        {fmtBrl(op.operationValueCents)}
-                      </td>
-                    </tr>
-                  ))
+                  book.items.map((op) => {
+                    const status = getBookStatusMeta(op.status, op.providerId);
+                    return (
+                      <tr key={op.id} className="hover:bg-[var(--bg-surface-elevated)]/40">
+                        <td className="py-3 px-4 font-data text-[11px] text-[var(--text-muted)]">
+                          {new Date(op.occurredAt).toLocaleString('pt-BR')}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
+                          {getOperationTypeLabel(op.operationType)}
+                          {op.legalTitle && (
+                            <span className="ml-2 font-data text-[10px] text-[var(--text-muted)]">
+                              · {getLegalTitleLabel(op.legalTitle)}
+                            </span>
+                          )}
+                          {op.plate && (
+                            <span className="block font-data text-[10px] font-normal text-[var(--text-muted)]">
+                              {op.plate} · {op.model}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4">
+                          <StatusPill tone={status.tone} label={status.label} />
+                        </td>
+                        <td className="py-3 px-4 font-data text-[11px] text-[#68ACBF]">
+                          {op.protocolId ?? '—'}
+                        </td>
+                        <td className="py-3 px-4 font-data text-[11px] text-[var(--text-secondary)]">
+                          {op.nfeNumber ?? '—'}
+                        </td>
+                        <td className="py-3 px-4 text-right font-data font-bold text-[var(--text-primary)]">
+                          {fmtBrl(op.valueCents > 0 ? op.valueCents : null)}
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
+          {book.totalPages > 1 && (
+            <div className="flex items-center justify-between gap-3 border-t border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-secondary)]">
+              <button
+                type="button"
+                disabled={loading || bookPage <= 1}
+                onClick={() => setBookPage((p) => Math.max(1, p - 1))}
+                className="h-8 px-3 rounded-lg border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                Anterior
+              </button>
+              <span className="font-data">
+                Página {bookPage} de {book.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={loading || bookPage >= book.totalPages}
+                onClick={() => setBookPage((p) => Math.min(book.totalPages, p + 1))}
+                className="h-8 px-3 rounded-lg border border-[var(--border-subtle)] disabled:opacity-40 cursor-pointer"
+              >
+                Próxima
+              </button>
+            </div>
+          )}
+        </div>
+      ) : !ufLabel ? (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-4 text-xs text-amber-200">
+          UF da loja não configurada. Informe a UF em Configurações para cadastrar taxas e regras locais.
         </div>
       ) : (
         <form onSubmit={(e) => void handleSaveFees(e)} className="grid grid-cols-1 lg:grid-cols-2 gap-[14px]">
           <CrudFormSection
-            title={`Taxas Configuráveis (UF ${data?.pilotUf ?? 'PE'})`}
+            title={`Taxas Configuráveis (UF ${ufLabel})`}
             icon={<Sliders className="w-3.5 h-3.5" />}
           >
             <CrudField label="Taxa Operacional SERPRO (R$)">
               <CrudInput
                 mono
+                inputMode="decimal"
                 value={feeSerproReais}
-                onChange={(e) => setFeeSerproReais(e.target.value)}
-                placeholder="Confirmar na Loja SERPRO"
+                onChange={(e) => setFeeSerproReais(maskBrlInput(e.target.value))}
+                placeholder="0,00"
               />
             </CrudField>
             <CrudField label="Tarifa Integradora Parceira (R$)">
               <CrudInput
                 mono
+                inputMode="decimal"
                 value={feeIntegReais}
-                onChange={(e) => setFeeIntegReais(e.target.value)}
-                placeholder="Conforme contrato"
+                onChange={(e) => setFeeIntegReais(maskBrlInput(e.target.value))}
+                placeholder="0,00"
               />
             </CrudField>
             <CrudField label="Taxa Transferência DETRAN (R$)" span={2}>
               <CrudInput
                 mono
+                inputMode="decimal"
                 value={feeDetranReais}
-                onChange={(e) => setFeeDetranReais(e.target.value)}
-                placeholder="Conforme tabela DETRAN-UF"
+                onChange={(e) => setFeeDetranReais(maskBrlInput(e.target.value))}
+                placeholder="0,00"
               />
             </CrudField>
           </CrudFormSection>
@@ -915,7 +1006,7 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
               <CrudInput
                 value={feeSource}
                 onChange={(e) => setFeeSource(e.target.value)}
-                placeholder="Ex.: Loja SERPRO / DETRAN-PE"
+                placeholder="Ex.: Loja SERPRO / DETRAN da UF"
               />
             </CrudField>
             <CrudField label="Data da Conferência">
@@ -923,7 +1014,7 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
                 mono
                 value={feeVerifiedAt}
                 onChange={(e) => setFeeVerifiedAt(e.target.value)}
-                placeholder="2026-12-09"
+                placeholder="AAAA-MM-DD"
               />
             </CrudField>
             <CrudField label="Observações Operacionais da UF" span={2}>

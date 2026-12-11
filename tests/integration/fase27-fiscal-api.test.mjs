@@ -233,7 +233,7 @@ test('Fase 27 (G6): garagem pelo adaptador — veiculo proprio com NF-e avisa; v
     const t = tok(tenant);
     assert.equal((await api('PUT', '/api/v1/settings/company', t, { businessProfile: 'GARAGEM_RENAVE', dealerCnaePrincipal: '4511-1/02', dealerUf: 'PE', renaveIntegratorProvider: 'SERPRO_HOMOLOG' })).status, 200);
     const mk = async (n) => {
-      const vr = await api('POST', '/api/v1/renave-dealer/vehicles', t, { vinChassi: `9BWZZZ377VT0${n}`, plate: `AAA${n.slice(1)}`, renavam: '01234567890', brand: 'Toyota', model: 'Corolla', yearFab: 2023, yearModel: 2024, crvNumber: 'CRV-1', crvSecurityCode: 'SEC-1', uf: 'PE' }); assert.equal(vr.status, 201); const v = vr.body;
+      const vr = await api('POST', '/api/v1/renave-dealer/vehicles', t, { vinChassi: `9BWZZZ377VT0${n}`, plate: `AAA${n.slice(1)}`, renavam: '01234567890', brand: 'Toyota', model: 'Corolla', yearFab: 2023, yearModel: 2024, color: 'Branca', odometerKm: 1000, crvNumber: 'CRV-1', crvSecurityCode: 'SEC-1', uf: 'PE' }); assert.equal(vr.status, 201); const v = vr.body;
       assert.equal((await api('POST', `/api/v1/renave-dealer/vehicles/${v.id}/aptitude`, t, { hasOpenDebts: false, hasActiveGravame: false, aptitudeSource: 'Vistoria' })).status, 200);
       return v;
     };

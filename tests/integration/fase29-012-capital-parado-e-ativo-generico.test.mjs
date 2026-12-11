@@ -33,7 +33,7 @@ async function yardVehicle(api, token, { purchase, prep = 0, entryAt }) {
   seq += 1;
   const r = await api('POST', '/api/v1/renave-dealer/vehicles', token, {
     vinChassi: `9BWZZZ377VT${String(700000 + seq)}`, plate: `MZZ${String(seq).padStart(4, '0')}`, renavam: '01234567890',
-    brand: 'Toyota', model: 'Corolla', yearFab: 2023, yearModel: 2024, crvNumber: 'CRV-1', crvSecurityCode: 'SEC-1', uf: 'PE',
+    brand: 'Toyota', model: 'Corolla', yearFab: 2023, yearModel: 2024, color: 'Branca', odometerKm: 1000, crvNumber: 'CRV-1', crvSecurityCode: 'SEC-1', uf: 'PE',
   });
   assert.equal(r.status, 201);
   const id = r.body.id;
