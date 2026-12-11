@@ -42,6 +42,15 @@ startFrotasApi().catch((err) => {
 
 ## 4. Montar o pacote (na estação)
 
+**Antes do build, suba a versão** (a mesma na raiz e no web; é ela que aparece no rodapé e em `/api/v1/version`). Faça isso e commite antes de montar o pacote:
+
+```bash
+npm version patch --no-git-tag-version                         # ou: minor (funcionalidade nova)
+(cd apps/web && npm version patch --no-git-tag-version)       # mesma versão no web (minor, se a raiz foi minor)
+```
+
+O build grava `dist/version.json` com a versão, o hash do commit e a hora do build; por isso o build tem de sair de um commit já feito.
+
 ```bash
 # Git Bash, na raiz do projeto, com tudo commitado
 node node_modules/vite/bin/vite.js build apps/web --emptyOutDir=false
@@ -143,6 +152,7 @@ O domínio responde **502** hoje, o que é esperado enquanto nada escuta na port
 3. `curl -s https://frotas360.softham.com.br/health`
 4. No navegador: login real, painel, uma consulta e um cadastro de teste.
 5. Dez minutos depois: `pm2 list` (reinícios parados) e `pm2 logs frota360`.
+6. Conferir a versão publicada: `curl https://frotas360.softham.com.br/api/v1/version` deve mostrar `version` e `buildId` (hash do commit) iguais aos do pacote. Quem estiver com o app aberto vê o aviso "Nova versão do Frotas 360 disponível" em até 10 minutos (ou ao voltar para a aba).
 
 ## 10. Voltar atrás
 

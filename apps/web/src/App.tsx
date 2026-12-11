@@ -54,6 +54,7 @@ import { FinesCrud } from './components/crud/modules/FinesCrud';
 import { UsersCrud } from './components/crud/modules/UsersCrud';
 import { VehiclesCrud } from './components/crud/modules/VehiclesCrud';
 import { SoftHamLogo } from './components/ui/Primitives';
+import { InstallAppButton } from './components/pwa/InstallAppButton';
 import {
   confirmFineIndicationApi,
   contestFineIndicationApi,
@@ -1060,6 +1061,7 @@ export default function App() {
               <Sliders className="w-3 h-3" />
               {profileBadgeLabel}
             </button>
+            <InstallAppButton />
             <button
               type="button"
               onClick={() => setIrisOpen(true)}
@@ -1451,7 +1453,6 @@ export default function App() {
         cnpj={companyCnpjDisplay}
         companyName={companyDisplayName}
         dbMode="cloud"
-        versionLabel="1.0.0"
       />
     </div>
   );

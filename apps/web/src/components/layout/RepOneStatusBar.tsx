@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatBuildTime } from '../../lib/appUpdate';
 import {
   Building2,
   CalendarDays,
@@ -148,11 +149,12 @@ export function RepOneStatusBar({
   cnpj,
   companyName,
   dbMode = 'cloud',
-  versionLabel = '1.0.0',
+  versionLabel = __APP_VERSION__,
 }: RepOneStatusBarProps) {
   const [now, setNow] = useState(() => new Date());
   const [estacao, setEstacao] = useState('Web');
   const [sobreAberto, setSobreAberto] = useState(false);
+  const builtAtLabel = formatBuildTime(__BUILD_TIME__);
 
   useEffect(() => {
     setEstacao(stationName());
@@ -225,10 +227,14 @@ export function RepOneStatusBar({
         {/* Data + Hora — empurrados para a direita */}
         <div className="ml-auto flex h-full items-center">
           <span
-            className="mr-3 font-data text-[11px] tabular-nums text-[#9CB9C1] hidden xl:inline"
-            title="Versão do SoftHam Frotas 360"
+            className="mr-3 font-data text-[11px] tabular-nums text-[#9CB9C1] hidden sm:inline"
+            title={
+              builtAtLabel
+                ? `Versão do SoftHam Frotas 360 — build de ${builtAtLabel} (horário de Brasília)`
+                : 'Versão do SoftHam Frotas 360'
+            }
           >
-            v{versionLabel}
+            v{versionLabel} · build {__BUILD_ID__}
           </span>
           <StatusPanel icon={CalendarDays} className="hidden md:flex">
             {dataExtenso}

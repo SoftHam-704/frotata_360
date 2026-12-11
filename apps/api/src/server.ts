@@ -205,7 +205,53 @@ const MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
   '.woff': 'font/woff',
   '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
+
+export interface AppVersionInfo {
+  version: string;
+  buildId: string | null;
+  builtAt: string | null;
+}
+
+/**
+ * Versao publicada: dist/version.json (gravado pelo build do web). Sem o arquivo, cai na version do package.json da raiz
+ * com buildId nulo. Devolve SO esses 3 campos (nada de banco, papel, host ou ambiente).
+ */
+export function loadAppVersionInfo(
+  distDir: string = WEB_DIST_DIR,
+  rootPackageJsonPath: string = path.resolve(__dirname, '../../../package.json'),
+): AppVersionInfo {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(distDir, 'version.json'), 'utf8')) as Record<string, unknown>;
+    if (typeof raw.version === 'string' && raw.version) {
+      return {
+        version: raw.version,
+        buildId: typeof raw.buildId === 'string' ? raw.buildId : null,
+        builtAt: typeof raw.builtAt === 'string' ? raw.builtAt : null,
+      };
+    }
+  } catch {
+    // sem version.json (ou invalido): usa o package.json
+  }
+  let version = '0.0.0';
+  try {
+    const pkg = JSON.parse(fs.readFileSync(rootPackageJsonPath, 'utf8')) as { version?: unknown };
+    if (typeof pkg.version === 'string') version = pkg.version;
+  } catch {
+    // mantem o padrao
+  }
+  return { version, buildId: null, builtAt: null };
+}
+
+const APP_VERSION_INFO: AppVersionInfo = loadAppVersionInfo();
+
+/** Cache-Control do estatico: shell e arquivos de controle sempre revalidam; /assets/* tem hash no nome (imutavel). */
+export function staticCacheControl(urlPath: string): string | null {
+  if (urlPath.startsWith('/assets/')) return 'public, max-age=31536000, immutable';
+  if (['/', '/index.html', '/sw.js', '/manifest.webmanifest', '/version.json'].includes(urlPath)) return 'no-cache';
+  return null;
+}
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -314,9 +360,11 @@ function serveStaticFile(urlPath: string, res: ServerResponse): boolean {
   }
   const ext = path.extname(fullPath).toLowerCase();
   const contentType = MIME_TYPES[ext] ?? 'application/octet-stream';
+  const cacheControl = staticCacheControl(cleanPath);
   res.writeHead(200, {
     'Content-Type': contentType,
     'X-Content-Type-Options': 'nosniff',
+    ...(cacheControl ? { 'Cache-Control': cacheControl } : {}),
   });
   fs.createReadStream(fullPath).pipe(res);
   return true;
@@ -380,6 +428,12 @@ export function createFrotasServer(
             }
           : {});
         res.end();
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/version') {
+        // Publico, sem login: so versao e build (para conferir a publicacao com curl).
+        sendJson(res, 200, APP_VERSION_INFO);
         return;
       }
 
