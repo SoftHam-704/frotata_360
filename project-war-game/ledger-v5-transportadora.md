@@ -79,3 +79,7 @@ Ver `war-games/war-game-v5-addendum-01-auditoria-e-demonstracao.md`. Decisões r
 | D-60 | Trocar a chave do cofre de produção; Toxicológico sai | pendente |
 
 Conferência curta do revisor (2026-12-11): **APTO COM AJUSTES**, 10 ajustes integrados no adendo §6. TE e T10 só rodam com os ajustes 1 a 4.
+
+## 7. TF — Fontes jurídicas (2026-12-11)
+
+Ver `specs/TF-fontes-juridicas.md` (Planalto e gov.br). Resumo: NIC = 2× a multa originária, que é mantida (exposição total 3×); indicação em 30 dias corridos da notificação (data impressa na NA); SNE 40% exige adesão antes da NA, renúncia a defesa e pagamento até o vencimento; pontos 7/5/4/3; art. 230 V é do proprietário (não cabe indicação). Divergências no código: roi-engine L84 usa 1×; prazos padrão 48 h e 7 d contados do cadastro; leve = 4 pontos (lei: 3). Sem fonte primária, para o jurídico confirmar: tabela proprietário × condutor (Res. 985/2022), data de vigência do §8, contagem dos 30 dias com o SNE.
