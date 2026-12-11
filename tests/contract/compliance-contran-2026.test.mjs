@@ -156,8 +156,8 @@ describe('Matriz de Compliance CONTRAN 2026 — Camada 1 (Regras de Dominio e Co
       pricePerVehicleCents: 2129,
       criticalDaysThreshold: 7,
       openFines: [
-        { originalAmountCents: 29347, sneDiscount40Eligible: true, daysToSneDeadline: 3, driverIdentificationPending: true },
-        { originalAmountCents: 19523, sneDiscount40Eligible: true, daysToSneDeadline: 20, driverIdentificationPending: true },
+        { originalAmountCents: 29347, sneDiscount40Eligible: true, daysToSneDeadline: 3, driverIdentificationPending: true, admiteIndicacao: true },
+        { originalAmountCents: 19523, sneDiscount40Eligible: true, daysToSneDeadline: 20, driverIdentificationPending: true, admiteIndicacao: true },
         { originalAmountCents: 13016, sneDiscount40Eligible: true, daysToSneDeadline: 25, driverIdentificationPending: false },
         { originalAmountCents: 88041, sneDiscount40Eligible: true, daysToSneDeadline: 5, driverIdentificationPending: false },
       ],
@@ -169,8 +169,11 @@ describe('Matriz de Compliance CONTRAN 2026 — Camada 1 (Regras de Dominio e Co
     assert.equal(summary.totalOpenFinesCents, 149927);
     assert.equal(summary.governmentSneDiscountReferenceCents, 59970);
     assert.equal(summary.sneDeadlineRiskProtectedCents, 46955);
-    assert.equal(summary.nicPenaltyExposureCents, 48870);
-    assert.equal(summary.totalMonitoredRiskExposureCents, 95825);
+    // T1/D-43: NIC = 2x a multa originaria (CTB art. 257 par. 8o, redacao da Lei 14.229/2021), nao 1x.
+    // (29347 + 19523) x 2 = 97740; os dois itens agora declaram admiteIndicacao: true (D-56: sem dado = fora do risco).
+    assert.equal(summary.nicPenaltyExposureCents, 97740);
+    assert.equal(summary.nicSemDadoCount, 0);
+    assert.equal(summary.totalMonitoredRiskExposureCents, 144695); // 46955 (SNE critico) + 97740
     assert.equal(summary.measuredAvoidedCostCents, 29347);
     assert.equal(summary.measuredRoiMultiple, 0.39);
   });

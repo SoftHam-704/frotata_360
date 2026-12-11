@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendAuditEventPg } from './audit-worm.ts';
 import { withTenantSchema, type PgPoolLike } from './tenant-schema.ts';
 
@@ -305,7 +306,8 @@ export async function submitDriverNominationDecisionPg(
       [row.fine_id, row.driver_id],
     );
 
-    const originalCents = Number(row.original_amount_cents);
+    // NIC evitada = 2x a multa originaria (CTB 257 par. 8o, Lei 14.229/2021), mesma funcao do dominio
+    const originalCents = nicExposureCents(Number(row.original_amount_cents));
     const savingsRes = await client.query<{ id: string }>(
       `INSERT INTO audited_savings (id, fine_id, event_type, avoided_cost_cents, occurred_at)
        VALUES ($1, $2, 'NIC_AVOIDED_BY_NOMINATION', $3, $4)

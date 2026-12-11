@@ -423,7 +423,8 @@ test('Fase 3 — Diferenciais Competitivos (Zero-App NIC, Arestas SoftHam, Fallb
 
     assert.equal(accepted.decision, 'ACCEPTED');
     assert.match(accepted.termHashSha256, /^[0-9a-f]{64}$/);
-    assert.equal(accepted.avoidedCostCents, 19523);
+    // T1/D-43: NIC evitada = 2x a multa originaria (19523 x 2), CTB art. 257 par. 8o, redacao da Lei 14.229/2021.
+    assert.equal(accepted.avoidedCostCents, 39046);
     assert.equal(accepted.savedAuditSavings, true);
     assert.equal(pool.getDb('tenant_a').audited_savings.length, 1);
   });

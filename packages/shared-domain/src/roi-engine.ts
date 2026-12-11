@@ -1,9 +1,13 @@
+import { nicRiskForFine, sneDiscountCents as sneDiscountOfFineCents } from './fine-rules.ts';
+
 export interface OpenFineSnapshot {
   originalAmountCents: number;
   sneDiscount40Eligible: boolean;
   /** Dias restantes para perda do prazo do desconto SNE 40% (opcional). */
   daysToSneDeadline?: number | undefined;
   driverIdentificationPending: boolean;
+  /** D-56: cabe indicacao de condutor? null/ausente = sem dado = fora do risco de NIC (contado em nicSemDadoCount). */
+  admiteIndicacao?: boolean | null | undefined;
   /** Dias restantes para fim do prazo de indicacao de condutor (evita NIC). */
   daysToDriverIdDeadline?: number | undefined;
 }
@@ -19,8 +23,10 @@ export interface FleetRiskAndSavingsSummary {
   governmentSneDiscountReferenceCents: number;
   /** Valor de desconto SNE em janela critica (<= criticalDaysThreshold) monitorado por alerta do sistema. */
   sneDeadlineRiskProtectedCents: number;
-  /** Exposicao maxima de multa NIC por ausencia de indicacao de condutor no prazo. */
+  /** Exposicao de multa NIC (2x a originaria, CTB 257 par. 8o) so das multas com admiteIndicacao === true. */
   nicPenaltyExposureCents: number;
+  /** Multas pendentes de indicacao SEM dado de cabimento: fora de nicPenaltyExposureCents, nunca somadas como zero silencioso. */
+  nicSemDadoCount: number;
   /**
    * Maior exposicao monitorada sem dupla contagem:
    * para cada multa, separa o risco de perda de desconto SNE e o risco de NIC sem somar o desconto do governo como ganho garantido.
@@ -60,12 +66,13 @@ export function calculateFleetRiskAndSavings(params: {
   let governmentSneDiscountReferenceCents = 0;
   let sneDeadlineRiskProtectedCents = 0;
   let nicPenaltyExposureCents = 0;
+  let nicSemDadoCount = 0;
 
   for (const fine of params.openFines) {
     totalOpenFinesCents += fine.originalAmountCents;
 
     const sneDiscountCents = fine.sneDiscount40Eligible
-      ? Math.round(fine.originalAmountCents * 0.4)
+      ? sneDiscountOfFineCents(fine.originalAmountCents)
       : 0;
     governmentSneDiscountReferenceCents += sneDiscountCents;
 
@@ -80,8 +87,13 @@ export function calculateFleetRiskAndSavings(params: {
     }
 
     if (fine.driverIdentificationPending) {
-      // NIC corresponde no minimo ao valor integral adicional da infracao originaria (CTB art. 257 par. 8o)
-      nicPenaltyExposureCents += fine.originalAmountCents;
+      // NIC = 2x a multa originaria (CTB art. 257 par. 8o, Lei 14.229/2021); so com cabimento informado (D-56)
+      const nicRisk = nicRiskForFine({
+        originalCents: fine.originalAmountCents,
+        admiteIndicacao: fine.admiteIndicacao,
+      });
+      if (nicRisk.status === 'RISCO') nicPenaltyExposureCents += nicRisk.nicCents;
+      else if (nicRisk.status === 'SEM_DADO') nicSemDadoCount += 1;
     }
   }
 
@@ -108,6 +120,7 @@ export function calculateFleetRiskAndSavings(params: {
     governmentSneDiscountReferenceCents,
     sneDeadlineRiskProtectedCents,
     nicPenaltyExposureCents,
+    nicSemDadoCount,
     totalMonitoredRiskExposureCents,
     measuredAvoidedCostCents,
     estimatedMonthlySubscriptionCents,

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 
@@ -271,7 +272,7 @@ export async function decidePublicNominationPg(
       );
 
       // ROI honesto: evita multa NIC (2x valor original) sem dupla contagem
-      const avoidedNicCents = Math.round(Number(row.original_amount_cents ?? 0) * 2);
+      const avoidedNicCents = nicExposureCents(Math.round(Number(row.original_amount_cents ?? 0)));
       await client.query(
         `INSERT INTO frotas.audited_savings (
            id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at

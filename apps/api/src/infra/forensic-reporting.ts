@@ -4,6 +4,7 @@ import {
   type FleetRiskAndSavingsSummary,
   type OpenFineSnapshot,
 } from '../../../../packages/shared-domain/src/roi-engine.ts';
+import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { withTenantSchema, type PgPoolLike } from './tenant-schema.ts';
 
 export interface CostRankingEntry {
@@ -109,7 +110,7 @@ export async function buildForensicFleetReportPg(
 
   for (const fine of fines) {
     const amount = Number(fine.original_amount_cents);
-    const nicRisk = fine.driver_id_pending ? amount : 0;
+    const nicRisk = fine.driver_id_pending ? nicExposureCents(amount) : 0;
 
     // Ranking por Placa
     const plateEntry = plateMap.get(fine.plate) ?? {

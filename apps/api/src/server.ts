@@ -9,6 +9,7 @@ import {
   type BrazilianUf,
 } from '../../../packages/shared-domain/src/uf-capabilities.ts';
 import { calculateFleetRiskAndSavings } from '../../../packages/shared-domain/src/roi-engine.ts';
+import { nicExposureCents } from '../../../packages/shared-domain/src/fine-rules.ts';
 import {
   normalizeCnpj,
   normalizeCpf,
@@ -2380,7 +2381,7 @@ export function createFrotasServer(
           >();
 
           for (const f of fines) {
-            const nicRisk = f.driverIdentificationPending ? f.originalAmountCents : 0;
+            const nicRisk = f.driverIdentificationPending ? nicExposureCents(f.originalAmountCents) : 0;
             const p = byPlateMap.get(f.plate) ?? {
               key: f.plate,
               label: f.plate,

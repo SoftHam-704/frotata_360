@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { nicExposureCents } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import {
   UF_CAPABILITIES_2026,
   type BrazilianUf,
@@ -293,8 +294,8 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
       const originalCents = Number(f.original_amount_cents ?? 0);
       const originalValue = originalCents / 100;
       const sne40Value = Math.round(originalCents * 0.6) / 100;
-      const nicMultiplier = 2;
-      const nicRiskValue = (originalCents * nicMultiplier) / 100;
+      const nicMultiplier = nicExposureCents(1); // 2x, derivado da funcao unica do dominio (CTB 257 par. 8o)
+      const nicRiskValue = nicExposureCents(originalCents) / 100;
 
       const deadlineMs = f.driver_id_deadline
         ? new Date(f.driver_id_deadline).getTime()
