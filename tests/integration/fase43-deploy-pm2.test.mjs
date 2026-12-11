@@ -31,3 +31,11 @@ test('Fase 43 (deploy): reinicio limitado, porta 8110 e fuso de Sao Paulo', () =
   assert.equal(app.env.NODE_ENV, 'production');
   assert.ok(!('STORAGE_MODE' in app.env), 'STORAGE_MODE vem do .env do servidor, nao do ecosystem');
 });
+
+test('Fase 43 (deploy): a tela de login so mostra os atalhos de demonstracao em desenvolvimento', () => {
+  const src = readFileSync('apps/web/src/components/auth/LoginBladeView.tsx', 'utf8');
+  const i = src.indexOf('fillDemoUser(0)');
+  assert.ok(i > 0, 'atalho existe no codigo');
+  const before = src.slice(Math.max(0, i - 900), i);
+  assert.match(before, /mode === 'login' && import\.meta\.env\.DEV && \(/, 'atalhos so com import.meta.env.DEV');
+});

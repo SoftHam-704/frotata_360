@@ -764,7 +764,9 @@ export function LoginBladeView({
                 Primeiro acesso? Use sua senha provisória.
               </p>
 
-              {mode === 'login' && (
+              {/* Atalhos de demonstracao (empresa ficticia, senha de teste): so em desenvolvimento. Em producao eles
+                  preenchiam um CNPJ que nao existe no porteiro e o login falhava (visto em 11/12/2026). */}
+              {mode === 'login' && import.meta.env.DEV && (
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
