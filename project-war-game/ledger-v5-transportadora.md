@@ -101,3 +101,5 @@ D-59 revista pela direção (2026-12-11): **o CNPJ da SoftHam não será usado n
 | ID | Decisão | Status |
 |---|---|---|
 | D-62 | Empresa de demonstração com CNPJ fictício de dígito válido, conferido na base pública da Receita como inexistente antes de gravar; CNPJ mascarado na tela em modo demonstração; razão social claramente fictícia; número registrado neste ledger | **aprovada** — direção, 2026-12-11 ("aprovo D-62") |
+
+**CNPJ da empresa de demonstração (D-62):** `85.658.152/0001-39`, gerado com dígito válido em 2026-12-11 e conferido como **não encontrado** em duas bases públicas (BrasilAPI e minhareceita.org) e ausente no porteiro e em `frotas.empresa`. Nos sorteios, 3 de 4 números válidos eram de empresas reais, o que confirma o risco do ajuste 4. Razão social a usar: "Transportadora Demonstração Ltda". Reconferir antes de gravar na fase TE (a base pública pode mudar).
