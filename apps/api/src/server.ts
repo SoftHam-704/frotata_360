@@ -26,6 +26,15 @@ import {
 import type { FrotasStore } from './infra/store.ts';
 import { assertCanAssignRole, requireAdmin } from './infra/authz-roles.ts';
 import {
+  GARAGE_ROUTE_POLICIES,
+  GARAGE_STALE_MESSAGE,
+  authorizePolicy,
+  findRoutePolicy,
+  hasGarageContract,
+  recheckUserAccess,
+} from './infra/garage-authz.ts';
+import { maskPersonDocument } from '../../../packages/shared-domain/src/personal-data.ts';
+import {
   CompanyProfileError,
   LocalCompanyProfileStore,
   checkModuleAccess,
@@ -140,7 +149,9 @@ import {
   createInMemoryRenaveDealerService,
   createStockVehicleEvaluationPg,
   flagLinkedStockPg,
+  getDealerPersonPg,
   getElectronicBookArt330Pg,
+  recordPeopleExportPg,
   getRenaveDealerOverviewPg,
   RenaveDealerError,
   toPublicVehicle,
@@ -975,6 +986,37 @@ export function createFrotasServer(
           const usePg = pgEmpresaId !== null && Boolean(options?.authPools);
           const appPool = options?.authPools?.appPool;
 
+          // H2 (D-65r): UMA tabela rota -> papeis. Rota fora da tabela nao responde; o papel e conferido aqui, no servidor.
+          const garagePolicy = findRoutePolicy(GARAGE_ROUTE_POLICIES, method, pathname.slice('/api/v1/renave-dealer/'.length));
+          if (!garagePolicy) {
+            sendJson(res, 404, { error: `Rota nao encontrada: ${method} ${pathname}` });
+            return;
+          }
+          const garageAuthz = authorizePolicy(garagePolicy, auth.role);
+          if (!garageAuthz.ok) {
+            sendJson(res, garageAuthz.statusCode, { error: garageAuthz.error });
+            return;
+          }
+          // gravacao: o corpo e lido UMA vez aqui; app antigo (sem versao no cabecalho ou sem o marcador de contrato) -> 409 (D-86)
+          let garageBody: Record<string, unknown> = {};
+          if (garagePolicy.write) {
+            garageBody = await readJsonBody<Record<string, unknown>>(req);
+            if (!hasAppVersionHeader(req) || !hasGarageContract(garageBody)) {
+              sendJson(res, 409, { error: GARAGE_STALE_MESSAGE, code: 'APP_DESATUALIZADO' });
+              return;
+            }
+            delete garageBody.contratoGaragem;
+          }
+          // D-83: gravacao e leitura sensivel releem papel e situacao no banco (o token vale 8 h)
+          if (usePg && (garagePolicy.write || garagePolicy.freshRead)) {
+            const fresh = await recheckUserAccess(appPool!, pgEmpresaId!, auth.sub, auth.role);
+            if (!fresh.ok) {
+              sendJson(res, fresh.statusCode, { error: fresh.error });
+              return;
+            }
+          }
+          const takeBody = <T,>(): T => garageBody as unknown as T;
+
           try {
             // G4: painel, Livro art. 330 completo, parametros e preco anunciado (modulo proprio)
             const panelHandled = await handleRenaveDealerPanelRoute({
@@ -986,7 +1028,7 @@ export function createFrotasServer(
               pg: usePg ? { pool: appPool!, empresaId: pgEmpresaId! } : null,
               local: { dealer: fallbackRenaveDealer, settings: fallbackPanelSettings },
               readiness: activeSettings.readiness,
-              readBody: () => readJsonBody<Record<string, unknown>>(req),
+              readBody: () => Promise.resolve(garageBody),
               send: (status, body) => sendJson(res, status, body),
             });
             if (panelHandled) return;
@@ -1008,12 +1050,55 @@ export function createFrotasServer(
               const people = usePg
                 ? await listDealerPeoplePg(appPool!, pgEmpresaId!)
                 : [...fallbackRenaveDealer.getPeople(tenantId)].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
-              sendJson(res, 200, people);
+              // D-70r: a lista mostra o CPF mascarado para TODOS os papeis; o numero inteiro so na ficha
+              sendJson(res, 200, people.map((pe) => ({ ...pe, document: maskPersonDocument(pe.personType, pe.document) })));
+              return;
+            }
+
+            if (method === 'GET' && pathname === '/api/v1/renave-dealer/people/export') {
+              const everyone = usePg
+                ? await listDealerPeoplePg(appPool!, pgEmpresaId!)
+                : [...fallbackRenaveDealer.getPeople(tenantId)].sort((a, b) => a.fullName.localeCompare(b.fullName, 'pt-BR'));
+              if (usePg) await recordPeopleExportPg(appPool!, pgEmpresaId!, auth.sub, everyone.length);
+              const csvCell = (v: unknown) => {
+                const raw = String(v ?? '');
+                const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+                return /[",;\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+              };
+              const csvLines = [
+                ['Tipo', 'CPF / CNPJ', 'Nome / Razão social', 'Telefone', 'E-mail', 'Cidade', 'UF'].join(';'),
+                ...everyone.map((pe) =>
+                  [pe.personType, maskPersonDocument(pe.personType, pe.document), pe.fullName, pe.phone, pe.email, pe.city, pe.uf].map(csvCell).join(';'),
+                ),
+              ];
+              res.writeHead(200, {
+                'Content-Type': 'text/csv; charset=utf-8',
+                'Content-Disposition': 'attachment; filename="clientes-parceiros-garagem.csv"',
+                'X-Content-Type-Options': 'nosniff',
+                'Cache-Control': 'no-store',
+              });
+              res.end(`\uFEFF${csvLines.join('\r\n')}\r\n`);
+              return;
+            }
+
+            const personMatch = /^\/api\/v1\/renave-dealer\/people\/([^/]+)$/.exec(pathname);
+            if (method === 'GET' && personMatch) {
+              const personId = matchGroup(personMatch, 1);
+              const person = usePg
+                ? await getDealerPersonPg(appPool!, pgEmpresaId!, personId)
+                : (fallbackRenaveDealer.getPeople(tenantId).find((pe) => pe.id === personId) ?? null);
+              if (!person) {
+                sendJson(res, 404, { error: 'Pessoa nao encontrada nesta loja.' });
+                return;
+              }
+              // D-70r: CPF inteiro so para gerente e dono; o balcao ve o numero mascarado
+              const canSeeFullCpf = auth.role === 'ADMIN' || auth.role === 'FLEET_MANAGER';
+              sendJson(res, 200, canSeeFullCpf ? person : { ...person, document: maskPersonDocument(person.personType, person.document) });
               return;
             }
 
             if (method === 'POST' && pathname === '/api/v1/renave-dealer/people') {
-              const body = await readJsonBody<{
+              const body = takeBody<{
                 personType: 'PF' | 'PJ';
                 document: string;
                 fullName: string;
@@ -1022,16 +1107,16 @@ export function createFrotasServer(
                 city?: string | null;
                 uf?: string | null;
                 roleTags?: string[];
-              }>(req);
+              }>();
               const saved = usePg
                 ? await upsertDealerPersonPg(appPool!, pgEmpresaId!, auth.sub, body)
                 : fallbackRenaveDealer.upsertPerson(tenantId, body);
-              sendJson(res, 201, saved);
+              sendJson(res, 201, { ...saved, document: maskPersonDocument(saved.personType, saved.document) });
               return;
             }
 
             if (method === 'POST' && pathname === '/api/v1/renave-dealer/vehicles') {
-              const body = await readJsonBody<{
+              const body = takeBody<{
                 vinChassi: string;
                 plate: string;
                 renavam: string;
@@ -1048,7 +1133,7 @@ export function createFrotasServer(
                 uf?: string;
                 purchaseValueCents?: number;
                 prepCostCents?: number;
-              }>(req);
+              }>();
               const saved = usePg
                 ? await createStockVehicleEvaluationPg(appPool!, pgEmpresaId!, auth.sub, body)
                 : fallbackRenaveDealer.createVehicle(tenantId, body);
@@ -1058,12 +1143,12 @@ export function createFrotasServer(
 
             const aptMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/aptitude$/.exec(pathname);
             if (method === 'POST' && aptMatch) {
-              const body = await readJsonBody<{
+              const body = takeBody<{
                 hasOpenDebts?: boolean;
                 hasActiveGravame?: boolean;
                 notes?: string;
                 aptitudeSource?: string;
-              }>(req);
+              }>();
               const result = usePg
                 ? await runAptitudeCheckPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(aptMatch, 1), body)
                 : fallbackRenaveDealer.runAptitude(tenantId, auth.sub, matchGroup(aptMatch, 1), body);
@@ -1073,7 +1158,7 @@ export function createFrotasServer(
 
             const entryMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/entry$/.exec(pathname);
             if (method === 'POST' && entryMatch) {
-              const body = await readJsonBody<{
+              const body = takeBody<{
                 entryMode: 'USADO_TERCEIRO' | 'VEICULO_PROPRIO';
                 sellerPersonId?: string | null;
                 purchaseValueCents: number;
@@ -1084,7 +1169,7 @@ export function createFrotasServer(
                 idempotencyKey?: string;
                 stockEntryAt?: string | null;
                 readyForSaleAt?: string | null;
-              }>(req);
+              }>();
               const result = usePg
                 ? await submitRenaveStockEntryPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(entryMatch, 1), body, { allowRepurchase: false })
                 : fallbackRenaveDealer.submitEntry(tenantId, auth.sub, matchGroup(entryMatch, 1), body, { allowRepurchase: false });
@@ -1094,7 +1179,7 @@ export function createFrotasServer(
 
             const saleMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/sale-exit$/.exec(pathname);
             if (method === 'POST' && saleMatch) {
-              const body = await readJsonBody<{
+              const body = takeBody<{
                 buyerPersonId: string;
                 saleValueCents: number;
                 nfeExitNumber: string;
@@ -1103,10 +1188,13 @@ export function createFrotasServer(
                 crvSecurityCode?: string | null;
                 idempotencyKey?: string;
                 soldAt?: string | null;
-              }>(req);
+                belowCostReason?: string;
+              }>();
+              // D-66r: o custo vem do banco (linha travada), nunca do corpo; so o papel e o motivo entram
+              const saleOpts = { actorRole: auth.role, belowCostReason: body.belowCostReason };
               const result = usePg
-                ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(saleMatch, 1), body)
-                : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, matchGroup(saleMatch, 1), body);
+                ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(saleMatch, 1), body, saleOpts)
+                : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, matchGroup(saleMatch, 1), body, saleOpts);
               sendJson(res, 200, { ...result, vehicle: toPublicVehicle(result.vehicle) });
               return;
             }
@@ -1122,7 +1210,7 @@ export function createFrotasServer(
 
             const linkedMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/flag-linked$/.exec(pathname);
             if (method === 'POST' && linkedMatch) {
-              const body = await readJsonBody<{ reason?: string }>(req);
+              const body = takeBody<{ reason?: string }>();
               const result = usePg
                 ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(linkedMatch, 1), body.reason || '')
                 : fallbackRenaveDealer.flagLinked(tenantId, matchGroup(linkedMatch, 1), body.reason || '');
@@ -1160,7 +1248,7 @@ export function createFrotasServer(
                 sendJson(res, authz.statusCode, { error: authz.error });
                 return;
               }
-              const body = await readJsonBody<RenaveUfFeeConfig>(req);
+              const body = takeBody<RenaveUfFeeConfig>();
               const saved = usePg
                 ? await upsertUfFeeConfigPg(appPool!, pgEmpresaId!, auth.sub, body)
                 : fallbackRenaveDealer.upsertUfFees(tenantId, body);

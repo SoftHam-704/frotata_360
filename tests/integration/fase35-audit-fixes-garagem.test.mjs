@@ -16,6 +16,7 @@ import {
   submitRenaveStockEntryPg,
 } from '../../apps/api/src/infra/renave-dealer-pg.ts';
 import { buildPanelPayload, mapPanelVehicleRow, parsePanelPeriod, upsertPanelSettingsPg } from '../../apps/api/src/infra/renave-dealer-panel.ts';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 function nfeKey(seq) {
   const base43 = `2626125536036000019655001${String(seq).padStart(9, '0')}112345678`;
@@ -126,7 +127,7 @@ test('Fase 35 item 2 — servico local: reentrada apos venda abre novo ciclo; en
 
 // pool simulado com estado: aplica os UPDATEs do veiculo e registra todas as queries
 function statefulPool(initial, { updateRowCount } = {}) {
-  const row = { created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', id: 'rnv_x', empresa_id: 1, uf: 'PE', aptitude_status: 'APTO',
+  const row = { created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', id: 'rnv_x', empresa_id: 1, uf: 'PE', aptitude_status: 'APTO', purchase_value_cents: 1000, prep_cost_cents: 0,
     crv_number: 'C', crv_security_code: 'S', has_open_debts: false, has_active_gravame: false, stock_entry_at: null, stock_entry_at_source: null,
     ready_for_sale_at: null, ready_for_sale_at_source: null, sold_at: null, sold_at_source: null, ...initial };
   const log = [];

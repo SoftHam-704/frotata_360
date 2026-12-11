@@ -1266,6 +1266,10 @@ export default function App() {
               {tabId === 'crud-users' && (
                 <UsersCrud
                   companyCnpj={companyCnpjDisplay}
+                  hasFleetAndGarage={
+                    activeNiches.includes('FROTA') &&
+                    (activeNiches.includes('REVENDA_USADOS') || activeNiches.includes('CONCESSIONARIA'))
+                  }
                   users={users}
                   onCreate={async (payload) => {
                     await createUserApi(session.accessToken, payload);
@@ -1412,6 +1416,7 @@ export default function App() {
                 tabId === 'dealer-renave-book') && (
                 <RenaveDealerOperationsView
                   authToken={session.accessToken}
+                  userRole={session.user.role}
                   onNavigate={(target) => openViewTab(target)}
                   saleVehicleId={dealerSaleVehicleId}
                   onPickSaleVehicle={setDealerSaleVehicleId}

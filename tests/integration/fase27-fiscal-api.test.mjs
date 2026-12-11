@@ -13,6 +13,7 @@ import { XML_MAX_BYTES, XML_MAX_BODY_BYTES } from '../../apps/api/src/infra/fisc
 import { recordGarageDocumentTx } from '../../apps/api/src/infra/fiscal-garage-adapter.ts';
 import { buildFiscalAccessKey } from '../../packages/shared-domain/src/fiscal-access-key.ts';
 import { STORE, OTHER, key, nfeXml, cteXml, mdfeXml } from './_fiscal-fixtures.mjs';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 async function boot() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frotas-g6-'));

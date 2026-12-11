@@ -7,6 +7,7 @@ import { FrotasStore } from '../../apps/api/src/infra/store.ts';
 import { createFrotasServer } from '../../apps/api/src/server.ts';
 import { signAuthToken } from '../../apps/api/src/infra/security.ts';
 import { computeNfeCheckDigit } from '../../apps/api/src/infra/renave-dealer-pg.ts';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 export function nfeKey(seq) {
   const base43 = `2626125536036000019655001${String(seq).padStart(9, '0')}112345678`;
@@ -39,7 +40,7 @@ export async function boot() {
     });
     assert.equal(r.status, 200);
   };
-  return { api, tok, stamp, activate, close: () => new Promise((r) => server.close(r)) };
+  return { api, tok, stamp, activate, baseUrl, close: () => new Promise((r) => server.close(r)) };
 }
 
 let seq = 0;
@@ -103,7 +104,7 @@ export async function newBuyer(api, token) {
 export function mkPool(initial, { extraOps = [] } = {}) {
   const row = {
     created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', id: 'rnv_x', empresa_id: 1, uf: 'PE',
-    aptitude_status: 'APTO', crv_number: null, crv_security_code: null, has_open_debts: false, has_active_gravame: false,
+    aptitude_status: 'APTO', purchase_value_cents: 1000, prep_cost_cents: 0, crv_number: null, crv_security_code: null, has_open_debts: false, has_active_gravame: false,
     stock_entry_at: null, stock_entry_at_source: null, ready_for_sale_at: null, ready_for_sale_at_source: null,
     sold_at: null, sold_at_source: null, ...initial,
   };

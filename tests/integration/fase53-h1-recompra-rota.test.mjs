@@ -13,7 +13,7 @@ test('H1 recompra (HTTP): entrada de veiculo ja vendido = 409 com a mensagem hon
     const v = await newVehicle(api, t);
     await toYard(api, t, v.id);
     const buyer = await newBuyer(api, t);
-    const s = await api('POST', `/api/v1/renave-dealer/vehicles/${v.id}/sale-exit`, t, { buyerPersonId: buyer.id, saleValueCents: 2000, nfeExitNumber: '1', nfeExitKey: nfeKey(5701) });
+    const s = await api('POST', `/api/v1/renave-dealer/vehicles/${v.id}/sale-exit`, t, { buyerPersonId: buyer.id, saleValueCents: 2000, nfeExitNumber: '1', nfeExitKey: nfeKey(5701), belowCostReason: 'Venda de teste abaixo do custo, autorizada pela gerencia' });
     assert.equal(s.status, 200);
     const again = await api('POST', `/api/v1/renave-dealer/vehicles/${v.id}/entry`, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000 });
     assert.equal(again.status, 409);

@@ -11,6 +11,8 @@ export type DealerTab = 'stock' | 'entry' | 'sale' | 'people' | 'queue' | 'book'
 
 interface RenaveDealerOperationsViewProps {
   authToken: string;
+  /** Papel do login (a tela esconde o que o papel nao pode; a trava e o servidor). */
+  userRole?: string;
   initialTab?: DealerTab;
   onNavigate?: (
     target: 'dealer-stock' | 'dealer-entry' | 'dealer-sale' | 'dealer-people' | 'dealer-renave-book',
@@ -24,6 +26,7 @@ interface RenaveDealerOperationsViewProps {
 
 export function RenaveDealerOperationsView({
   authToken,
+  userRole,
   initialTab = 'stock',
   onNavigate,
   saleVehicleId,
@@ -31,15 +34,16 @@ export function RenaveDealerOperationsView({
   onSaleVehicleConsumed,
 }: RenaveDealerOperationsViewProps) {
   if (initialTab === 'people') {
-    return <GaragePeopleCrud authToken={authToken} />;
+    return <GaragePeopleCrud authToken={authToken} userRole={userRole} />;
   }
   if (initialTab === 'entry') {
-    return <GarageEntryView authToken={authToken} onNavigate={onNavigate} />;
+    return <GarageEntryView authToken={authToken} onNavigate={onNavigate} userRole={userRole} />;
   }
   if (initialTab === 'sale') {
     return (
       <GarageSaleView
         authToken={authToken}
+        userRole={userRole}
         onNavigate={onNavigate}
         presetVehicleId={saleVehicleId}
         onPresetConsumed={onSaleVehicleConsumed}
@@ -47,11 +51,12 @@ export function RenaveDealerOperationsView({
     );
   }
   if (initialTab === 'queue' || initialTab === 'book') {
-    return <GarageRenaveBookView authToken={authToken} />;
+    return <GarageRenaveBookView authToken={authToken} userRole={userRole} />;
   }
   return (
     <GarageStockCrud
       authToken={authToken}
+      userRole={userRole}
       onNavigate={onNavigate}
       onSellVehicle={
         onPickSaleVehicle

@@ -7,6 +7,8 @@ import { NFE_KEY_UF_CODES } from '../../../../packages/shared-domain/src/nfe-acc
 import { reconcileFiscalFacts, type ReconciliationFact, type ReconciliationResult } from '../../../../packages/shared-domain/src/fiscal-reconciliation.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { requireAdmin, requireRoles } from './authz-roles.ts';
+import { authorizePolicy, findRoutePolicy, FISCAL_ROUTE_POLICIES } from './garage-authz.ts';
+import { maskCpfDocumentFields } from '../../../../packages/shared-domain/src/personal-data.ts';
 import { readFiscalXml, sha256Hex, XmlReadError, XML_MAX_FILES, XML_MAX_BYTES, XML_MAX_BODY_BYTES, type FiscalXmlReading } from './fiscal-xml-reader.ts';
 import { withTenantContext, type PgClientLike, type PgPoolLike } from './tenant-schema.ts';
 
@@ -819,8 +821,21 @@ async function importOneUnsafe(ctx: FiscalRouteContext, file: unknown) {
     ...(autorizada || completed ? {} : { aviso: 'Recebido, nao autorizado: fica fora da conciliacao.' }) } };
 }
 
-export async function handleFiscalRoute(ctx: FiscalRouteContext): Promise<boolean> {
-  if (!ctx.pathname.startsWith(PREFIX)) return false;
+export async function handleFiscalRoute(rawCtx: FiscalRouteContext): Promise<boolean> {
+  if (!rawCtx.pathname.startsWith(PREFIX)) return false;
+  // H2 (D-65r, D-87): a tabela de papeis confere ANTES do despachante; OPERATOR nunca recebe CPF inteiro de pessoa fisica
+  const policy = findRoutePolicy(FISCAL_ROUTE_POLICIES, rawCtx.method, rawCtx.pathname.slice(PREFIX.length));
+  if (policy) {
+    const authz = authorizePolicy(policy, rawCtx.actor.role);
+    if (!authz.ok) {
+      rawCtx.send(authz.statusCode, { error: authz.error });
+      return true;
+    }
+  }
+  const ctx: FiscalRouteContext =
+    rawCtx.actor.role === 'OPERATOR'
+      ? { ...rawCtx, send: (status, body) => rawCtx.send(status, maskCpfDocumentFields(body)) }
+      : rawCtx;
   try {
     return await dispatch(ctx, ctx.pathname.slice(PREFIX.length));
   } catch (err) {

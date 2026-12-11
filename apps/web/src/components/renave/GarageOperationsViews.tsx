@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { canGarage, garageRoleLabel } from '../garage/garageRoles';
 import {
   AlertTriangle,
   ArrowRight,
@@ -114,10 +115,14 @@ function DsModuleHeader({ breadcrumb, title, subtitle, actions, subTabs }: DsHea
 export function GarageEntryView({
   authToken,
   onNavigate,
+  userRole,
 }: {
   authToken: string;
   onNavigate?: (target: 'dealer-stock' | 'dealer-sale' | 'dealer-people') => void;
+  /** Papel do login: a tela desabilita o que o papel nao pode; a trava e o servidor (H2 do v6). */
+  userRole?: string;
 }) {
+  const canEnter = canGarage(userRole, 'registrarEntrada');
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
   const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
   const [loading, setLoading] = useState(true);
@@ -169,12 +174,18 @@ export function GarageEntryView({
       if (!entryVehicleId) throw new Error('Selecione um veículo em avaliação ou apto.');
       const purchaseCents = readMoneyField('Valor de compra', purchaseReais);
       const prepCents = readMoneyField('Preparação', prepReais);
-      if (purchaseCents === 0) throw new Error('Valor de compra: informe um valor maior que zero ou deixe em branco (sem dado).');
+      // D-82: o registro exige valor (art. 15, V na compra; art. 16, IV no veículo próprio): obrigatório e maior que zero
+      if (purchaseCents === null || purchaseCents <= 0) {
+        throw new Error(
+          entryMode === 'VEICULO_PROPRIO'
+            ? 'Informe o valor do veículo declarado pela loja (maior que zero).'
+            : 'Informe o valor da compra (maior que zero).',
+        );
+      }
       const res = await submitRenaveEntryApi(authToken, entryVehicleId, {
         entryMode,
         sellerPersonId: entryMode === 'USADO_TERCEIRO' ? sellerPersonId || null : null,
-        // em branco = sem dado: o campo nem vai no corpo
-        ...(purchaseCents !== null ? { purchaseValueCents: purchaseCents } : {}),
+        purchaseValueCents: purchaseCents,
         ...(prepCents !== null ? { prepCostCents: prepCents } : {}),
         nfeEntryNumber: entryMode === 'USADO_TERCEIRO' ? nfeEntryNumber : null,
         nfeEntryKey: entryMode === 'USADO_TERCEIRO' ? nfeEntryKey.replace(/\D/g, '') : null,
@@ -240,6 +251,14 @@ export function GarageEntryView({
           <span>{feedback}</span>
         </div>
       )}
+      {!canEnter && (
+        <div className="rounded-xl glass-surface border border-[var(--status-warning-border)] px-4 py-3 text-xs text-amber-200 flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          <span>
+            Registrar a entrada (compra) é com o Gerente ou o Dono. Seu papel é {garageRoleLabel(userRole)}: peça ao gerente da loja.
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-[14px]">
         <CrudFormSection title="Dados da Aquisição & Veículo" icon={<CarFront className="w-3.5 h-3.5" />}>
@@ -297,7 +316,11 @@ export function GarageEntryView({
             </CrudField>
           )}
 
-          <CrudField label="Valor de Compra (R$)" hint="Em branco = sem dado. Use vírgula nos centavos (85.000,00).">
+          <CrudField
+            label={entryMode === 'VEICULO_PROPRIO' ? 'Valor do veículo declarado pela loja (art. 16, IV) (R$)' : 'Valor de Compra (R$)'}
+            required
+            hint="Obrigatório e maior que zero. Use vírgula nos centavos (85.000,00)."
+          >
             <CrudInput
               mono
               inputMode="decimal"
@@ -367,7 +390,7 @@ export function GarageEntryView({
           <div className="sm:col-span-2 pt-2 flex flex-wrap justify-end gap-2">
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || !canEnter}
               className="h-10 px-5 rounded-lg text-xs font-bold bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] inline-flex items-center gap-2 transition-all cursor-pointer disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
@@ -388,13 +411,18 @@ export function GarageSaleView({
   onNavigate,
   presetVehicleId,
   onPresetConsumed,
+  userRole,
 }: {
   authToken: string;
   onNavigate?: (target: 'dealer-stock' | 'dealer-people' | 'dealer-renave-book') => void;
   /** Veículo escolhido em outra tela ("Registrar venda" no painel ou na lista). */
   presetVehicleId?: string | null;
   onPresetConsumed?: () => void;
+  /** Papel do login: a tela avisa; quem decide a venda abaixo do custo é o servidor (D-66r). */
+  userRole?: string;
 }) {
+  const canApproveBelowCost = canGarage(userRole, 'aprovarVendaAbaixoDoCusto');
+  const [belowCostReason, setBelowCostReason] = useState('');
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
   const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
   const [loading, setLoading] = useState(true);
@@ -445,6 +473,9 @@ export function GarageSaleView({
   const marginPct =
     marginCents !== null && saleCents !== null && saleCents > 0 ? ((marginCents / saleCents) * 100).toFixed(1) : null;
   const nfeDigits = nfeExitKey.replace(/\D/g, '').length;
+  // D-66r: abaixo do custo, ou custo de compra desconhecido, só passa com o gerente ou o dono e um motivo. O servidor recalcula.
+  const needsCostApproval =
+    selectedVehicle !== null && saleCents !== null && saleCents > 0 && (!costKnown || (costCents !== null && saleCents < costCents));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -456,17 +487,22 @@ export function GarageSaleView({
       if (!buyerPersonId) throw new Error('Selecione o comprador.');
       const saleValue = readMoneyField('Valor de venda', saleReais);
       if (saleValue === null || saleValue <= 0) throw new Error('Informe o valor da venda (maior que zero).');
+      if (needsCostApproval && !canApproveBelowCost) {
+        throw new Error('Venda abaixo do custo (ou com custo desconhecido): peça ao gerente da loja.');
+      }
       const res = await submitRenaveSaleExitApi(authToken, saleVehicleId, {
         buyerPersonId,
         saleValueCents: saleValue,
         nfeExitNumber,
         nfeExitKey: nfeExitKey.replace(/\D/g, ''),
+        ...(needsCostApproval ? { belowCostReason: belowCostReason.trim() } : {}),
       });
       setFeedback(
         `Venda registrada. Veículo ${res.vehicle.plate} saiu do pátio. Registro interno nº ${res.operation.protocolId} (RENAVE simulado, não enviado).`,
       );
       setSaleVehicleId('');
       setSaleReais('');
+      setBelowCostReason('');
       setNfeExitNumber('');
       setNfeExitKey('');
       await load();
@@ -575,6 +611,25 @@ export function GarageSaleView({
             />
           </CrudField>
 
+          {needsCostApproval && (
+            <div className="sm:col-span-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-2">
+              <p>
+                <strong>{costKnown ? 'Venda abaixo do custo.' : 'Custo de compra não informado.'}</strong>{' '}
+                {canApproveBelowCost
+                  ? 'Você pode aprovar com um motivo (de 10 a 500 caracteres). Não escreva nome, CPF nem CNPJ.'
+                  : 'Só o gerente ou o dono aprova esta venda. Peça ao gerente da loja.'}
+              </p>
+              {canApproveBelowCost && (
+                <CrudInput
+                  value={belowCostReason}
+                  maxLength={500}
+                  onChange={(e) => setBelowCostReason(e.target.value)}
+                  placeholder="Motivo da venda abaixo do custo"
+                />
+              )}
+            </div>
+          )}
+
           <div className="sm:col-span-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/65 px-4 py-3 flex items-center justify-between">
             <div>
               <p className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -675,7 +730,8 @@ export function GarageSaleView({
  * ============================================================================ */
 const BOOK_PAGE_SIZE = 50;
 
-export function GarageRenaveBookView({ authToken }: { authToken: string }) {
+export function GarageRenaveBookView({ authToken, userRole }: { authToken: string; userRole?: string }) {
+  const canEditFees = canGarage(userRole, 'alterarTaxasUf');
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
   const [book, setBook] = useState<{ items: RenaveBookEntryApi[]; total: number; totalPages: number }>({
     items: [],
@@ -1025,10 +1081,13 @@ export function GarageRenaveBookView({ authToken }: { authToken: string }) {
                 placeholder="Particularidades de vistoria, SEFAZ ou DETRAN local..."
               />
             </CrudField>
+            {!canEditFees && (
+              <p className="sm:col-span-2 text-xs text-amber-200">Só o dono altera as taxas e regras por UF. Peça ao dono da loja.</p>
+            )}
             <div className="sm:col-span-2 flex justify-end">
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || !canEditFees}
                 className="h-9 px-4 rounded-lg text-xs font-bold bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
                 <Save className="w-3.5 h-3.5" />

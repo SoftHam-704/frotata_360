@@ -74,6 +74,10 @@ interface CrudTwoTabShellProps<T extends { id: string }> {
   onCancelForm: () => void;
   onSaveForm: (mode: 'save' | 'save-and-new') => void;
   exportFileName: string;
+  /** Substitui a exportacao feita no navegador (ex.: exportacao pelo servidor, com conferencia de papel). */
+  onExportCsv?: () => void;
+  /** Esconde o botao de exportar (ex.: lista com dado pessoal que o papel nao pode exportar). */
+  hideExportCsv?: boolean;
   toast: CrudToast | null;
   onDismissToast: () => void;
   pageSize?: number;
@@ -119,6 +123,8 @@ export function CrudTwoTabShell<T extends { id: string }>({
   onCancelForm,
   onSaveForm,
   exportFileName,
+  onExportCsv,
+  hideExportCsv = false,
   toast,
   onDismissToast,
   pageSize = 6,
@@ -300,14 +306,16 @@ export function CrudTwoTabShell<T extends { id: string }>({
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             {extraHeaderActions}
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[#033744]/90 hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5 text-[#68ACBF]" aria-hidden="true" />
-              Exportar CSV
-            </button>
+            {!hideExportCsv && (
+              <button
+                type="button"
+                onClick={onExportCsv ?? handleExportCsv}
+                className="h-9 px-3.5 rounded-lg text-xs font-medium bg-[#033744]/90 hover:bg-[#184C59] text-[#FDFEFF] border border-[#68ACBF]/25 inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#68ACBF]" aria-hidden="true" />
+                Exportar CSV
+              </button>
+            )}
 
             <button
               type="button"

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { canGarage } from '../garage/garageRoles';
 import {
   ArrowRight,
   CarFront,
@@ -37,6 +38,8 @@ import { StatusPill } from '../crud/StatusPill';
 
 interface GarageStockCrudProps {
   authToken: string;
+  /** Papel do login: esconde o que o papel nao pode; a trava e o servidor (H2 do v6). */
+  userRole?: string;
   onNavigate?: (target: 'dealer-entry' | 'dealer-sale' | 'dealer-renave-book') => void;
   /** Abre a venda já com este veículo escolhido; sem ela, "Vender" só navega. */
   onSellVehicle?: (vehicleId: string) => void;
@@ -97,7 +100,8 @@ function stateToPill(state: string): { label: string; tone: 'regular' | 'warning
   }
 }
 
-export function GarageStockCrud({ authToken, onNavigate, onSellVehicle }: GarageStockCrudProps) {
+export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle }: GarageStockCrudProps) {
+  const canFlagLinked = canGarage(userRole, 'marcarVinculado');
   const [data, setData] = useState<RenaveDealerOverviewApi | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -630,13 +634,18 @@ export function GarageStockCrud({ authToken, onNavigate, onSellVehicle }: Garage
                 )}
               </div>
 
-              {editingVehicle.stockState === 'EM_ESTOQUE' && (
+              {editingVehicle.stockState === 'EM_ESTOQUE' && !canFlagLinked && (
+                <p className="sm:col-span-2 pt-3 border-t border-[var(--border-subtle)] text-xs text-amber-200">
+                  Marcar estoque vinculado é com o Gerente ou o Dono. Peça ao gerente da loja.
+                </p>
+              )}
+              {editingVehicle.stockState === 'EM_ESTOQUE' && canFlagLinked && (
                 <div className="sm:col-span-2 pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
                   <CrudField label="Sinalizar Pendência Documental (Estoque Vinculado)">
                     <CrudInput
                       value={linkedReason}
                       onChange={(e) => setLinkedReason(e.target.value)}
-                      placeholder="Motivo da pendência ou bloqueio..."
+                      placeholder="Motivo da pendência ou bloqueio (sem CPF nem CNPJ)..."
                     />
                   </CrudField>
                   <button

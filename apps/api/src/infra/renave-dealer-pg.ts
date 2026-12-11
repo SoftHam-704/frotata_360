@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { BRL_MAX_CENTS } from '../../../../packages/shared-domain/src/brl-money.ts';
 import { resolveGarageDate } from '../../../../packages/shared-domain/src/garage-indicators.ts';
 import { isValidCnpj, isValidCpf, normalizeCnpjAlfanumerico } from '../../../../packages/shared-domain/src/value-objects/br-validators.ts';
+import { checkOptionalReason, checkReason } from '../../../../packages/shared-domain/src/personal-data.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { getCompanySettingsPg } from './company-settings-pg.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
@@ -317,6 +318,75 @@ export function validateCostCents(input: { purchaseValueCents?: unknown; prepCos
   return { purchaseValueCents: purchase, prepCostCents: prep };
 }
 
+/**
+ * D-82 (H2): entrada nova exige o valor de compra, inteiro maior que zero (arts. 15, V e 16, IV: o registro pede valor).
+ * 0 continua "sem dado" so em registro antigo e na importacao; a entrada pela tela e pela API nao aceita mais.
+ */
+export function validateEntryCosts(input: { entryMode?: unknown; purchaseValueCents?: unknown; prepCostCents?: unknown }): {
+  purchaseValueCents: number;
+  prepCostCents: number;
+} {
+  if (input.purchaseValueCents === undefined || input.purchaseValueCents === null) {
+    throw new RenaveDealerError(
+      422,
+      input.entryMode === 'VEICULO_PROPRIO'
+        ? 'Informe o valor do veículo declarado pela loja (art. 16, IV), em centavos maior que zero.'
+        : 'Informe o valor da compra (art. 15, V), em centavos maior que zero.',
+    );
+  }
+  return validateCostCents(input);
+}
+
+/** O cadastro em avaliacao nao tem custo: ele nasce na entrada (H2 do v6). */
+export function refuseCostsOnVehicleCreate(input: { purchaseValueCents?: unknown; prepCostCents?: unknown }): void {
+  if (input.purchaseValueCents !== undefined || input.prepCostCents !== undefined) {
+    throw new RenaveDealerError(422, 'O custo é informado na entrada do veículo, não no cadastro.');
+  }
+}
+
+/** Prefixos das chaves geradas pelo servidor: chave de cliente nao pode comecar com eles (achado 17 da auditoria). */
+const RESERVED_KEY_PREFIXES = ['cnc_', 'ent_', 'sai_', 'apt_', 'est_'] as const;
+
+export function checkClientIdempotencyKey(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw !== 'string' || raw.trim() === '' || raw.length > 200) {
+    throw new RenaveDealerError(422, 'Chave da operação inválida (texto de até 200 caracteres).');
+  }
+  const key = raw.trim();
+  if (RESERVED_KEY_PREFIXES.some((p) => key.toLowerCase().startsWith(p))) {
+    throw new RenaveDealerError(422, 'Chave da operação inválida: os prefixos cnc_, ent_, sai_, apt_ e est_ são reservados ao sistema.');
+  }
+  return key;
+}
+
+/**
+ * D-66r: venda abaixo do custo. Custo = compra + preparo GRAVADOS (lidos da linha travada, nunca do corpo da requisicao).
+ * Compra 0 = custo desconhecido: exige o mesmo motivo. So gerente ou dono aprovam; o motivo nao carrega documento.
+ */
+export interface SaleCostApproval { costCents: number; costKnown: boolean; reason: string }
+
+export function assessSaleCost(
+  vehicle: { purchaseValueCents: number; prepCostCents: number },
+  saleValueCents: number,
+  opts: { actorRole?: string | null; belowCostReason?: unknown },
+): SaleCostApproval | null {
+  const costKnown = vehicle.purchaseValueCents > 0;
+  const costCents = vehicle.purchaseValueCents + vehicle.prepCostCents;
+  if (costKnown && saleValueCents >= costCents) return null;
+  const why = costKnown ? 'Venda abaixo do custo' : 'Venda com custo de compra desconhecido';
+  if (opts.actorRole !== 'FLEET_MANAGER' && opts.actorRole !== 'ADMIN') {
+    throw new RenaveDealerError(
+      403,
+      costKnown
+        ? 'Venda abaixo do custo: peça ao gerente da loja. Só gerente ou dono aprovam, com motivo.'
+        : 'O custo de compra deste veículo não foi informado: peça ao gerente da loja. Só gerente ou dono aprovam a venda, com motivo.',
+    );
+  }
+  const chk = checkReason(opts.belowCostReason, why);
+  if (!chk.ok) throw new RenaveDealerError(422, chk.error);
+  return { costCents, costKnown, reason: chk.reason };
+}
+
 /** Taxa por UF: coluna INTEGER no banco, entao ate 2.147.483.647 centavos; nulo = nao informada. */
 const MAX_UF_FEE_CENTS = 2_147_483_647;
 
@@ -467,6 +537,9 @@ export function validateListedPriceInput(input: { priceCents?: unknown; reason?:
   }
   const reason = typeof input?.reason === 'string' ? input.reason.trim() : '';
   if (reason.length < 3) throw new RenaveDealerError(422, 'Informe o motivo da definicao/remarcacao do preco anunciado.');
+  // achado 10: motivo vai para a trilha de auditoria (nao se apaga), entao nao carrega CPF/CNPJ
+  const checked = checkOptionalReason(reason, 'Preço anunciado');
+  if (!checked.ok) throw new RenaveDealerError(422, checked.error);
   return { priceCents: price, reason: reason.slice(0, 500) };
 }
 
@@ -820,6 +893,27 @@ export async function listDealerPeoplePg(appPool: PgPoolLike, empresaId: number)
   });
 }
 
+/** Ficha de uma pessoa (D-70r): documento inteiro; quem chama decide o que mostra ao papel. null = nao existe nesta empresa. */
+export async function getDealerPersonPg(appPool: PgPoolLike, empresaId: number, personId: string): Promise<RenaveDealerPerson | null> {
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const res = await client.query(`SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND id = $2 LIMIT 1`, [empresaId, personId]);
+    return res.rows[0] ? mapPersonRow(res.rows[0] as Record<string, unknown>) : null;
+  });
+}
+
+/** Exportar pessoas deixa rastro: quem, quando e quantas linhas. Nenhum documento vai para a trilha. */
+export async function recordPeopleExportPg(appPool: PgPoolLike, empresaId: number, actorUserId: string, rows: number): Promise<void> {
+  await withTenantContext(appPool, empresaId, async (client) => {
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'RENAVE_PEOPLE_EXPORTED',
+      entityType: 'renave_dealer_people',
+      entityId: String(empresaId),
+      payload: { rows },
+    });
+  });
+}
+
 export async function upsertDealerPersonPg(
   appPool: PgPoolLike,
   empresaId: number,
@@ -914,7 +1008,7 @@ export async function createStockVehicleEvaluationPg(
 ): Promise<RenaveStockVehicle> {
   const vin = normalizeVinChassi(input.vinChassi);
   const specs = validateVehicleSpecs(input);
-  const costs = validateCostCents(input);
+  refuseCostsOnVehicleCreate(input);
   const plate = (input.plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const renavam = (input.renavam || '').replace(/\D/g, '');
   if (plate.length !== 7) throw new RenaveDealerError(422, 'Placa invalida (informe 7 caracteres).');
@@ -948,8 +1042,8 @@ export async function createStockVehicleEvaluationPg(
         input.crvType ?? 'DIGITAL',
         input.crvSecurityCode?.trim() || null,
         specs.uf,
-        costs.purchaseValueCents,
-        costs.prepCostCents,
+        0,
+        0,
       ],
     );
     const saved = mapVehicleRow(res.rows[0] as Record<string, unknown>);
@@ -1057,7 +1151,8 @@ export async function submitRenaveStockEntryPg(
   /** `allowRepurchase: false` (a rota): recompra de chassi que ja foi vendido e recusada ate a H4 (ciclos de estoque). */
   opts: { allowRepurchase?: boolean } = {},
 ): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord; avisos?: string[] }> {
-  const costs = validateCostCents(input);
+  const costs = validateEntryCosts(input);
+  const clientKey = checkClientIdempotencyKey(input.idempotencyKey);
   const informedEntryAt = parseInformedInstant(input.stockEntryAt, 'Data de entrada no estoque');
   const informedReadyAt = parseInformedInstant(input.readyForSaleAt, 'Data de pronto para venda');
   const isOwnVehicle = input.entryMode === 'VEICULO_PROPRIO';
@@ -1091,7 +1186,7 @@ export async function submitRenaveStockEntryPg(
       [empresaId, stockVehicleId],
     );
     const entryCount = Number((entryCountRes.rows[0] as { n?: unknown } | undefined)?.n ?? 0) || 0;
-    const idemKey = input.idempotencyKey?.trim() || (entryCount === 0 ? idemBase : `${idemBase}_n${entryCount + 1}`);
+    const idemKey = clientKey || (entryCount === 0 ? idemBase : `${idemBase}_n${entryCount + 1}`);
     const existingOp = await client.query(
       `SELECT * FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND idempotency_key = $2 LIMIT 1`,
       [empresaId, idemKey],
@@ -1245,9 +1340,12 @@ export async function submitRenaveSaleExitPg(
     idempotencyKey?: string;
     soldAt?: string | null;
   },
+  /** D-66r: papel de quem vende e o motivo de venda abaixo do custo (ou com custo desconhecido). O custo vem da linha travada. */
+  opts: { actorRole?: string | null; belowCostReason?: unknown } = {},
 ): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord; avisos?: string[] }> {
   const informedSoldAt = parseInformedInstant(input.soldAt, 'Data da venda');
   const saleValueCents = validateSaleValueCents(input.saleValueCents);
+  const clientSaleKey = checkClientIdempotencyKey(input.idempotencyKey);
   if (!input.buyerPersonId) {
     throw new RenaveDealerError(422, 'Venda de usado (Art. 18) exige informar o comprador.');
   }
@@ -1255,7 +1353,7 @@ export async function submitRenaveSaleExitPg(
   if (!input.nfeExitNumber?.trim()) {
     throw new RenaveDealerError(422, 'Venda de usado (Art. 18) exige o numero da NF-e de saida.');
   }
-  const idemKey = input.idempotencyKey?.trim() || `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
+  const idemKey = clientSaleKey || `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
 
   return withTenantContext(appPool, empresaId, async (client) => {
     // trava a linha do veiculo: venda/entrada concorrentes serializam aqui (NO KEY UPDATE: a FK de fiscal_documents pede FOR KEY SHARE, que nao conflita)
@@ -1291,6 +1389,8 @@ export async function submitRenaveSaleExitPg(
         'Art. 18 da Res. CONTRAN 1.026/2026 exige numero do CRV e codigo de seguranca do veiculo para registrar a saida.',
       );
     }
+    // D-66r: custo gravado (compra + preparo) contra o preco; abaixo do custo ou custo desconhecido so com gerente/dono e motivo
+    const costApproval = assessSaleCost(current, saleValueCents, opts);
 
     const protocol = `SIM-SAI-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const soldDate = resolveGarageDate(
@@ -1360,6 +1460,21 @@ export async function submitRenaveSaleExitPg(
       entityId: vehicle.id,
       payload: { protocol, saleValueCents: vehicle.saleValueCents, nfeExitKey: validatedNfeKey },
     });
+    if (costApproval) {
+      await appendWormEventTx(client, empresaId, {
+        actorUserId,
+        action: 'RENAVE_SALE_BELOW_COST_APPROVED',
+        entityType: 'renave_stock_vehicles',
+        entityId: vehicle.id,
+        payload: {
+          costCents: costApproval.costCents,
+          costKnown: costApproval.costKnown,
+          saleValueCents,
+          approvedByRole: opts.actorRole ?? null,
+          reason: costApproval.reason,
+        },
+      });
+    }
     return link.conflict ? { vehicle, operation, avisos: [garageDirectionConflictWarning(link.conflict)] } : { vehicle, operation };
   });
 }
@@ -1406,6 +1521,9 @@ export async function flagLinkedStockPg(
   stockVehicleId: string,
   reason: string,
 ): Promise<RenaveStockVehicle> {
+  const checked = checkOptionalReason(reason, 'Estoque vinculado');
+  if (!checked.ok) throw new RenaveDealerError(422, checked.error);
+  reason = checked.reason;
   return withTenantContext(appPool, empresaId, async (client) => {
     const res = await client.query(
       `UPDATE frotas.renave_stock_vehicles
@@ -1679,7 +1797,7 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const renavam = (input.renavam || '').replace(/\D/g, '');
       if (plate.length !== 7) throw new RenaveDealerError(422, 'Placa invalida (informe 7 caracteres).');
       const specs = validateVehicleSpecs(input);
-      const costs = validateCostCents(input);
+      refuseCostsOnVehicleCreate(input);
       const now = new Date().toISOString();
       const rec: RenaveStockVehicle = {
         id: `rnv_${crypto.randomUUID().slice(0, 12)}`,
@@ -1705,8 +1823,8 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
         entryTitle: null,
         sellerPersonId: null,
         buyerPersonId: null,
-        purchaseValueCents: costs.purchaseValueCents,
-        prepCostCents: costs.prepCostCents,
+        purchaseValueCents: 0,
+        prepCostCents: 0,
         saleValueCents: null,
         nfeEntryNumber: null,
         nfeEntryKey: null,
@@ -1775,7 +1893,8 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
     submitEntry(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveStockEntryPg>[4], opts: { allowRepurchase?: boolean } = {}) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
-      const costs = validateCostCents(input);
+      const costs = validateEntryCosts(input);
+      const clientKey = checkClientIdempotencyKey(input.idempotencyKey);
       const isOwn = input.entryMode === 'VEICULO_PROPRIO';
       const informedEntryAt = parseInformedInstant(input.stockEntryAt, 'Data de entrada no estoque');
       const informedReadyAt = parseInformedInstant(input.readyForSaleAt, 'Data de pronto para venda');
@@ -1794,7 +1913,7 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const newCycle = startsNewStockCycle(v);
       const tenantOps = getList(opsByTenant, tenantId);
       const entryCount = tenantOps.filter((o) => o.stockVehicleId === v.id && (o.operationType === 'ENTRADA_USADO' || o.operationType === 'ENTRADA_PROPRIO')).length;
-      const idemKey = input.idempotencyKey?.trim() || (entryCount === 0 ? `ent_${v.id}_${legalTitle}` : `ent_${v.id}_${legalTitle}_n${entryCount + 1}`);
+      const idemKey = clientKey || (entryCount === 0 ? `ent_${v.id}_${legalTitle}` : `ent_${v.id}_${legalTitle}_n${entryCount + 1}`);
       if (tenantOps.some((o) => o.idempotencyKey === idemKey && o.stockVehicleId !== v.id)) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
       const protocol = `SIM-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'EM_ESTOQUE';
@@ -1853,12 +1972,13 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const avisos = garageEntryWarnings(isOwn, input.nfeEntryKey);
       return avisos.length ? { vehicle: v, operation: op, avisos } : { vehicle: v, operation: op };
     },
-    submitSaleExit(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveSaleExitPg>[4]) {
+    submitSaleExit(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveSaleExitPg>[4], opts: { actorRole?: string | null; belowCostReason?: unknown } = {}) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
       const validatedKey = validateNfeAccessKey44(input.nfeExitKey || '');
       const informedSoldAt = parseInformedInstant(input.soldAt, 'Data da venda');
       const saleValueCents = validateSaleValueCents(input.saleValueCents);
+      const clientSaleKey = checkClientIdempotencyKey(input.idempotencyKey);
       if (v.stockState === 'ESTOQUE_VINCULADO') {
         throw new RenaveDealerError(422, 'Saida bloqueada: veiculo em ESTOQUE_VINCULADO.');
       }
@@ -1870,6 +1990,7 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       }
       const { crvNum, crvSec } = resolveSaleCrv(v, input);
       if (!crvNum || !crvSec) throw new RenaveDealerError(422, 'CRV e codigo de seguranca obrigatorios (Art. 18).');
+      assessSaleCost(v, saleValueCents, opts);
       const protocol = `SIM-SAI-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'VENDIDO_AGUARDANDO_CRV';
       v.buyerPersonId = input.buyerPersonId;
@@ -1889,7 +2010,7 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const op: RenaveOperationRecord = {
         id: `rop_${crypto.randomUUID().slice(0, 12)}`,
         stockVehicleId: v.id,
-        idempotencyKey: input.idempotencyKey || `sai_${v.id}_${Date.now()}`,
+        idempotencyKey: clientSaleKey || `sai_${v.id}_${Date.now()}`,
         operationType: 'SAIDA_VENDA',
         legalTitle: 'VENDA',
         providerId: 'SERPRO_HOMOLOG',
@@ -1922,6 +2043,9 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       return v;
     },
     flagLinked(tenantId: string, vehicleId: string, reason: string) {
+      const checked = checkOptionalReason(reason, 'Estoque vinculado');
+      if (!checked.ok) throw new RenaveDealerError(422, checked.error);
+      reason = checked.reason;
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v || v.stockState !== 'EM_ESTOQUE') {
         throw new RenaveDealerError(422, 'Somente veiculos EM_ESTOQUE podem virar ESTOQUE_VINCULADO.');

@@ -11,6 +11,7 @@ import {
   normalizeVinChassi,
   validateNfeAccessKey44,
 } from '../../apps/api/src/infra/renave-dealer-pg.ts';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 function makeValidNfeKey(seq = '000000001') {
   // 26 (PE) + 2612 (AAMM) + 55360360000196 (CNPJ) + 55 (mod) + 001 (serie) + 9d num + 1 (tpEmis) + 8d cod

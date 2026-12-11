@@ -97,6 +97,8 @@ function toDraft(record: CompanyUserRecord): UserDraft {
 
 export interface UsersCrudProps {
   companyCnpj: string;
+  /** D-84: empresa com frota E garagem. O papel e um so e vale para os dois modulos; a tela avisa. */
+  hasFleetAndGarage?: boolean;
   users: CompanyUserApiItem[];
   onCreate: (payload: {
     nome: string;
@@ -123,6 +125,7 @@ export interface UsersCrudProps {
 
 export function UsersCrud({
   companyCnpj,
+  hasFleetAndGarage = false,
   users,
   onCreate,
   onUpdate,
@@ -565,6 +568,13 @@ export function UsersCrud({
                 <option value="OPERATOR">OPERATOR — Operador de Multas / Fila 72h</option>
               </CrudSelect>
             </CrudField>
+
+            {hasFleetAndGarage && (
+              <p className="sm:col-span-2 text-xs text-amber-200" data-testid="aviso-papel-frota-garagem">
+                O papel vale para frota e garagem. ADMIN = Dono, FLEET_MANAGER = Encarregado da frota / Gerente da garagem,
+                OPERATOR = Operador da frota / Balcão-Vendedor da garagem.
+              </p>
+            )}
 
             <CrudField label="Situação do Usuário" span={2}>
               <CrudSwitch

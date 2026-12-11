@@ -43,7 +43,7 @@ test('H1 CRV: venda com codigo diferente do gravado = 409; igual ou ausente pass
     const t = tok(tenant);
     await activate(tenant);
     const buyer = await newBuyer(api, t);
-    const sell = (id, n, extra) => api('POST', `/api/v1/renave-dealer/vehicles/${id}/sale-exit`, t, { buyerPersonId: buyer.id, saleValueCents: 2000, nfeExitNumber: String(n), nfeExitKey: nfeKey(5610 + n), ...extra });
+    const sell = (id, n, extra) => api('POST', `/api/v1/renave-dealer/vehicles/${id}/sale-exit`, t, { buyerPersonId: buyer.id, saleValueCents: 2000, nfeExitNumber: String(n), nfeExitKey: nfeKey(5610 + n), belowCostReason: 'Venda de teste abaixo do custo, autorizada pela gerencia', ...extra });
     const a = await newVehicle(api, t);
     await toYard(api, t, a.id);
     assert.equal((await sell(a.id, 1, { crvSecurityCode: 'OUTRO-CODIGO' })).status, 409);

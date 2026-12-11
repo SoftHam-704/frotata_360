@@ -23,7 +23,7 @@ function nfeKey(seq) {
 
 // pool simulado com estado (veiculo + fila de operacoes + documento fiscal opcional ja existente)
 function mkPool(initial, { existingDoc, extraOps = [] } = {}) {
-  const row = { created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', id: 'rnv_x', empresa_id: 1, uf: 'PE', aptitude_status: 'APTO',
+  const row = { created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', id: 'rnv_x', empresa_id: 1, uf: 'PE', aptitude_status: 'APTO', purchase_value_cents: 1000, prep_cost_cents: 0,
     crv_number: 'C', crv_security_code: 'S', has_open_debts: false, has_active_gravame: false, stock_entry_at: null, stock_entry_at_source: null,
     ready_for_sale_at: null, ready_for_sale_at_source: null, sold_at: null, sold_at_source: null, ...initial };
   const log = [];
@@ -276,7 +276,9 @@ test('Fase 37 B3 — servico local: chave padrao por contagem; recompras no mesm
   }
   const keys = svc.getOperations(T).filter((o) => o.stockVehicleId === a.id && /^ENTRADA/.test(o.operationType)).map((o) => o.idempotencyKey).reverse();
   assert.deepEqual(keys, [`ent_${a.id}_ENTRADA_VEICULO_PROPRIO`, `ent_${a.id}_ENTRADA_VEICULO_PROPRIO_n2`, `ent_${a.id}_ENTRADA_VEICULO_PROPRIO_n3`]);
-  assert.throws(() => svc.submitEntry(T, 'u1', b.id, own({ idempotencyKey: keys[0] })), (e) => e.statusCode === 409 && /outro veiculo/.test(e.message));
+  // H2 (achado 17): chave de cliente nao pode usar o prefixo ent_ do servidor; a colisao com outro veiculo vem de uma chave livre
+  svc.submitEntry(T, 'u1', a.id, own({ idempotencyKey: 'chave-livre-a', stockEntryAt: '2025-01-05T12:00:00Z' }));
+  assert.throws(() => svc.submitEntry(T, 'u1', b.id, own({ idempotencyKey: 'chave-livre-a' })), (e) => e.statusCode === 409 && /outro veiculo/.test(e.message));
   assert.equal(b.stockState, 'APTIDAO_CONSULTADA', 'nada mudou no veiculo recusado');
 });
 

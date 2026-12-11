@@ -9,6 +9,7 @@ import { signAuthToken } from '../../apps/api/src/infra/security.ts';
 import { buildPanelPayload } from '../../apps/api/src/infra/renave-dealer-panel.ts';
 import { createGarageFiscalPort } from '../../apps/api/src/infra/fiscal-garage-adapter.ts';
 import { STORE, key } from './_fiscal-fixtures.mjs';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 async function boot() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frotas-m012-'));

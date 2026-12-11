@@ -50,16 +50,16 @@ test('H1 servidor (pool simulado): venda, entrada, cadastro e taxa recusados ANT
   await assert.rejects(() => upsertUfFeeConfigPg(untouchedPool, 1, 'u1', fees({ serproOpFeeCents: 3_000_000_000 })), (e) => e.statusCode === 422 && /entre 0 e 2147483647/.test(e.message));
 });
 
-test('H1 servidor (pool simulado): valores validos chegam ao UPDATE como inteiros; entrada sem compra grava 0 (sem dado)', async () => {
+test('H1 servidor (pool simulado): valores validos chegam ao UPDATE como inteiros; entrada sem compra = 422 (D-82, H2)', async () => {
   const a = mkPool({ stock_state: 'APTIDAO_CONSULTADA' });
   await submitRenaveStockEntryPg(a.pool, 1, 'u1', 'rnv_x', entry({ purchaseValueCents: 8_500_000, prepCostCents: 150_000 }));
   const up = a.log.find((l) => /SET stock_state = 'EM_ESTOQUE'/.test(l.sql));
   assert.equal(up.params[4], 8_500_000);
   assert.equal(up.params[5], 150_000);
   const b = mkPool({ stock_state: 'APTIDAO_CONSULTADA' });
-  await submitRenaveStockEntryPg(b.pool, 1, 'u1', 'rnv_x', { entryMode: 'VEICULO_PROPRIO' });
-  const upB = b.log.find((l) => /SET stock_state = 'EM_ESTOQUE'/.test(l.sql));
-  assert.equal(upB.params[4], 0);
+  // D-82 (H2): a compra e obrigatoria na entrada nova; o ramo neutro da H1 (ausente = 0) foi encerrado
+  await assert.rejects(() => submitRenaveStockEntryPg(b.pool, 1, 'u1', 'rnv_x', { entryMode: 'VEICULO_PROPRIO' }), (e) => e.statusCode === 422);
+  assert.ok(!b.log.some((l) => /SET stock_state = 'EM_ESTOQUE'/.test(l.sql)), 'nada gravado na recusa');
   const c = mkPool({ stock_state: 'EM_ESTOQUE', crv_number: 'C', crv_security_code: 'S' });
   await submitRenaveSaleExitPg(c.pool, 1, 'u1', 'rnv_x', sale({ saleValueCents: 16_800_000 }));
   assert.equal(c.log.find((l) => /SET stock_state = 'VENDIDO_AGUARDANDO_CRV'/.test(l.sql)).params[3], 16_800_000);
@@ -73,8 +73,8 @@ test('H1 servidor (memoria): mesmas recusas no servico local', () => {
   assert.throws(() => svc.submitEntry(T, 'u1', v.id, entry({ purchaseValueCents: '1000' })), (e) => e.statusCode === 422);
   assert.throws(() => svc.submitEntry(T, 'u1', v.id, entry({ purchaseValueCents: 0 })), (e) => e.statusCode === 422);
   assert.equal(svc.getVehicles(T)[0].stockState, 'APTIDAO_CONSULTADA', 'nada gravado na recusa');
-  svc.submitEntry(T, 'u1', v.id, { entryMode: 'VEICULO_PROPRIO' });
-  assert.equal(svc.getVehicles(T)[0].purchaseValueCents, 0, 'sem dado = 0');
+  assert.throws(() => svc.submitEntry(T, 'u1', v.id, { entryMode: 'VEICULO_PROPRIO' }), (e) => e.statusCode === 422, 'D-82: compra ausente = 422');
+  svc.submitEntry(T, 'u1', v.id, entry());
   for (const bad of BAD_SALE) assert.throws(() => svc.submitSaleExit(T, 'u1', v.id, sale({ saleValueCents: bad })), (e) => e.statusCode === 422);
   assert.equal(svc.getVehicles(T)[0].stockState, 'EM_ESTOQUE', 'venda recusada nao muda o estado');
   assert.throws(() => svc.upsertUfFees(T, fees({ detranTransferFeeCents: -1 })), (e) => e.statusCode === 422);
@@ -95,7 +95,8 @@ test('H1 servidor (HTTP, memoria): texto no lugar de numero => 422; "30.000.000,
     assert.equal((await api('POST', base, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 0 })).status, 422);
     assert.equal((await api('POST', base, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 85.5 })).status, 422);
     assert.equal((await api('POST', base, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000, prepCostCents: -1 })).status, 422);
-    assert.equal((await api('POST', base, t, { entryMode: 'VEICULO_PROPRIO' })).status, 200, 'compra em branco = sem dado');
+    assert.equal((await api('POST', base, t, { entryMode: 'VEICULO_PROPRIO' })).status, 422, 'D-82: compra em branco = 422');
+    assert.equal((await api('POST', base, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000 })).status, 200);
     const buyer = await newBuyer(api, t);
     const sellPath = `/api/v1/renave-dealer/vehicles/${veh.id}/sale-exit`;
     const body = (extra) => ({ buyerPersonId: buyer.id, nfeExitNumber: '9', nfeExitKey: nfeKey(5399), ...extra });

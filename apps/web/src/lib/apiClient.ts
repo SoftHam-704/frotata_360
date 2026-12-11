@@ -1561,11 +1561,33 @@ export interface RenaveBookEntryApi {
   operatorUserId: string;
 }
 
+/**
+ * D-86 (H2): toda gravacao da garagem leva o marcador do contrato no corpo. Sem ele, ou sem o cabecalho de versao, o servidor
+ * recusa com 409 APP_DESATUALIZADO (aba antiga). Sobe a cada bloco que muda o contrato (2 = bloco A).
+ */
+export const GARAGE_CONTRACT_VERSION = 2;
+
+function withGarageContract(init?: RequestInit): RequestInit | undefined {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  if (method === 'GET' || method === 'HEAD') return init;
+  let parsed: Record<string, unknown> = {};
+  if (typeof init?.body === 'string' && init.body.trim() !== '') {
+    try {
+      const raw: unknown = JSON.parse(init.body);
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) parsed = raw as Record<string, unknown>;
+    } catch {
+      return init;
+    }
+  }
+  return { ...init, body: JSON.stringify({ ...parsed, contratoGaragem: GARAGE_CONTRACT_VERSION }) };
+}
+
 async function renaveDealerRequest<T>(
   authToken: string,
   path: string,
-  init?: RequestInit,
+  rawInit?: RequestInit,
 ): Promise<T> {
+  const init = withGarageContract(rawInit);
   const res = await apiFetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers: {
@@ -1585,8 +1607,26 @@ export function fetchRenaveDealerOverviewApi(authToken: string) {
   return renaveDealerRequest<RenaveDealerOverviewApi>(authToken, '/api/v1/renave-dealer/overview');
 }
 
+/** Lista de pessoas: o CPF de pessoa fisica vem mascarado para todos os papeis (D-70r). */
 export function fetchRenaveDealerPeopleApi(authToken: string) {
   return renaveDealerRequest<RenaveDealerPersonApi[]>(authToken, '/api/v1/renave-dealer/people');
+}
+
+/** Ficha da pessoa: CPF inteiro so para gerente e dono; o balcao recebe mascarado. */
+export function fetchRenaveDealerPersonApi(authToken: string, personId: string) {
+  return renaveDealerRequest<RenaveDealerPersonApi>(authToken, `/api/v1/renave-dealer/people/${encodeURIComponent(personId)}`);
+}
+
+/** Exportacao de pessoas pelo servidor (so o dono): devolve o CSV pronto, com o documento mascarado. */
+export async function downloadRenaveDealerPeopleCsvApi(authToken: string): Promise<Blob> {
+  const res = await apiFetch(`${API_BASE_URL}/api/v1/renave-dealer/people/export`, {
+    headers: { Authorization: `Bearer ${authToken}` },
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error || `Erro ao exportar pessoas (${res.status})`);
+  }
+  return res.blob();
 }
 
 // ---------------------------------------------------------------------------
@@ -1806,8 +1846,6 @@ export function createRenaveStockVehicleApi(
     crvType?: 'DIGITAL' | 'PAPEL';
     crvSecurityCode?: string | null;
     uf?: string;
-    purchaseValueCents?: number;
-    prepCostCents?: number;
   },
 ) {
   return renaveDealerRequest<RenaveStockVehicleApi>(authToken, '/api/v1/renave-dealer/vehicles', {
@@ -1834,8 +1872,8 @@ export function submitRenaveEntryApi(
   payload: {
     entryMode: 'USADO_TERCEIRO' | 'VEICULO_PROPRIO';
     sellerPersonId?: string | null;
-    /** Omitido = sem dado (campo em branco na tela); 0 explicito e recusado pelo servidor. */
-    purchaseValueCents?: number;
+    /** Obrigatorio e maior que zero (D-82): arts. 15, V e 16, IV. */
+    purchaseValueCents: number;
     prepCostCents?: number;
     nfeEntryNumber?: string | null;
     nfeEntryKey?: string | null;
@@ -1860,6 +1898,8 @@ export function submitRenaveSaleExitApi(
     crvNumber?: string | null;
     crvSecurityCode?: string | null;
     idempotencyKey?: string;
+    /** Venda abaixo do custo (ou com custo desconhecido): so gerente ou dono, com motivo de 10 a 500 caracteres, sem documento. */
+    belowCostReason?: string;
   },
 ) {
   return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; operation: RenaveOperationApi }>(

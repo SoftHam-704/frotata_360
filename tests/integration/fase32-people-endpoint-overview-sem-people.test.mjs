@@ -7,6 +7,7 @@ import { FrotasStore } from '../../apps/api/src/infra/store.ts';
 import { createFrotasServer } from '../../apps/api/src/server.ts';
 import { signAuthToken } from '../../apps/api/src/infra/security.ts';
 import { listDealerPeoplePg, createInMemoryRenaveDealerService } from '../../apps/api/src/infra/renave-dealer-pg.ts';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 async function boot() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'frotas-a22-'));

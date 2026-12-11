@@ -3,9 +3,12 @@ import { MapPin, RefreshCw, Users } from 'lucide-react';
 import { UF_LIST } from '../../data/crudSeedData';
 import { normalizeCnpjAlfanumerico } from '../../../../../packages/shared-domain/src/value-objects/br-validators.ts';
 import { maskGarageCnpj } from '../garage/format';
+import { canGarage } from '../garage/garageRoles';
 import {
+  downloadRenaveDealerPeopleCsvApi,
   fetchRenaveDealerOverviewApi,
   fetchRenaveDealerPeopleApi,
+  fetchRenaveDealerPersonApi,
   upsertRenaveDealerPersonApi,
   type RenaveDealerPersonApi,
 } from '../../lib/apiClient';
@@ -27,6 +30,8 @@ import { StatusPill } from '../crud/StatusPill';
 
 interface GaragePeopleCrudProps {
   authToken: string;
+  /** Papel do login: a lista vem com o CPF mascarado para todos; o numero inteiro so na ficha, para gerente e dono. */
+  userRole?: string;
 }
 
 interface PersonDraft {
@@ -57,11 +62,18 @@ function formatDoc(type: 'PF' | 'PJ', raw: string): string {
 }
 
 /** Documento enviado ao servidor: CPF so digitos; CNPJ normalizado (maiusculas, sem pontuacao), sem apagar as letras. */
+/** Documento para a lista: o servidor manda o CPF mascarado ("***.***.789-01"), que nao passa pela mascara de digitacao. */
+function displayDoc(type: 'PF' | 'PJ', raw: string): string {
+  return raw.includes('*') ? raw : formatDoc(type, raw);
+}
+
 function documentForApi(type: 'PF' | 'PJ', formatted: string): string {
   return type === 'PJ' ? normalizeCnpjAlfanumerico(formatted) : formatted.replace(/[^0-9]/g, '');
 }
 
-export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
+export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps) {
+  const canSeeFullCpf = canGarage(userRole, 'verCpfInteiro');
+  const canExport = canGarage(userRole, 'exportarPessoas');
   const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
   const [pilotUf, setPilotUf] = useState('');
   const [loading, setLoading] = useState(true);
@@ -116,7 +128,21 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
     setActiveTab('form');
   };
 
-  const handleEditRow = (row: RenaveDealerPersonApi) => {
+  const handleEditRow = async (listed: RenaveDealerPersonApi) => {
+    let row = listed;
+    if (row.personType === 'PF') {
+      // a lista traz o CPF mascarado: so a ficha (gerente e dono) devolve o numero inteiro
+      if (!canSeeFullCpf) {
+        showToast('warning', 'Para alterar o cadastro de uma pessoa física, peça ao gerente da loja.');
+        return;
+      }
+      try {
+        row = await fetchRenaveDealerPersonApi(authToken, listed.id);
+      } catch (err) {
+        showToast('critical', err instanceof Error ? err.message : 'Falha ao abrir a ficha.');
+        return;
+      }
+    }
     setEditingId(row.id);
     setDraft({
       personType: row.personType,
@@ -166,7 +192,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
         saved.avisos?.length ? 'warning' : 'regular',
         saved.avisos?.length
           ? `${saved.fullName} salvo. ${saved.avisos.join(' ')}`
-          : `${saved.fullName} (${formatDoc(saved.personType, saved.document)}) salvo com sucesso.`,
+          : `${saved.fullName} (${displayDoc(saved.personType, saved.document)}) salvo com sucesso.`,
       );
       if (mode === 'save-and-new') {
         setEditingId(null);
@@ -215,10 +241,10 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
         width: 165,
         minWidth: 140,
         sortValue: (r) => r.document,
-        exportValue: (r) => formatDoc(r.personType, r.document),
+        exportValue: (r) => displayDoc(r.personType, r.document),
         render: (r) => (
           <span className="font-data text-xs text-[var(--text-secondary)]">
-            {formatDoc(r.personType, r.document)}
+            {displayDoc(r.personType, r.document)}
           </span>
         ),
       },
@@ -295,7 +321,7 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
       editingTitle={editingId ? `Editar ${draft.fullName}` : 'Novo Cliente / Parceiro'}
       editingSubtitle="Cadastro único reutilizado em compras, vendas, trocas e vinculação de NF-e"
       onCreateNew={handleCreateNew}
-      onEditRow={handleEditRow}
+      onEditRow={(row) => void handleEditRow(row)}
       saving={saving}
       onCancelForm={() => {
         setEditingId(null);
@@ -303,6 +329,25 @@ export function GaragePeopleCrud({ authToken }: GaragePeopleCrudProps) {
       }}
       onSaveForm={(mode) => void handleSaveForm(mode)}
       exportFileName="clientes-parceiros-garagem"
+      hideExportCsv={!canExport}
+      onExportCsv={() =>
+        void (async () => {
+          try {
+            // exportacao pelo servidor (so o dono): o navegador nao monta mais o CSV de pessoas
+            const blob = await downloadRenaveDealerPeopleCsvApi(authToken);
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'clientes-parceiros-garagem.csv';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+          } catch (err) {
+            showToast('critical', err instanceof Error ? err.message : 'Erro ao exportar.');
+          }
+        })()
+      }
       toast={toast}
       onDismissToast={() => setToast(null)}
       extraHeaderActions={

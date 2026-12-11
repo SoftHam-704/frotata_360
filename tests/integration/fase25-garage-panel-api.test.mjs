@@ -8,6 +8,7 @@ import { createFrotasServer } from '../../apps/api/src/server.ts';
 import { signAuthToken } from '../../apps/api/src/infra/security.ts';
 import { computeNfeCheckDigit, mapVehicleRow } from '../../apps/api/src/infra/renave-dealer-pg.ts';
 import { buildPanelPayload, mapPanelVehicleRow } from '../../apps/api/src/infra/renave-dealer-panel.ts';
+import { garageFetch as fetch } from './_garage-contract.mjs'; // H2: emula o cliente atual (cabecalho de versao + contratoGaragem)
 
 function nfeKey(seq) {
   const base43 = `2626125536036000019655001${String(seq).padStart(9, '0')}112345678`;
@@ -67,7 +68,7 @@ async function toYard(api, token, vehicleId, { purchase, prep = 0, entryAt, list
 async function sell(api, token, vehicleId, buyerId, { value, soldAt }) {
   seqVeh += 1;
   const r = await api('POST', `/api/v1/renave-dealer/vehicles/${vehicleId}/sale-exit`, token, {
-    buyerPersonId: buyerId, saleValueCents: value, nfeExitNumber: String(seqVeh), nfeExitKey: nfeKey(900000 + seqVeh), soldAt,
+    buyerPersonId: buyerId, saleValueCents: value, nfeExitNumber: String(seqVeh), nfeExitKey: nfeKey(900000 + seqVeh), soldAt, belowCostReason: 'Venda de teste abaixo do custo, autorizada pela gerencia',
   });
   assert.equal(r.status, 200);
   return r.body;

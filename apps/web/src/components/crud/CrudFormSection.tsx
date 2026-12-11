@@ -23,11 +23,8 @@ export function maskCpf(raw: string): string {
   return `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}`;
 }
 
-export function maskCpfPrivacy(cpf: string): string {
-  const digits = cpf.replace(/\D/g, '');
-  if (digits.length < 11) return cpf;
-  return `***.***.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
-}
+// H2 (D-70r): a mascara mora no shared-domain; o servidor e a tela usam a mesma funcao
+export { maskCpfPrivacy } from '../../../../../packages/shared-domain/src/personal-data.ts';
 
 export function maskCnpj(raw: string): string {
   const d = raw.replace(/\D/g, '').slice(0, 14);
