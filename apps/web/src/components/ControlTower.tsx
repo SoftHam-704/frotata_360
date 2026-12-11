@@ -27,7 +27,7 @@ import type {
 import { CockpitArcGauge, OrganDonutChart, OrganSlice } from './dashboard/DashboardVisuals';
 import { TacticalDossierPanel } from './dashboard/TacticalDossierPanel';
 import { Button, MercosulPlate } from './ui/Primitives';
-import { PetrolAtmosphere, ReticleMark } from './ui/PetrolAtmosphere';
+import { ControlTowerRadar, PetrolAtmosphere, ReticleMark } from './ui/PetrolAtmosphere';
 import { formatCents } from './garage/format';
 import { TowerEconomyChart } from './tower/TowerEconomyChart';
 import { SemDadoCaption, TowerEmptyState, TowerInfoPopover } from './tower/TowerPrimitives';
@@ -118,6 +118,8 @@ interface Toast {
   detail: string;
   openId?: string;
 }
+
+const QUEUE_PAGE_SIZE = 12;
 
 export function ControlTower({
   company,
@@ -224,6 +226,9 @@ export function ControlTower({
     [scopedInfractions, elapsedSeconds],
   );
 
+  // Fila longa (frota grande ou dados de demonstração): mostra em blocos, sem esconder quantos faltam
+  const [queueVisible, setQueueVisible] = useState(QUEUE_PAGE_SIZE);
+
   const filteredQueue = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return scopedInfractions
@@ -265,6 +270,11 @@ export function ControlTower({
         return (la.remainingSeconds ?? 0) - (lb.remainingSeconds ?? 0);
       });
   }, [scopedInfractions, queueFilter, urgencyBucket, searchQuery, queueSort, elapsedSeconds]);
+
+  // Troca de filtro, busca ou ordem volta ao primeiro bloco da fila
+  useEffect(() => {
+    setQueueVisible(QUEUE_PAGE_SIZE);
+  }, [queueFilter, urgencyBucket, searchQuery, queueSort]);
 
   // Keep selected dossier synchronized with visible queue
   useEffect(() => {
@@ -737,6 +747,7 @@ export function ControlTower({
             >
               <div className="absolute inset-0 softham-dot-matrix opacity-55 pointer-events-none" />
               <PetrolAtmosphere variant="hero" className="absolute inset-y-0 right-0 w-full opacity-80" />
+              <ControlTowerRadar className="absolute inset-0 w-full h-full" />
               <ReticleMark className="absolute top-4 right-12 hidden sm:block" />
               <div
                 aria-hidden="true"
@@ -1278,7 +1289,7 @@ export function ControlTower({
               <div className="grid grid-cols-1 lg:grid-cols-12">
                 {/* LEFT MASTER LIST */}
                 <div className="lg:col-span-7 2xl:col-span-8 min-w-0 divide-y divide-[var(--border-subtle)] lg:border-r lg:border-[var(--border-subtle)]">
-                  {filteredQueue.map((item) => {
+                  {filteredQueue.slice(0, queueVisible).map((item) => {
                     const live = liveDeadline(item, elapsedSeconds);
                     const isResolved = item.status === 'driver_confirmed';
                     const remaining = live.remainingSeconds;
@@ -1463,6 +1474,20 @@ export function ControlTower({
                       </div>
                     );
                   })}
+                  {filteredQueue.length > queueVisible && (
+                    <div className="p-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Mostrando {queueVisible} de {filteredQueue.length} autos
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setQueueVisible((n) => n + QUEUE_PAGE_SIZE)}
+                      >
+                        Mostrar mais {Math.min(QUEUE_PAGE_SIZE, filteredQueue.length - queueVisible)}
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 {/* RIGHT LIVE TACTICAL DOSSIER */}
