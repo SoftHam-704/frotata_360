@@ -77,3 +77,22 @@ R-95 passa a cobrir todos os caminhos de envio da A8.
 ## 5. Gate
 
 Reaprovar D-44, D-45 e D-52 revisadas e aprovar D-54 a D-60. Depois disso, o revisor não precisa auditar de novo o plano inteiro: confere só este adendo contra os seus achados (rodada curta).
+
+## 6. Conferência curta do revisor (2026-12-11): APTO COM AJUSTES
+
+Nenhum achado volta a ser crítico. Os ajustes abaixo passam a fazer parte das fases e decisões indicadas. **TE e T10 só rodam com os ajustes 1 a 4 feitos.**
+
+| # | Ajuste | Onde entra |
+|---|---|---|
+| 1 | O portão de envio (D-58) é o **primeiro passo de TE**, antes de qualquer seed, com teste provando que a empresa de demonstração não envia nada pelos 4 caminhos de hoje: `dispatch-link`, `dispatch-batch`, `alerts/sweep`, `whatsapp/send-test` | TE, D-58 |
+| 2 | O T10 não tem limpeza pela aplicação (`audit_events` é WORM com FK sem ON DELETE; `fiscal_documents`, `fiscal_document_xml` e `renave_stock_price_history` sem DELETE para `frotas_app`). Por isso: (a) o script aborta se a empresa-alvo não tiver `modo_demonstracao = true` lido no banco e confere o CNPJ esperado antes de gravar; (b) fica escrito que só uma purga por owner limpa esses dados, como decisão própria se um dia for preciso; (c) o seed roda primeiro num banco descartável | T10, TE |
+| 3 | Seed com Pgpool e RLS: lotes em transação curta, `set_config(..., true)`, sem savepoint (ou com `rollbackToSavepointInTenant`), toda consulta com `/*NO LOAD BALANCE*/`, pool de 1 a 2 conexões, teto de linhas por lote, fora do horário de uso | T10 |
+| 4 | Documentos fictícios: a empresa de demonstração usa um **CNPJ controlado pela SoftHam** (filial ou raiz própria), porque `frotas.empresa.cnpj` é único global; CPF, placa, RENAVAM e chassi aparecem **mascarados** na empresa em modo demonstração (M2 estendida); a lista de documentos usados fica no ledger | TE, T10, T2 |
+| 5 | O formulário de multa **não** valida o prazo hoje: `createEmptyFineDraft` vem preenchido (`nicDeadline '2026-12-18'`, `sneEligible true`, `originalValue '195.23'`, `ctbCode 'Art. 218, II'`, data fixa) e há fallback `'745-50'` (`FinesCrud.tsx` L91-99, L325, L341). Rascunho vazio, sem fallback; `daysUntil(null) = 365` corrigido nominalmente | T2 (lista A5), D-44 |
+| 6 | A migration 014 marca também `sne_eligible` de legado como desconhecido (nulo ou origem `LEGADO_PADRAO`), para o filtro do D-52(a) não aceitar o TRUE fixo antigo | T2, D-54 |
+| 7 | Webhook e-Frotas até a fase SERPRO: responde **501** e não grava nada. `tnt_softham_demo` (legado em memória) e a nova empresa de demonstração são coisas distintas | D-57 |
+| 8 | A "economia acumulada" do T10 é gerada pelo fluxo do D-52(a) em modo simulado, nunca inserida direto; telas e relatórios forenses da empresa de demonstração levam o selo "demonstração" | T10, D-52 |
+| 9 | `modo_demonstracao` só é alterável pelo owner (porteiro), nunca pelo ADMIN da empresa; banner permanente quando ligado; `OUTBOUND_ENABLED` com padrão explícito em produção, documentado | D-58, TE |
+| 10 | Tabela do ledger §6 com o status das três decisões revisadas | ledger |
+
+Cobertura que faltava: **M7** (limpeza) fica resolvida pelo ajuste 2; **B2** (`PERIOD_CONFIG.factor` 0,36/3,45) entra em **T2**, junto com o período real (D-47).

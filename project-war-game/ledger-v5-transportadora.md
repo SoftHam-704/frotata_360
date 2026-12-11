@@ -67,6 +67,9 @@ Ver `war-games/war-game-v5-addendum-01-auditoria-e-demonstracao.md`. Decisões r
 
 | ID | Decisão | Status |
 |---|---|---|
+| D-44 (revisada) | Prazo informado ou calculado da notificação, com origem; senão "prazo desconhecido" | pendente de reaprovação |
+| D-45 (revisada) | Sem pontos; por motorista, nº de multas e custo | pendente de reaprovação |
+| D-52 (revisada) | NIC evitada só com aceite do condutor no prazo; SNE só elegível e paga até o vencimento | pendente de reaprovação |
 | D-54 | Origem de prazos e CRLV (migration 014) e legado marcado | **aprovada** — direção, 2026-12-11 ("aprovo D-54 e D-55") |
 | D-55 | Economias antigas recalculadas e marcadas "não auditada" | **aprovada** — direção, 2026-12-11 ("aprovo D-54 e D-55") |
 | D-56 | Campo "admite indicação" por multa | pendente |
@@ -74,3 +77,5 @@ Ver `war-games/war-game-v5-addendum-01-auditoria-e-demonstracao.md`. Decisões r
 | D-58 | Portão único de envio externo + modo demonstração | pendente |
 | D-59 | Empresa de teste/demonstração híbrida | pendente |
 | D-60 | Trocar a chave do cofre de produção; Toxicológico sai | pendente |
+
+Conferência curta do revisor (2026-12-11): **APTO COM AJUSTES**, 10 ajustes integrados no adendo §6. TE e T10 só rodam com os ajustes 1 a 4.
