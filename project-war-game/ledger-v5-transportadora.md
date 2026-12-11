@@ -103,3 +103,15 @@ D-59 revista pela direção (2026-12-11): **o CNPJ da SoftHam não será usado n
 | D-62 | Empresa de demonstração com CNPJ fictício de dígito válido, conferido na base pública da Receita como inexistente antes de gravar; CNPJ mascarado na tela em modo demonstração; razão social claramente fictícia; número registrado neste ledger | **aprovada** — direção, 2026-12-11 ("aprovo D-62") |
 
 **CNPJ da empresa de demonstração (D-62):** `85.658.152/0001-39`, gerado com dígito válido em 2026-12-11 e conferido como **não encontrado** em duas bases públicas (BrasilAPI e minhareceita.org) e ausente no porteiro e em `frotas.empresa`. Nos sorteios, 3 de 4 números válidos eram de empresas reais, o que confirma o risco do ajuste 4. Razão social a usar: "Transportadora Demonstração Ltda". Reconferir antes de gravar na fase TE (a base pública pode mudar).
+
+## 10. T5 — reauditoria, D-63 e publicação 1.1.0 (2026-12-11)
+
+- Reauditoria do `revisor`: APTO COM RESSALVAS (I1–I6, C1–C4). Todos corrigidos em `5e25097` (468/468, tsc 0/0). Consultas novas conferidas no banco real (empresa 135, `frotas_app`, só leitura).
+
+| ID | Decisão | Status |
+|---|---|---|
+| D-63 | Economia SNE só nasce AUDITADA quando o prazo SNE veio da notificação (`sne_deadline_source = NOTIFICACAO`) e a elegibilidade não foi só declarada pelo gestor; nos demais casos nasce NAO_AUDITADA com motivo | **APROVADA** pela direção em 2026-12-11 — implementar no próximo lote |
+
+- Migration 015 aplicada no `renave` com "pode aplicar" da direção (2026-12-11 ~17:11 UTC), imediatamente antes da troca do código. Conferido como `frotas_app`: UPDATE=false, DELETE=false, INSERT/SELECT=true, default `NAO_AUDITADA`, FORCE RLS ativo. Pendentes: 0.
+- Publicação 1.1.0 (build `5e25097`) com "pode publicar" da direção: pacote 17,8 MB (sha256 `1173d489…`, igual nos dois lados), backup `frota360.bak-20261211-1711-pre110`, só `frota360` reiniciado (online, 0 instáveis, Node 22.19, log de erro vazio). Domínio: `/health` ok, `/version.json` 1.1.0/5e25097, `/api/v1/version` 200, manifest/sw/ícones 200.
+- Voltar atrás: restaurar a pasta do backup e `pm2 restart frota360`. A 015 é compatível com o código antigo (exclusão de multa com economia passa a dar erro em vez de apagar).
