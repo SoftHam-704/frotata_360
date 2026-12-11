@@ -152,10 +152,18 @@ O domínio responde **502** hoje, o que é esperado enquanto nada escuta na port
 
 ## Para depois de estar no ar
 
-- O `/health` é público e mostra o nome do banco e do papel: vale reduzir.
-- A API responde `Access-Control-Allow-Origin: *`: restringir ao próprio domínio.
+- ~~O `/health` é público e mostra o nome do banco e do papel~~ — feito em 11/12: pelo domínio ele mostra só `status`, `service` e a hora; o detalhe do passo 8 continua em `curl http://127.0.0.1:8110/health`, de dentro do servidor.
+- ~~A API responde `Access-Control-Allow-Origin: *`~~ — feito em 11/12: CORS só para a origem do `APP_PUBLIC_URL` (mais `CORS_ALLOWED_ORIGINS`, se precisar).
 
 ## O que foi e o que não foi testado
 
 Testado em 11/12, em pasta temporária e **modo local**: o pacote, a partida pelo `start.mjs` simulando o PM2, `/health` e a tela.
 **Não testado:** a instalação com `pnpm` do passo 5 (as dependências foram copiadas da estação), o Node 22.11, o modo Postgres e qualquer coisa no servidor.
+
+## Publicado em 11/12/2026
+
+- No ar em https://frotas360.softham.com.br, PM2 `frota360`, pasta `/home/jelastic/ROOT/frota360`.
+- Node do servidor: 22.11, com `--experimental-strip-types` (já no arquivo do PM2). Não precisou de outro Node.
+- Dependências: copiadas da estação (`pg`, `fast-xml-parser` e o que eles usam); o servidor não tem `pnpm`.
+- No `.env` do servidor foram corrigidos `ALERT_SCHEDULER_ENABLED` (tinha `;` e ligaria os alertas) e `ACBR_AMBIENTE` (`homologacao`). Cópia anterior em `.env.bak-20261211`.
+- **Pendente:** o porteiro usa `webadmin`; trocar por um usuário só de leitura. Trocar as chaves de IA copiadas da estação.

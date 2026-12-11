@@ -128,11 +128,14 @@ test('Fase 4 — IRIS Fase A (Conhecimento/Fronteira) + Rankings API + Portal We
 
   await t.test('T5 (Rankings & CORS): GET /api/v1/reports/rankings retorna rankings e header CORS', async () => {
     const token = await loginDemo(baseUrl);
+    // CORS restrito (11/12/2026): a origem conhecida recebe o proprio valor de volta; nada de '*'
     const res = await fetch(`${baseUrl}/api/v1/reports/rankings`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, Origin: 'http://localhost:5173' },
     });
     assert.equal(res.status, 200);
-    assert.equal(res.headers.get('access-control-allow-origin'), '*');
+    assert.equal(res.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    const alheio = await fetch(`${baseUrl}/api/v1/reports/rankings`, { headers: { Authorization: `Bearer ${token}`, Origin: 'https://site-alheio.example' } });
+    assert.equal(alheio.headers.get('access-control-allow-origin'), null);
     const data = await res.json();
     assert.ok(data.financialSummary);
     assert.ok(Array.isArray(data.rankings.byDriver));

@@ -205,7 +205,6 @@ function sendJson(res: ServerResponse, statusCode: number, body: unknown): void 
   const payload = JSON.stringify(body);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
     'Cache-Control': 'no-store',
@@ -317,6 +316,34 @@ function serveStaticFile(urlPath: string, res: ServerResponse): boolean {
   return true;
 }
 
+/**
+ * CORS so para origens conhecidas (antes: '*' em toda resposta). O site e a API ficam no mesmo dominio, entao o
+ * navegador nem precisa de CORS em producao; webhooks sao servidor-a-servidor e nao dependem disto.
+ * Permitidas: a origem do APP_PUBLIC_URL, a lista CORS_ALLOWED_ORIGINS (virgulas) e, fora de producao, localhost.
+ */
+export function resolveAllowedOrigin(origin: string | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!origin) return null;
+  const allowed = new Set<string>();
+  for (const raw of [env.APP_PUBLIC_URL, ...(env.CORS_ALLOWED_ORIGINS ?? '').split(',')]) {
+    const v = raw?.trim();
+    if (!v) continue;
+    try {
+      allowed.add(new URL(v).origin);
+    } catch {
+      // valor invalido na configuracao: ignorado
+    }
+  }
+  if (allowed.has(origin)) return origin;
+  if (env.NODE_ENV !== 'production' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(origin)) return origin;
+  return null;
+}
+
+/** Detalhe do /health (banco, papel, modo) so para quem consulta de dentro do proprio servidor, sem passar pelo proxy. */
+export function isLocalHealthRequest(remoteAddress: string | undefined, forwardedFor: string | string[] | undefined): boolean {
+  if (forwardedFor !== undefined && String(forwardedFor).trim() !== '') return false;
+  return remoteAddress === '127.0.0.1' || remoteAddress === '::1' || remoteAddress === '::ffff:127.0.0.1';
+}
+
 export interface FrotasServerOptions {
   authPools?: {
     masterPool: PgPoolLike;
@@ -335,18 +362,28 @@ export function createFrotasServer(
       const parsedUrl = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const pathname = parsedUrl.pathname;
 
+      const allowedOrigin = resolveAllowedOrigin(typeof req.headers.origin === 'string' ? req.headers.origin : undefined);
+      res.setHeader('Vary', 'Origin');
+      if (allowedOrigin) res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
+
       if (method === 'OPTIONS') {
-        res.writeHead(204, {
-          'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Efrotas-Signature',
-        });
+        res.writeHead(204, allowedOrigin
+          ? {
+              'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+              'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Efrotas-Signature',
+            }
+          : {});
         res.end();
         return;
       }
 
       if (method === 'GET' && pathname === '/health') {
         const audit = store.verifyAuditChain('tnt_softham_demo');
+        if (!isLocalHealthRequest(req.socket.remoteAddress, req.headers['x-forwarded-for'])) {
+          // Publico: so o necessario para saber se esta no ar (sem banco, papel ou modo de armazenamento)
+          sendJson(res, 200, { status: 'ok', service: 'softham-frotas-360-api', timestampIso: new Date().toISOString() });
+          return;
+        }
         sendJson(res, 200, {
           status: 'ok',
           service: 'softham-frotas-360-api',
