@@ -87,3 +87,13 @@ Ver `specs/TF-fontes-juridicas.md` (Planalto e gov.br). Resumo: NIC = 2× a mult
 ## 8. Migration 014 aplicada (2026-12-11)
 
 Aplicada no `renave` com o "pode aplicar" da direção. Verificado com `frotas_app`: empresa 135 com 1 prazo de indicação e 4 prazos SNE `LEGADO_PADRAO`, `sne_eligible` legado nulo (valor antigo em `sne_eligible_legacy`), 1 economia `NAO_AUDITADA`; FORCE nas 3 tabelas; outra empresa vê 0 multas. Pendentes: 0. Código que depende da 014 (commit `351c377`) ainda não publicado (vai no T5).
+
+## 9. T5 — auditoria do revisor (2026-12-11): NÃO APTO como está
+
+Achados altos A1 (condutor pela atribuição de hoje, não da data da infração), A2 (simulador SERPRO grava WORM em produção), A3 (janela 014 + código antigo), A4 (backfill marcou como INFORMADO valores da tela antiga), A5 (aba antiga contra API nova); médios M1–M7; baixos B1–B8. Contagens de leitura em produção (todas as empresas, credencial administrativa): A2 = 0 multas simuladas e 0 registros de inbox; A3 = 0 economias, 0 multas, 0 veículos gravados após a 014 (aplicada 2026-12-11 13:25 UTC); 0 `sne_eligible` TRUE sem origem; A4 = 0 prazos à meia-noite UTC marcados INFORMADO, 0 CRLV em 2027-10-31/12-31, 0 CNH em 2028-06-30. Nenhum dado de produção a reclassificar; correções são de código.
+
+| ID | Decisão | Status |
+|---|---|---|
+| D-61 | Migration 015: `frotas_app` perde UPDATE e DELETE em `audited_savings` (só inclusão de fato); `audit_status` passa a ter padrão `NAO_AUDITADA` e só o código grava `AUDITADA` explicitamente | **aprovada** — direção, 2026-12-11 ("aprovo D-61") |
+
+D-59 revista pela direção (2026-12-11): **o CNPJ da SoftHam não será usado na empresa de demonstração** ("não quero meu CNPJ na demonstração"). O ajuste 4 do adendo §6 (CNPJ controlado pela SoftHam) fica sem efeito; alternativa a decidir (D-62).
