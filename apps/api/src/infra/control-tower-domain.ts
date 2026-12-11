@@ -320,7 +320,9 @@ export function buildPeriodReport(input: PeriodReportInput) {
   );
 
   // 3. economia auditada (so AUDITADA; as antigas aparecem como nao auditadas, sem apagar)
-  const savingsInWindow = input.savings.filter((s) => inWindow(s.occurredAt));
+  // I5: economia de multa CANCELLED nunca soma (a linha continua gravada; so a leitura a exclui)
+  const cancelledIds = new Set(input.fines.filter((f) => f.status === 'CANCELLED').map((f) => f.id));
+  const savingsInWindow = input.savings.filter((s) => inWindow(s.occurredAt) && !cancelledIds.has(s.fineId));
   const audited = savingsInWindow.filter((s) => s.auditStatus === 'AUDITADA');
   const sneCents = audited.filter((s) => s.eventType === 'SNE_DEADLINE_RESCUED').reduce((a, s) => a + s.avoidedCents, 0);
   const nicCents = audited.filter((s) => s.eventType === 'NIC_AVOIDED_BY_NOMINATION').reduce((a, s) => a + s.avoidedCents, 0);

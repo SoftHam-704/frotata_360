@@ -31,8 +31,11 @@ test('Fase 50: versao vem do package.json da raiz (mesma no web) e o App nao tem
   const vite = read('apps/web/vite.config.ts');
   for (const k of ['__APP_VERSION__', '__BUILD_ID__', '__BUILD_TIME__']) assert.match(vite, new RegExp(k));
   assert.match(vite, /\.\.\/\.\.\/package\.json/, 'versao lida da raiz');
-  assert.match(vite, /git rev-parse --short HEAD/);
-  assert.match(vite, /sem-git/);
+  // T5 (C4): o id do build mora em build-id.ts (hash + "-dirty"; sem git = timestamp), testado no fase52
+  const buildId = read('apps/web/build-id.ts');
+  assert.match(buildId, /git rev-parse --short HEAD/);
+  assert.match(buildId, /-dirty/);
+  assert.match(vite, /resolveBuildId/);
   assert.match(vite, /version\.json/);
   assert.match(vite, /closeBundle/);
   const dts = read('apps/web/src/vite-env.d.ts');

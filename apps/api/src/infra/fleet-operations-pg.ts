@@ -220,6 +220,10 @@ export async function findDriverAtTimestampPg(
   });
 }
 
+/** I1: tolerancia entre a data de pagamento informada e o instante do servidor para a economia valer como AUDITADA. */
+const RETROACTIVE_PAYMENT_TOLERANCE_MS = 10 * 60 * 1000;
+const RETROACTIVE_REASON = 'DATA_DE_PAGAMENTO_RETROATIVA: data de pagamento informada pelo gestor, anterior ao registro no servidor em mais de 10 minutos';
+
 export async function settleFinePg(
   pool: PgPoolLike,
   empresaId: number,
@@ -239,6 +243,8 @@ export async function settleFinePg(
   paidAtIso: string;
   sneSavingsReferenceCents: number;
   auditedRescuedCents: number;
+  /** I1: AUDITADA so quando o pagamento vale pelo instante do servidor; data retroativa informada = NAO_AUDITADA. */
+  savingAuditStatus: 'AUDITADA' | 'NAO_AUDITADA' | null;
 }> {
   if (input.mode !== 'PAID_SNE' && input.mode !== 'PAID_FULL') {
     throw new Error('Modo de liquidacao invalido (use PAID_SNE ou PAID_FULL).');
@@ -248,7 +254,9 @@ export async function settleFinePg(
   // M6 (regra): sem paidAtIso o pagamento e "registrado agora" e vale o INSTANTE DO SERVIDOR (tambem para o credito do SNE).
   // paidAtIso informado pelo cliente so e aceito se for uma data valida, nao futura (> agora do servidor) e nao anterior
   // a data da infracao; o instante em que o servidor registrou fica no evento WORM (registeredAtIso).
+  // I1: data informada anterior ao servidor em mais de 10 min e "retroativa": a economia que ela gerar nasce NAO_AUDITADA.
   let paidAtIso = new Date(nowMs).toISOString();
+  let retroactiveByManager = false;
   if (input.paidAtIso !== undefined && input.paidAtIso !== null && input.paidAtIso !== '') {
     const informedMs = Date.parse(input.paidAtIso);
     if (!Number.isFinite(informedMs)) {
@@ -258,6 +266,7 @@ export async function settleFinePg(
       throw new Error('Data de pagamento invalida: nao pode ser futura.');
     }
     paidAtIso = new Date(informedMs).toISOString();
+    retroactiveByManager = informedMs < nowMs - RETROACTIVE_PAYMENT_TOLERANCE_MS;
   }
 
   return withTenantContext(pool, empresaId, async (client) => {
@@ -306,6 +315,7 @@ export async function settleFinePg(
     // D-52 (a): SNE so credita com sne_eligible = true, pagamento COM desconto (valor pago <= 60% da multa) ate o
     // vencimento de fonte. A regra e a funcao do dominio; elegibilidade desconhecida/legado e prazo sem origem nao creditam.
     let auditedRescuedCents = 0;
+    let savingAuditStatus: 'AUDITADA' | 'NAO_AUDITADA' | null = null;
     if (input.mode === 'PAID_SNE') {
       const credit = evaluateSneCredit({
         originalCents,
@@ -313,8 +323,26 @@ export async function settleFinePg(
         sneDeadline: toDeadline(fine.sne_deadline, fine.sne_deadline_source),
         paidWithDiscountAtMs: paidAmountCents <= sneAmountToPayCents(originalCents) ? Date.parse(paidAtIso) : null,
       });
-      if (credit.creditavel) {
+      if (credit.creditavel && retroactiveByManager) {
+        // I1: elegibilidade avaliada pela data informada, mas a economia nao entra nos totais auditados
+        savingAuditStatus = 'NAO_AUDITADA';
+        await client.query(
+          `INSERT INTO frotas.audited_savings (
+             id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at, audit_status, audit_status_reason
+           ) VALUES ($1, $2, $3, 'SNE_DEADLINE_RESCUED', $4, $5, 'NAO_AUDITADA', $6)
+           ON CONFLICT (empresa_id, fine_id, event_type) DO NOTHING`,
+          [
+            `sav_${crypto.randomUUID().slice(0, 12)}`,
+            empresaId,
+            fine.id,
+            credit.valorCents,
+            paidAtIso,
+            RETROACTIVE_REASON,
+          ],
+        );
+      } else if (credit.creditavel) {
         auditedRescuedCents = credit.valorCents;
+        savingAuditStatus = 'AUDITADA';
         await client.query(
           `INSERT INTO frotas.audited_savings (
              id, empresa_id, fine_id, event_type, avoided_cost_cents, occurred_at, audit_status
@@ -334,6 +362,7 @@ export async function settleFinePg(
     await client.query(
       `UPDATE frotas.traffic_fines
           SET status = $2,
+              driver_id_pending = FALSE,
               paid_amount_cents = $3,
               paid_at = $4,
               updated_at = NOW()
@@ -357,6 +386,8 @@ export async function settleFinePg(
         receiptRef: input.receiptRef?.trim() || null,
         paidAtIso,
         registeredAtIso: new Date(nowMs).toISOString(),
+        paidAtInformedByManager: input.paidAtIso !== undefined && input.paidAtIso !== null && input.paidAtIso !== '',
+        auditStatus: savingAuditStatus,
       },
     });
 
@@ -367,6 +398,7 @@ export async function settleFinePg(
       paidAtIso,
       sneSavingsReferenceCents,
       auditedRescuedCents,
+      savingAuditStatus,
     };
   });
 }

@@ -147,6 +147,7 @@ export class FineFlowBlockedError extends Error {
     | 'PRAZO_VENCIDO'
     | 'MULTA_COM_TRILHA'
     | 'NAO_ADMITE_INDICACAO'
+    | 'SEM_LINK_VALIDO'
     | 'MULTA_ENCERRADA';
   constructor(code: FineFlowBlockedError['code'], message: string) {
     super(message);
@@ -293,9 +294,12 @@ function queryTerms(client: PgClientLike) {
 }
 function querySavings(client: PgClientLike) {
   return client.query<SavingRow>(
-    `SELECT fine_id, event_type, avoided_cost_cents, occurred_at, audit_status
-       FROM frotas.audited_savings
-      ORDER BY occurred_at DESC`,
+    // I5: economia de auto CANCELADO sai da leitura (nao se altera nem apaga a linha: a trilha e so de inclusao)
+    `SELECT s.fine_id, s.event_type, s.avoided_cost_cents, s.occurred_at, s.audit_status
+       FROM frotas.audited_savings s
+       JOIN frotas.traffic_fines f ON f.id = s.fine_id
+      WHERE f.status <> 'CANCELLED'
+      ORDER BY s.occurred_at DESC`,
   );
 }
 
@@ -610,12 +614,15 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
     }
 
     // Economia: so o que esta AUDITADA entra nos totais; as antigas ficam "nao auditadas" (D-55), sem apagar
-    const savingsAudited = savingsRes.rows.filter((s) => s.audit_status === 'AUDITADA');
+    // I5 (defesa em profundidade, alem do SQL): multa CANCELLED nao soma economia
+    const cancelledFineIds = new Set(finesRes.rows.filter((f) => f.status === 'CANCELLED').map((f) => f.id));
+    const savingsRows = savingsRes.rows.filter((s) => !cancelledFineIds.has(s.fine_id));
+    const savingsAudited = savingsRows.filter((s) => s.audit_status === 'AUDITADA');
     const sumCents = (rows: SavingRow[], type: string) =>
       rows.filter((s) => s.event_type === type).reduce((acc, s) => acc + Number(s.avoided_cost_cents ?? 0), 0);
     const auditedSneCents = sumCents(savingsAudited, 'SNE_DEADLINE_RESCUED');
     const auditedNicCents = sumCents(savingsAudited, 'NIC_AVOIDED_BY_NOMINATION');
-    const notAuditedSavings = savingsRes.rows.filter((s) => s.audit_status !== 'AUDITADA');
+    const notAuditedSavings = savingsRows.filter((s) => s.audit_status !== 'AUDITADA');
     const savingByFineAudited = new Map<string, { sne: number; nic: number }>();
     for (const s of savingsAudited) {
       const e = savingByFineAudited.get(s.fine_id) ?? { sne: 0, nic: 0 };
@@ -733,7 +740,7 @@ export async function getControlTowerOverviewPg(pool: PgPoolLike, empresaId: num
         driverId: inf?.driverIdRecorded ?? null,
       };
     });
-    const savingFacts: SavingFact[] = savingsRes.rows.map((s) => ({
+    const savingFacts: SavingFact[] = savingsRows.map((s) => ({
       fineId: s.fine_id,
       eventType: s.event_type,
       avoidedCents: Number(s.avoided_cost_cents ?? 0),
@@ -1425,6 +1432,23 @@ export async function confirmDriverNominationPg(
       }
     }
 
+    // I4: so confirma com link PENDING valido (nao expirado) do condutor ATUAL da multa; termo de outro condutor ou ja
+    // recolhido nao serve, e nenhum termo ACCEPTED e criado do nada.
+    const pendingTerm = await client.query<{ id: string }>(
+      `SELECT id FROM frotas.driver_nomination_terms
+        WHERE fine_id = $1 AND driver_id = $2 AND decision = 'PENDING' AND expires_at > NOW()
+        ORDER BY created_at DESC LIMIT 1`,
+      [fineId, driver.id],
+    );
+    const term = pendingTerm.rows[0];
+    if (!term) {
+      throw new FineFlowBlockedError(
+        'SEM_LINK_VALIDO',
+        `Multa ${fine.ait_number}: nao ha link valido para o condutor atual; reenvie o link ao condutor antes de confirmar.`,
+      );
+    }
+    const cpfVerified = Boolean(input.cpfLast4);
+
     const nowIso = new Date().toISOString();
     const termHash = crypto
       .createHash('sha256')
@@ -1441,49 +1465,16 @@ export async function confirmDriverNominationPg(
       [fineId, driver.id],
     );
 
-    const existingTerm = await client.query<{ id: string }>(
-      `SELECT id FROM frotas.driver_nomination_terms
-        WHERE fine_id = $1 AND decision = 'PENDING'
-        ORDER BY created_at DESC LIMIT 1`,
-      [fineId],
+    await client.query(
+      `UPDATE frotas.driver_nomination_terms
+          SET decision = 'ACCEPTED',
+              cpf_last4_verified = $5,
+              signed_at_ntp = $2,
+              ip_address = $3,
+              term_hash_sha256 = $4
+        WHERE id = $1`,
+      [term.id, nowIso, input.ipAddress ?? '127.0.0.1', termHash, cpfVerified],
     );
-
-    if (existingTerm.rows[0]) {
-      await client.query(
-        `UPDATE frotas.driver_nomination_terms
-            SET decision = 'ACCEPTED',
-                cpf_last4_verified = TRUE,
-                signed_at_ntp = $2,
-                ip_address = $3,
-                term_hash_sha256 = $4
-          WHERE id = $1`,
-        [existingTerm.rows[0].id, nowIso, input.ipAddress ?? '127.0.0.1', termHash],
-      );
-    } else {
-      const termId = `trm_${crypto.randomUUID().slice(0, 12)}`;
-      const tokenHash = crypto
-        .createHash('sha256')
-        .update(`${fineId}:${driver.id}:${crypto.randomUUID()}`)
-        .digest('hex');
-      await client.query(
-        `INSERT INTO frotas.driver_nomination_terms (
-           id, empresa_id, fine_id, driver_id, token_hash_sha256, decision,
-           cpf_last4_verified, signed_at_ntp, ip_address, term_hash_sha256, expires_at
-         ) VALUES ($1, $2, $3, $4, $5, 'ACCEPTED', TRUE, $6, $7, $8, $9)
-         ON CONFLICT DO NOTHING`,
-        [
-          termId,
-          empresaId,
-          fineId,
-          driver.id,
-          tokenHash,
-          nowIso,
-          input.ipAddress ?? '127.0.0.1',
-          termHash,
-          nowIso, // termo ja decidido: nao ha link futuro a expirar
-        ],
-      );
-    }
 
     // D-52 (a): o clique do gestor registra a indicacao mas NAO credita economia. So o aceite do proprio condutor
     // (link com CPF) dentro do prazo de fonte credita (public-zero-app-pg.ts). A regra e a funcao do dominio.
@@ -1537,6 +1528,7 @@ export async function contestDriverNominationPg(
     await client.query(
       `UPDATE frotas.traffic_fines
           SET status = 'DRIVER_CONTESTED',
+              driver_id_pending = FALSE,
               updated_at = NOW()
         WHERE id = $1`,
       [fineId],
@@ -1832,7 +1824,8 @@ export async function updateFinePg(
 ) {
   const plate = normalizePlate(input.plate);
   const aitNumber = input.aitNumber.trim().toUpperCase();
-  // M2: status ausente = preserva o gravado (editar nao regride status); driver_id_pending NAO e derivado do status na edicao.
+  // M2: status ausente = preserva o gravado (editar nao regride status). I6: status gravado = driver_id_pending acompanha
+  // (OPEN/UNMATCHED_PLATE = pendente; qualquer outro = nao); sem status o valor gravado e preservado.
   const status = input.status ?? null;
   const EDITABLE_STATUSES = ['OPEN', 'DRIVER_NOMINATED', 'DRIVER_CONTESTED', 'UNMATCHED_PLATE'];
   if (status !== null && !EDITABLE_STATUSES.includes(status)) {
@@ -1866,17 +1859,53 @@ export async function updateFinePg(
     );
     const vehicleId = vehRes.rows[0]?.id ?? null;
 
-    if (status !== null) {
-      const cur = await client.query<{ status: string }>(
-        'SELECT status FROM frotas.traffic_fines WHERE id = $1 LIMIT 1',
+    const needsCurrent = status !== null || input.infractionDateIso !== undefined;
+    let current: { status: string; infraction_date: string | null } | undefined;
+    if (needsCurrent) {
+      const cur = await client.query<{ status: string; infraction_date: string | null }>(
+        'SELECT status, infraction_date FROM frotas.traffic_fines WHERE id = $1 LIMIT 1',
         [fineId],
       );
-      const current = cur.rows[0]?.status;
-      if (current && ['PAID_SNE', 'PAID_FULL', 'CANCELLED'].includes(current) && current !== status) {
+      current = cur.rows[0];
+    }
+    if (status !== null && current) {
+      if (['PAID_SNE', 'PAID_FULL', 'CANCELLED'].includes(current.status) && current.status !== status) {
         throw new FineFlowBlockedError(
           'MULTA_ENCERRADA',
-          `Multa ja encerrada (${current}): o status nao pode ser alterado por edicao.`,
+          `Multa ja encerrada (${current.status}): o status nao pode ser alterado por edicao.`,
         );
+      }
+    }
+
+    // I3: a data da infracao mudou, o corpo nao trouxe condutor, a multa esta OPEN e nao ha termo ACCEPTED: a sugestao
+    // (gravada na criacao pela data da infracao) e recalculada pela data nova e os links PENDING da multa sao recolhidos.
+    // Condutor escolhido no corpo (driverId) sempre vale.
+    let driverProvided = input.driverId !== undefined;
+    let driverValue: string | null = input.driverId ?? null;
+    let dateChangedRecalc = false;
+    if (
+      input.infractionDateIso !== undefined &&
+      input.driverId === undefined &&
+      current &&
+      current.status === 'OPEN' &&
+      current.infraction_date &&
+      new Date(current.infraction_date).getTime() !== new Date(input.infractionDateIso).getTime()
+    ) {
+      const accepted = await client.query<{ id: string }>(
+        `SELECT id FROM frotas.driver_nomination_terms WHERE fine_id = $1 AND decision = 'ACCEPTED' LIMIT 1`,
+        [fineId],
+      );
+      if (accepted.rows.length === 0) {
+        driverValue = null;
+        if (vehicleId) {
+          const assignRes = await client.query<{ driver_id: string }>(DRIVER_AT_INFRACTION_SQL, [
+            vehicleId,
+            new Date(input.infractionDateIso).toISOString(),
+          ]);
+          driverValue = assignRes.rows[0]?.driver_id ?? null;
+        }
+        driverProvided = true;
+        dateChangedRecalc = true;
       }
     }
 
@@ -1926,6 +1955,7 @@ export async function updateFinePg(
                 ELSE $22::text END,
               nominated_driver_id = CASE WHEN $23::boolean THEN $24::text ELSE nominated_driver_id END,
               status = COALESCE($25::text, status),
+              driver_id_pending = CASE WHEN $25::text IS NULL THEN driver_id_pending ELSE $25::text IN ('OPEN', 'UNMATCHED_PLATE') END,
               updated_at = NOW()
         WHERE id = $1
         RETURNING id`,
@@ -1952,13 +1982,22 @@ export async function updateFinePg(
         sneProvided,
         sne.at,
         sne.source,
-        input.driverId !== undefined,
-        input.driverId ?? null,
+        driverProvided,
+        driverValue,
         status,
       ],
     );
     if (res.rows.length === 0) {
       throw new Error('Multa nao encontrada.');
+    }
+    if (dateChangedRecalc) {
+      // links enviados com a sugestao antiga deixam de valer (expires_at = agora; nada e apagado)
+      await client.query(
+        `UPDATE frotas.driver_nomination_terms
+            SET expires_at = NOW()
+          WHERE fine_id = $1 AND decision = 'PENDING' AND expires_at > NOW()`,
+        [fineId],
+      );
     }
 
     await appendWormEventTx(client, empresaId, {

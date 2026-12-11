@@ -1051,7 +1051,7 @@ export interface PublicNominationPreview {
   decision: 'PENDING' | 'ACCEPTED' | 'CONTESTED';
   expired: boolean;
   /** Por que o link nao aceita mais resposta (so enquanto PENDING); ausente/null = pode responder. */
-  unavailableReason?: 'PRAZO_LEGAL_ENCERRADO' | 'NAO_ADMITE_INDICACAO' | null;
+  unavailableReason?: 'PRAZO_LEGAL_ENCERRADO' | 'NAO_ADMITE_INDICACAO' | 'LINK_SUBSTITUIDO' | 'LINK_EXPIRADO' | 'MULTA_ENCERRADA' | null;
   /** Texto pronto para o motorista, sem jargao. */
   unavailableMessage?: string | null;
   termHashSha256: string | null;

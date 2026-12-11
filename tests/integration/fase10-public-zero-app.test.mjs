@@ -58,16 +58,16 @@ function createFakePublicPool(rawToken) {
         term.decision = 'ACCEPTED';
         term.signed_at_ntp = params[1];
         term.term_hash_sha256 = params[4];
-        return { rows: [] };
+        return { rows: [], rowCount: 1 }; // T5 (I2): o servico confere as linhas afetadas
       }
       if (/UPDATE frotas\.driver_nomination_terms SET decision = 'CONTESTED'/i.test(normalized)) {
         term.decision = 'CONTESTED';
         term.contest_reason = params[1];
         term.signed_at_ntp = params[2];
-        return { rows: [] };
+        return { rows: [], rowCount: 1 }; // T5 (I2): o servico confere as linhas afetadas
       }
       if (/UPDATE frotas\.traffic_fines/i.test(normalized)) {
-        return { rows: [] };
+        return { rows: [], rowCount: 1 }; // T5 (I2)
       }
       if (/INSERT INTO frotas\.audited_savings/i.test(normalized)) {
         savings.push({ fineId: params[2], avoidedCostCents: params[3] });

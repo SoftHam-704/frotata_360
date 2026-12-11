@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { deadlineStatus } from '../../../../packages/shared-domain/src/fine-rules.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
-import { toDeadline } from './control-tower-domain.ts';
+import { isOpenNicRiskStatus, toDeadline } from './control-tower-domain.ts';
 import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
 import { isEvolutionConfigured, sendWhatsappTextPg } from './whatsapp-evolution.ts';
 
@@ -270,7 +270,7 @@ export async function runAlertSweepForTenantPg(
           `SELECT id, plate, ait_number, driver_id_deadline, driver_id_deadline_source,
                   sne_deadline, sne_deadline_source, driver_id_pending, status
              FROM frotas.traffic_fines
-            WHERE status IN ('OPEN', 'DRIVER_NOMINATED')`,
+            WHERE status IN ('OPEN', 'UNMATCHED_PLATE', 'DRIVER_NOMINATED')`,
         ),
         client.query<{ id: string; vehicle_id: string; description: string; next_due_date: string }>(
           `SELECT id, vehicle_id, description, next_due_date
@@ -386,14 +386,16 @@ export async function runAlertSweepForTenantPg(
     const finesPrazoAConfirmar: string[] = [];
     for (const f of fineRes.rows) {
       // A8/R-118: prazo nulo ou sem origem nunca some em silencio; LEGADO_PADRAO nao gera contagem de horas
-      if (f.driver_id_pending) {
+      // I6: risco NIC aberto = definicao unica (status OPEN/UNMATCHED_PLATE); driver_id_pending nao decide mais sozinho
+      const nicOpen = isOpenNicRiskStatus(f.status);
+      if (nicOpen) {
         const st = deadlineStatus(toDeadline(f.driver_id_deadline, f.driver_id_deadline_source), nowMs).state;
         if (st === 'DESCONHECIDO') finesSemPrazo.push(f.id);
         else if (st === 'A_CONFIRMAR') finesPrazoAConfirmar.push(f.id);
       }
       const nicSourceOk = f.driver_id_deadline_source === 'NOTIFICACAO' || f.driver_id_deadline_source === 'INFORMADO';
       const sneSourceOk = f.sne_deadline_source === 'NOTIFICACAO' || f.sne_deadline_source === 'INFORMADO';
-      if (f.driver_id_pending && f.status === 'OPEN' && f.driver_id_deadline && nicSourceOk) {
+      if (nicOpen && f.driver_id_deadline && nicSourceOk) {
         const deadlineMs = new Date(f.driver_id_deadline).getTime();
         const hours = Math.ceil((deadlineMs - nowMs) / 3_600_000);
         // M3: vencido e urgente sao coisas diferentes; vencido nunca vira "0h restantes"

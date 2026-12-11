@@ -398,12 +398,20 @@ export function resolveAllowedOrigin(origin: string | undefined, env: NodeJS.Pro
  * recusa o pedido que nao traga o cabecalho da versao do app e as chaves novas (podem ser null: "sem dado").
  */
 export const STALE_APP_VERSION_MESSAGE = 'Versão do app desatualizada: atualize a página';
-export function hasFineContractV2(req: { headers: Record<string, string | string[] | undefined> }, body: unknown): boolean {
+export function hasAppVersionHeader(req: { headers: Record<string, string | string[] | undefined> }): boolean {
   const header = req.headers['x-frotas-app-version'];
   const version = Array.isArray(header) ? header[0] : header;
-  if (typeof version !== 'string' || !version.trim()) return false;
+  return typeof version === 'string' && version.trim() !== '';
+}
+export function hasFineContractV2(req: { headers: Record<string, string | string[] | undefined> }, body: unknown): boolean {
+  if (!hasAppVersionHeader(req)) return false;
   if (typeof body !== 'object' || body === null) return false;
   return 'admiteIndicacao' in body && 'notificationDate' in body;
+}
+
+/** C3: o simulador SERPRO so existe em desenvolvimento e teste; NODE_ENV ausente ou qualquer outro valor bloqueia. */
+export function isSerproSimulatorAllowed(nodeEnv: string | undefined): boolean {
+  return nodeEnv === 'development' || nodeEnv === 'test';
 }
 
 /** Detalhe do /health (banco, papel, modo) so para quem consulta de dentro do proprio servidor, sem passar pelo proxy. */
@@ -1387,6 +1395,10 @@ export function createFrotasServer(
 
           const vehicleIdMatch = pathname.match(/^\/api\/v1\/vehicles\/([^/]+)$/);
           if (method === 'PUT' && vehicleIdMatch) {
+            if (!hasAppVersionHeader(req)) {
+              sendJson(res, 409, { error: STALE_APP_VERSION_MESSAGE, code: 'APP_DESATUALIZADO' });
+              return;
+            }
             const body = await readJsonBody<{
               plate?: string;
               renavam?: string;
@@ -1421,6 +1433,10 @@ export function createFrotasServer(
 
           const driverIdMatch = pathname.match(/^\/api\/v1\/drivers\/([^/]+)$/);
           if (method === 'PUT' && driverIdMatch) {
+            if (!hasAppVersionHeader(req)) {
+              sendJson(res, 409, { error: STALE_APP_VERSION_MESSAGE, code: 'APP_DESATUALIZADO' });
+              return;
+            }
             const body = await readJsonBody<{
               name?: string;
               cpf?: string;
@@ -1737,8 +1753,8 @@ export function createFrotasServer(
           }
 
           if (method === 'POST' && pathname === '/api/v1/serpro/simulate-webhook') {
-            // A2: simulador so existe fora de producao (em producao a rota nao existe)
-            if (process.env.NODE_ENV === 'production') {
+            // A2/C3: simulador so existe em development/test (ausente ou qualquer outro valor: a rota nao existe)
+            if (!isSerproSimulatorAllowed(process.env.NODE_ENV)) {
               sendJson(res, 404, { error: 'Rota nao encontrada.' });
               return;
             }

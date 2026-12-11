@@ -449,6 +449,7 @@ test('T2 C1: o clique do gestor registra a indicacao mas NAO credita economia; n
       { id: 'fin_1', plate: 'ABC1D23', ait_number: 'PRF-1', original_amount_cents: 10000, nominated_driver_id: 'drv_1', vehicle_id: null, admite_indicacao: true, driver_id_deadline: iso(Date.now() + 5 * DAY), driver_id_deadline_source: 'INFORMADO' },
     ],
     driverById: [{ id: 'drv_1', name: 'Carlos', cpf: '12345674821' }],
+    terms: [{ id: 'trm_1' }], // T5 (I4): o clique do gestor exige link PENDING valido do condutor atual
   });
   const out = await confirmDriverNominationPg(fake.pool, 135, 'usr', 'fin_1', {});
   assert.equal(fake.savingsInserts().length, 0);

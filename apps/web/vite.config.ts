@@ -4,29 +4,20 @@ import {execSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {resolveBuildId} from './build-id';
 
 /** Fonte unica da versao: package.json da RAIZ do monorepo. */
 const APP_VERSION: string = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
 ).version;
 
-/** Hash curto do commit; sem git (ou fora de repositorio) vira 'sem-git'. */
-function resolveGitHash(): string {
-  try {
-    const out = execSync('git rev-parse --short HEAD', {
-      cwd: __dirname,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-      .toString()
-      .trim();
-    return out || 'sem-git';
-  } catch {
-    return 'sem-git';
-  }
-}
-
-const BUILD_ID = resolveGitHash();
 const BUILD_TIME = new Date().toISOString();
+
+/** Id do build: hash do commit (+ "-dirty" com alteracoes nao commitadas); sem git, o timestamp do build. */
+const BUILD_ID = resolveBuildId(
+  (command) => execSync(command, {cwd: __dirname, stdio: ['ignore', 'pipe', 'ignore']}).toString(),
+  BUILD_TIME,
+);
 
 export default defineConfig(() => {
   return {

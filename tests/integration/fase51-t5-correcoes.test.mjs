@@ -205,6 +205,7 @@ test('T5 A1: confirmar indicacao sem condutor gravado usa a atribuicao da DATA D
     assignments: ASSIGNMENTS,
     fineById: [fineRow({ nominated_driver_id: null })],
     driverById: [mkDriver('drv_old', 'Antigo')],
+    terms: [{ id: 'trm_old' }], // T5 (I4): confirmar exige link PENDING valido do condutor
   });
   const out = await confirmDriverNominationPg(fake.pool, 135, 'usr', 'fin_1', {});
   assert.ok(out.confirmedAt);
@@ -239,7 +240,7 @@ test('T5 A2: botao e rota do simulador so existem fora de producao (estatico)', 
   const srv = read('apps/api/src/server.ts');
   const r = srv.indexOf("pathname === '/api/v1/serpro/simulate-webhook'");
   assert.ok(r > 0);
-  assert.match(srv.slice(r, r + 500), /NODE_ENV === 'production'[\s\S]{0,120}sendJson\(res, 404/);
+  assert.match(srv.slice(r, r + 500), /!isSerproSimulatorAllowed\(process\.env\.NODE_ENV\)[\s\S]{0,120}sendJson\(res, 404/); // T5 C3: allowlist development/test
 });
 
 // ===========================================================================
@@ -437,7 +438,9 @@ test('T5 M1: card, prazos, ranking por placa e serie usam o risco ABERTO AGORA; 
 test('T5 M2: updateFinePg nao deriva driver_id_pending do status, preserva status fechado e recusa regredir multa encerrada', async () => {
   const f = createPool({ vehicles: [VEH] });
   await updateFinePg(f.pool, 135, 'usr', 'fin_1', { plate: 'ABC1D23', aitNumber: 'AIT-1', description: 'x', originalAmountCents: 100 });
-  assert.equal(/driver_id_pending\s*=/.test(f.updateOf('traffic_fines').q), false);
+  // T5 (I6): driver_id_pending acompanha o status SO quando o status e gravado; sem status o CASE preserva o valor gravado
+  assert.match(f.updateOf('traffic_fines').q, /driver_id_pending = CASE WHEN \$25::text IS NULL THEN driver_id_pending ELSE/);
+  assert.equal(f.updateOf('traffic_fines').params[24], null);
 
   // multa paga + formulario antigo pedindo OPEN = bloqueado
   const paid = createPool({ vehicles: [VEH], fineById: [{ status: 'PAID_FULL' }] });
@@ -504,13 +507,13 @@ test('T5 M3: alerta NIC vencido diz VENCIDO (nunca "0h restantes"); CRLV sem ori
 // M4 / M5 - aceite publico e dispatch
 // ===========================================================================
 const TOKEN = '135.AbCdEfGhIjKlMnOpQrStUvWxYz123456';
-function publicPool(over = {}) {
+function publicPool(over = {}, extraTables = {}) {
   const row = {
     term_id: 'trm_1', fine_id: 'fin_1', driver_id: 'drv_1', decision: 'PENDING', expires_at: iso(NOW + 5 * DAY), driver_cpf: '12345674821',
     plate: 'ABC1D23', ait_number: 'AIT-1', original_amount_cents: 10000, admite_indicacao: true, driver_id_deadline: iso(NOW + 5 * DAY),
     driver_id_deadline_source: 'INFORMADO', fine_status: 'OPEN', nominated_driver_id: 'drv_1', ...over,
   };
-  return { fake: createPool({ publicTerm: [row] }), row };
+  return { fake: createPool({ publicTerm: [row], ...extraTables }), row };
 }
 const decide = (pool) => decidePublicNominationPg(pool, TOKEN, { decision: 'ACCEPTED', cpfLast4: '4821', ipAddress: '1.1.1.1', userAgent: 'ua', nowMs: NOW });
 
@@ -541,7 +544,8 @@ test('T5 M4: aceite exige term.driver_id = condutor da multa e multa em aberto; 
 });
 
 test('T5 M4: link recolhido por envio novo (expires_at vencido, prazo legal vivo) responde "substituido", nao "prazo encerrado"', async () => {
-  const old = publicPool({ expires_at: iso(NOW - 1000), driver_id_deadline: iso(NOW + 5 * DAY) });
+  // T5 (C2): "substituido" agora exige termo PENDING mais novo para a multa (antes bastava expires_at vencido)
+  const old = publicPool({ expires_at: iso(NOW - 1000), driver_id_deadline: iso(NOW + 5 * DAY) }, { terms: [{ id: 'trm_novo', decision: 'PENDING' }] });
   await assert.rejects(() => decide(old.fake.pool), (e) => e.code === 'NOT_AVAILABLE' && /substituido/.test(e.message));
   const expired = publicPool({ expires_at: iso(NOW - 1000), driver_id_deadline: iso(NOW - 1000) });
   await assert.rejects(() => decide(expired.fake.pool), (e) => e.code === 'EXPIRED');
