@@ -1086,7 +1086,7 @@ export default function App() {
                   {companySettings.readiness.totalCount} itens prontos ·{' '}
                   {companySettings.readiness.scorePct}%)
                 </p>
-                <p className="text-[11px] text-amber-800/90 dark:text-amber-100/80 mt-0.5 truncate">
+                <p className="text-[11px] text-amber-800/90 dark:text-amber-100/80 mt-0.5 line-clamp-2 sm:line-clamp-1">
                   Pendências:{' '}
                   {pendingReadinessItems
                     .slice(0, 2)

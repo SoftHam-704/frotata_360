@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowRight,
@@ -51,6 +51,19 @@ export function GarageHero({
   const focalCardRef = useRef<HTMLDivElement | null>(null);
   const [spotlight, setSpotlight] = useState({ x: 260, y: 120, active: false });
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
+  // Largura real da caixa do grafico: ele e desenhado nela (texto no tamanho natural) em vez de encolher por escala.
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const [chartBoxW, setChartBoxW] = useState(560);
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      if (w && Math.abs(w - chartBoxW) > 1) setChartBoxW(w);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [chartBoxW, data]);
 
   const handleFocalMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (prefersReducedMotion) return;
@@ -119,10 +132,12 @@ export function GarageHero({
       ? Math.max(Math.abs(minNegative) * 1.25, topMax * 0.2)
       : 0;
 
-    const width = 560;
     const height = 196;
     const padLeft = 64;
     const padRight = 10;
+    // Cada mes tem largura minima: se nao couberem, o grafico rola na horizontal (nunca encolhe barras e texto).
+    const MIN_GROUP_W = 44;
+    const width = Math.max(Math.round(chartBoxW), padLeft + padRight + Math.max(1, meses.length) * MIN_GROUP_W);
     const padTop = 16;
     const padBottom = 32;
     const plotHeight = height - padTop - padBottom;
@@ -170,7 +185,13 @@ export function GarageHero({
       hasScale,
       summary,
     };
-  }, [data]);
+  }, [data, chartBoxW]);
+
+  // Quando o grafico rola, ele abre mostrando os meses mais recentes (a direita).
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
+  }, [chartSpec?.width]);
 
   const activeMonth =
     chartSpec && hoveredMonthIdx !== null
@@ -454,12 +475,20 @@ export function GarageHero({
 
                 {chartSpec && chartSpec.meses.length > 0 ? (
                   <>
-                    <div className="w-full overflow-hidden">
+                    <div className="relative">
+                    <div
+                      ref={chartBoxRef}
+                      className="w-full overflow-x-auto overflow-y-hidden overscroll-x-contain"
+                      tabIndex={chartSpec.width > chartBoxW + 1 ? 0 : -1}
+                      aria-label={chartSpec.width > chartBoxW + 1 ? 'Gráfico de vendas por mês: role para o lado para ver os meses anteriores' : undefined}
+                    >
                       <svg
                         viewBox={`0 0 ${chartSpec.width} ${chartSpec.height}`}
+                        width={chartSpec.width}
+                        height={chartSpec.height}
                         role="img"
                         aria-label={`Gráfico de vendas por mês: ${chartSpec.summary}`}
-                        className="w-full h-[196px] block select-none"
+                        className="block select-none max-w-none"
                       >
                         <defs>
                           <linearGradient id="garageSaleBar" x1="0" y1="0" x2="0" y2="1">
@@ -673,6 +702,36 @@ export function GarageHero({
                         })}
                       </svg>
                     </div>
+                    {/* Eixo fixo: quando o grafico rola, os valores (R$) ficam parados a esquerda em vez de sumir */}
+                    {chartSpec.width > chartBoxW + 1 && (
+                      <svg
+                        aria-hidden="true"
+                        width={chartSpec.padLeft}
+                        height={chartSpec.height}
+                        className="pointer-events-none absolute left-0 top-0"
+                      >
+                        <rect x="0" y="0" width={chartSpec.padLeft} height={chartSpec.height} fill="var(--brand-obsidian-surface)" />
+                        {chartSpec.tickRatios.map((ratio) => {
+                          const y = chartSpec.padTop + (1 - ratio) * (chartSpec.baselineY - chartSpec.padTop);
+                          return (
+                            <text key={ratio} x={chartSpec.padLeft - 8} y={y + 3} textAnchor="end" fill="var(--mist-slate)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+                              {formatCompactCents(Math.round(chartSpec.topMax * ratio))}
+                            </text>
+                          );
+                        })}
+                        {chartSpec.hasScale && (
+                          <text x={chartSpec.padLeft - 8} y={chartSpec.hasNegative ? chartSpec.baselineY - 4 : chartSpec.baselineY + 3} textAnchor="end" fill="var(--mist-soft-ice)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+                            R$ 0
+                          </text>
+                        )}
+                        {chartSpec.hasNegative && (
+                          <text x={chartSpec.padLeft - 8} y={chartSpec.floorY + 11} textAnchor="end" fill="var(--status-critical)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+                            {formatCompactCents(-Math.round(chartSpec.bottomMin))}
+                          </text>
+                        )}
+                      </svg>
+                    )}
+                    </div>
 
                     {!chartSpec.hasScale && (
                       <p className="text-[11px] text-[var(--mist-soft-ice)]">
@@ -755,7 +814,7 @@ export function GarageHero({
           Margem em coluna alta (2 linhas) + Giro e Anúncio empilhados + Pós-venda em largura total.
           O conteúdo de cada card se distribui na altura (flex-1) para não sobrar vazio.
           ==================================================================== */}
-      <div className="lg:col-span-5 2xl:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="lg:col-span-5 2xl:col-span-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-4">
         {/* ------------------------------------------------------------------
             APOIO 1 — Margem bruta do período (Card financeiro + ranking 3 piores)
             ------------------------------------------------------------------ */}
@@ -1044,7 +1103,7 @@ export function GarageHero({
             ------------------------------------------------------------------ */}
         <motion.article
           {...cardMotion(0.21)}
-          className="glass-surface glass-kpi-sheen rounded-2xl p-5 flex flex-col gap-3.5 sm:col-span-2"
+          className="glass-surface glass-kpi-sheen rounded-2xl p-5 flex flex-col gap-3.5 sm:col-span-2 lg:col-span-1 xl:col-span-2"
         >
           {loading ? (
             <CardSkeleton lines={4} />

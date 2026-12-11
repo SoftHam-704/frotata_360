@@ -215,3 +215,14 @@ test('Fase 40: os 6 defeitos de acabamento da conferencia', () => {
   assert.ok(stock.includes('flex-1 flex flex-col gap-2') && stock.includes('flex-1 flex flex-col justify-center'), 'faixas de idade dividem a altura');
   assert.equal(/width:\s*\n?\s*data\.descontoAnuncio[\s\S]{0,80}'100%'/.test(hero), false, 'sem barra decorativa de desconto');
 });
+
+test('Fase 40 (responsividade): o grafico mensal mede a propria caixa, rola em vez de encolher e mantem o eixo fixo', () => {
+  const src = readFileSync('apps/web/src/components/garage/GarageHero.tsx', 'utf8');
+  assert.ok(!/const width = 560;/.test(src), 'sem largura fixa de 560 escalada');
+  assert.match(src, /new ResizeObserver\(/, 'mede a caixa real');
+  assert.match(src, /const MIN_GROUP_W = \d+;/, 'largura minima por mes');
+  assert.match(src, /overflow-x-auto/, 'rola na horizontal quando os meses nao cabem');
+  assert.match(src, /el\.scrollLeft = el\.scrollWidth/, 'abre nos meses mais recentes');
+  assert.match(src, /pointer-events-none absolute left-0 top-0/, 'eixo fixo sobreposto quando rola');
+  assert.match(src, /grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2/, 'coluna direita empilha entre 1024 e 1279 px');
+});
