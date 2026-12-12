@@ -13,17 +13,26 @@ const prim = read('GarageUiPrimitives.tsx');
 const container = read('GaragePanelContainer.tsx');
 const pkg = readFileSync('package.json', 'utf8');
 
-test('Fase 57: faixa de 6 cards, cada um abre o modal do bloco existente', () => {
-  const cards = [...one.matchAll(/<KpiCard\s+label="([^"]+)"/g)].map((m) => m[1]);
-  for (const label of ['Capital no pátio', 'Capital parado', 'Margem bruta', 'Giro', 'Anúncio × fechamento', 'Pós-venda documental']) {
+test('Fase 57: hero + anel + cards compactos, cada um abre o modal do bloco existente', () => {
+  const cards = [...one.matchAll(/<KpiCard\s+(?:dense=\{[^}]*\}\s+)?label="([^"]+)"/g)].map((m) => m[1]);
+  for (const label of ['Margem bruta', 'Anúncio × fechamento', 'Pós-venda documental', 'Capital parado', 'Giro', 'Idade do estoque']) {
     assert.ok(cards.includes(label), `card ausente: ${label}`);
   }
-  assert.ok(one.includes('xl:grid-cols-6'));
+  // hero escuro no padrao da Torre: capital em valor exato, composicao, serie de vendas, anel de regularidade
+  for (const piece of ['bg-[#0C1114]', 'softham-dot-matrix', '<PetrolAtmosphere variant="hero"', '<ControlTowerRadar', '<ReticleMark', 'radial-gradient(360px circle', '<CockpitArcGauge', '<GarageSalesSeries']) {
+    assert.ok(one.includes(piece), `hero sem ${piece}`);
+  }
+  assert.ok(one.includes('formatCents(data.capitalPatio.totalCents)') && !one.includes('formatCardCents(data.capitalPatio'), 'capital do hero e o valor exato, nao o compacto');
+  assert.ok(one.includes('auto-fit'), 'linha de cards compactos');
   for (const key of ['capital', 'parado', 'margem', 'giro', 'desconto', 'posvenda', 'hoje', 'vendas', 'idade', 'regularidade']) {
     assert.ok(one.includes(`'${key}'`) && view.includes(`${key}:`), `sem caminho de abertura: ${key}`);
   }
-  assert.ok(one.includes('configurar'), 'indicador sem parametro mostra "configurar"');
+  // indicador sem parametro: um unico aviso discreto (nunca "configurar" em letra gigante, nunca numero inventado)
+  assert.ok(one.includes('precisam de parâmetros') && one.includes('unconfigured'), 'aviso unico de parametros');
+  assert.equal(/>\s*configurar\s*</.test(one), false, 'sem "configurar" como valor de card');
   assert.ok(one.includes('<BlockInfoPopover') || one.includes('BlockInfoPopover title'), 'cada card mantem o "?"');
+  // anel: so o que a API entrega (X de N prontos), sem nota unica nem meta inventada
+  assert.ok(one.includes('readiness.ready') && one.includes('readiness.total') && one.includes('sem meta'));
   // o modal reaproveita os blocos de antes (sem recalculo)
   assert.ok(view.includes('<GarageHero') && view.includes('<ActionCockpit') && view.includes('<StockIntelligence'));
   assert.ok(/only=\{heroBlock\}/.test(view) && /only=\{modal === 'regularidade'/.test(view));

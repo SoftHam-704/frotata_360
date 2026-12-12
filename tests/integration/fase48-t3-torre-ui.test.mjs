@@ -17,13 +17,16 @@ const TOWER_FILES = [
   'apps/web/src/components/tower/TowerPrimitives.tsx',
   'apps/web/src/components/tower/TowerEconomyChart.tsx',
   'apps/web/src/components/dashboard/DashboardVisuals.tsx',
+  'apps/web/src/components/ui/CockpitArcGauge.tsx',
   'apps/web/src/components/dashboard/TacticalDossierPanel.tsx',
 ];
 const sources = Object.fromEntries(TOWER_FILES.map((f) => [f, read(f)]));
 const towerSrc = sources[TOWER];
 const modelSrc = sources['apps/web/src/components/tower/towerModel.ts'];
 const chartSrc = sources['apps/web/src/components/tower/TowerEconomyChart.tsx'];
-const visualsSrc = sources['apps/web/src/components/dashboard/DashboardVisuals.tsx'];
+// O mostrador (CockpitArcGauge) mora em ui/ (compartilhado com o Painel da Garagem); as regras valem para os dois arquivos.
+const visualsSrc =
+  sources['apps/web/src/components/dashboard/DashboardVisuals.tsx'] + '\n' + sources['apps/web/src/components/ui/CockpitArcGauge.tsx'];
 const dossierSrc = sources['apps/web/src/components/dashboard/TacticalDossierPanel.tsx'];
 const appSrc = read('apps/web/src/App.tsx');
 const apiClientSrc = read('apps/web/src/lib/apiClient.ts');

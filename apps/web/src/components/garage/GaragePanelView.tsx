@@ -6,23 +6,23 @@
  * (que fala com a API) e só formata. Nada é calculado aqui.
  *
  * TELA ÚNICA: tudo que pede ação cabe na primeira tela (sem rolar). Cabeçalho
- * compacto, faixa de 6 cards, "Hoje na loja" e minis; cada card abre um MODAL
- * com o bloco completo (os mesmos blocos de antes, sem recálculo).
+ * compacto, hero escuro (capital + vendas por mês), anel de regularidade, "Hoje na loja"
+ * e cards compactos; cada um abre um MODAL com o bloco completo (sem recálculo).
  *
  * MAPA CAMPO DA API (RenaveDealerPanelApi) → CARD NA TELA → MODAL
  * ----------------------------------------------------------------------------
  * | `parametros.configurado`                | Aviso compacto no cabeçalho      |
  * | `periodo` + `geradoEm`                  | Cabeçalho, "?" e subtítulo modal |
- * | `capitalPatio`                          | Card 1  → GarageHero "capital"   |
- * | `capitalParado`                         | Card 2  → GarageHero "parado"    |
- * | `vendasMargem`                          | Card 3  → GarageHero "margem"    |
- * | `giro`                                  | Card 4  → GarageHero "giro"      |
- * | `descontoAnuncio`                       | Card 5  → GarageHero "desconto"  |
- * | `vendidosSemTransferencia`              | Card 6  → GarageHero "posvenda"  |
+ * | `capitalPatio` (livre x retido)         | Hero → GarageHero "capital"      |
+ * | `serieMensal.meses`                     | Hero (série) → GarageHero "vendas"|
+ * | `prontidao.resumo`                      | Anel + selo → Regularidade       |
+ * | `vendasMargem`                          | Card Margem → GarageHero "margem"|
+ * | `descontoAnuncio`                       | Card Anúncio × fechamento        |
+ * | `vendidosSemTransferencia`              | Card Pós-venda → "posvenda"      |
+ * | `capitalParado`/`giro`/`idadeEstoque`   | Cards só se configurados; senão  |
+ * |                                         | um aviso único de parâmetros     |
  * | `filaAcao` (div/op/aptidão/transf.)     | Hoje na loja → ActionCockpit     |
- * | `serieMensal.meses`                     | Mini Vendas → GarageHero "vendas"|
- * | `idadeEstoque` + `composicaoPatio`      | Mini Idade → StockIntelligence   |
- * | `prontidao.resumo`                      | Selo do cabeçalho → Regularidade |
+ * | `composicaoPatio`                       | Idade/marcas → StockIntelligence |
  * | /panel/vehicles (total do servidor)     | Card "Veículos da loja" → Estoque|
  * ============================================================================
  */
@@ -260,23 +260,25 @@ export function GaragePanelView({
               </span>
             )}
             </div>
-            <div className="mt-1 flex flex-nowrap items-center gap-x-2 text-[11px] text-[var(--text-secondary)] min-w-0 overflow-hidden">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-[var(--text-secondary)] min-w-0">
               {metaParts.length > 0 ? (
-                <span className="font-medium text-[var(--text-primary)] truncate">
-                  {metaParts.join(' · ')}
+                <span className="font-medium text-[var(--text-primary)] min-w-0 max-w-full flex items-center gap-x-1.5" title={metaParts.join(' · ')}>
+                  <span className="truncate max-w-[170px] 2xl:max-w-[320px]">{storeMeta?.companyName}</span>
+                  {storeMeta?.storeType && (
+                    <>
+                      <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+                      <span className="whitespace-nowrap">{storeMeta.storeType.replace(/^Tipo de loja:\s*/, '')}</span>
+                    </>
+                  )}
                 </span>
               ) : (
                 <span className="text-[var(--text-muted)]">Loja ativa no workspace</span>
               )}
               {!loading && data?.geradoEm && (
-                <>
-                  <span aria-hidden="true" className="text-[var(--text-muted)]">
-                    •
-                  </span>
-                  <span className="font-data text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                    Atualizado em {formatDateTimeSP(data.geradoEm)}
-                  </span>
-                </>
+                <span className="hidden 2xl:inline-flex items-center gap-x-2 font-data text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                  <span aria-hidden="true">•</span>
+                  Atualizado em {formatDateTimeSP(data.geradoEm)}
+                </span>
               )}
             </div>
           </div>
@@ -356,7 +358,7 @@ export function GaragePanelView({
               onClick={onRefresh}
               disabled={loading}
               aria-label="Atualizar"
-              title="Atualizar"
+              title={data?.geradoEm ? `Atualizar (atualizado em ${formatDateTimeSP(data.geradoEm)})` : 'Atualizar'}
               className="min-w-[34px] min-h-[34px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
@@ -404,6 +406,7 @@ export function GaragePanelView({
         loading={loading}
         error={error}
         vehicleTotal={vehicleList.loading || vehicleList.error ? null : vehicleList.total}
+        periodLabel={periodLabel}
         todayTab={effectiveTodayTab}
         onTodayTabChange={(tab) => {
           setTodayTabChosen(true);

@@ -66,20 +66,6 @@ export function GarageHero({
   const prefersReducedMotion = useReducedMotion();
   const focalCardRef = useRef<HTMLDivElement | null>(null);
   const [spotlight, setSpotlight] = useState({ x: 260, y: 120, active: false });
-  const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
-  // Largura real da caixa do grafico: ele e desenhado nela (texto no tamanho natural) em vez de encolher por escala.
-  const chartBoxRef = useRef<HTMLDivElement | null>(null);
-  const [chartBoxW, setChartBoxW] = useState(560);
-  useEffect(() => {
-    const el = chartBoxRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver((entries) => {
-      const w = entries[0]?.contentRect.width;
-      if (w && Math.abs(w - chartBoxW) > 1) setChartBoxW(w);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [chartBoxW, data]);
 
   const handleFocalMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     if (prefersReducedMotion) return;
@@ -116,103 +102,6 @@ export function GarageHero({
       hasValues: true,
     };
   }, [data]);
-
-  // Geometria do gráfico SVG inline "Vendas por mês"
-  const chartSpec = useMemo(() => {
-    const meses = data?.serieMensal.meses ?? [];
-    if (meses.length === 0) return null;
-
-    const maxPositive = meses.reduce((acc, m) => {
-      const s = m.valorVendaCents ?? 0;
-      const g = m.margemBrutaCents ?? 0;
-      return Math.max(acc, s, g);
-    }, 0);
-
-    const minNegative = meses.reduce((acc, m) => {
-      const g = m.margemBrutaCents ?? 0;
-      return Math.min(acc, g);
-    }, 0);
-
-    const hasNegative = minNegative < 0;
-    // Sem nenhum valor no período o eixo não tem escala: nada de ticks nem rótulos de R$.
-    const hasScale = maxPositive > 0 || hasNegative;
-    const showPositiveTicks = maxPositive > 0;
-    const topMax =
-      maxPositive > 0
-        ? maxPositive * 1.12
-        : hasNegative
-          ? Math.abs(minNegative) * 0.5
-          : 1;
-    // O piso negativo ganha altura mínima para o rótulo não colidir com o "R$ 0".
-    const bottomMin = hasNegative
-      ? Math.max(Math.abs(minNegative) * 1.25, topMax * 0.2)
-      : 0;
-
-    const height = 196;
-    const padLeft = 64;
-    const padRight = 10;
-    // Cada mes tem largura minima: se nao couberem, o grafico rola na horizontal (nunca encolhe barras e texto).
-    const MIN_GROUP_W = 44;
-    const width = Math.max(Math.round(chartBoxW), padLeft + padRight + Math.max(1, meses.length) * MIN_GROUP_W);
-    const padTop = 16;
-    const padBottom = 32;
-    const plotHeight = height - padTop - padBottom;
-
-    const totalRange = topMax + bottomMin;
-    const baselineY = padTop + (topMax / totalRange) * plotHeight;
-    const floorY = height - padBottom;
-    const positiveHeight = baselineY - padTop;
-    const tickRatios = showPositiveTicks
-      ? positiveHeight >= 64
-        ? [0.5, 1]
-        : positiveHeight >= 30
-          ? [1]
-          : []
-      : [];
-    const groupW = (width - padLeft - padRight) / Math.max(1, meses.length);
-
-    const summary = meses
-      .map((m) =>
-        m.unidades === 0
-          ? `${formatYearMonth(m.mes)}: sem vendas`
-          : `${formatYearMonth(m.mes)}: ${m.unidades} unidade(s), venda ${formatCents(
-              m.valorVendaCents
-            )}, margem ${formatCents(m.margemBrutaCents)}`
-      )
-      .join('; ');
-
-    return {
-      meses,
-      width,
-      height,
-      padLeft,
-      padRight,
-      padTop,
-      padBottom,
-      plotHeight,
-      topMax,
-      bottomMin,
-      totalRange,
-      baselineY,
-      floorY,
-      tickRatios,
-      groupW,
-      hasNegative,
-      hasScale,
-      summary,
-    };
-  }, [data, chartBoxW]);
-
-  // Quando o grafico rola, ele abre mostrando os meses mais recentes (a direita).
-  useEffect(() => {
-    const el = chartBoxRef.current;
-    if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
-  }, [chartSpec?.width]);
-
-  const activeMonth =
-    chartSpec && hoveredMonthIdx !== null
-      ? chartSpec.meses[hoveredMonthIdx] ?? null
-      : null;
 
   return (
     <section
@@ -418,417 +307,7 @@ export function GarageHero({
               )}
 
               {/* Gráfico embaixo do card focal: Vendas por mês (SVG inline) */}
-              {show('vendas') && (
-              <div className={`pt-1 ${only ? '' : 'border-t'} border-[var(--mist-soft-ice)]/14 flex flex-col gap-3`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--mist-soft-ice)]">
-                      Vendas por mês
-                    </h3>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--mist-soft-ice)]">
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2 rounded-[2px] bg-[var(--brand-cyan-teal)]" aria-hidden="true" />
-                        Valor de venda
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-2 rounded-[2px] bg-[var(--status-regular)]" aria-hidden="true" />
-                        Margem bruta
-                      </span>
-                      {chartSpec?.hasNegative && (
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2.5 h-2 rounded-[2px] bg-[var(--status-critical)]" aria-hidden="true" />
-                          Margem negativa
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <BlockInfoPopover
-                    title="Vendas por mês"
-                    block={data.serieMensal}
-                    generatedAt={data.geradoEm}
-                    darkSurface
-                  />
-                </div>
-
-                {/* Detalhe interativo do mês sob hover/foco */}
-                <div className="min-h-[30px] rounded-lg bg-[#11191E]/90 border border-[var(--mist-soft-ice)]/14 px-3 py-1.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-                  {activeMonth ? (
-                    activeMonth.unidades === 0 ? (
-                      <span className="font-data text-[var(--mist-soft-ice)]">
-                        <strong className="text-[var(--brand-pure-white)] uppercase">
-                          {formatYearMonth(activeMonth.mes)}
-                        </strong>{' '}
-                        · sem vendas
-                      </span>
-                    ) : (
-                      <>
-                        <span className="font-data font-bold text-[var(--brand-luminous-cyan)] uppercase">
-                          {formatYearMonth(activeMonth.mes)} ·{' '}
-                          {formatNumber(activeMonth.unidades)}{' '}
-                          {activeMonth.unidades === 1 ? 'unidade' : 'unidades'}
-                        </span>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 font-data">
-                          <span className="text-[var(--mist-soft-ice)]">
-                            Venda:{' '}
-                            <strong className="text-[var(--brand-pure-white)] whitespace-nowrap">
-                              {formatCents(activeMonth.valorVendaCents)}
-                            </strong>
-                          </span>
-                          <span className="text-[var(--mist-soft-ice)]">
-                            Margem:{' '}
-                            <strong
-                              className={`whitespace-nowrap ${
-                                activeMonth.margemBrutaCents !== null &&
-                                activeMonth.margemBrutaCents < 0
-                                  ? 'text-[var(--status-critical)]'
-                                  : 'text-[var(--brand-pure-white)]'
-                              }`}
-                            >
-                              {formatCents(activeMonth.margemBrutaCents)}
-                            </strong>
-                          </span>
-                        </div>
-                      </>
-                    )
-                  ) : (
-                    <span className="text-[var(--mist-slate)] text-[11px]">
-                      Passe o cursor ou selecione um mês abaixo para inspecionar vendas e margem bruta.
-                    </span>
-                  )}
-                </div>
-
-                {chartSpec && chartSpec.meses.length > 0 ? (
-                  <>
-                    <div className="relative">
-                    <div
-                      ref={chartBoxRef}
-                      className="w-full overflow-x-auto overflow-y-hidden overscroll-x-contain"
-                      tabIndex={chartSpec.width > chartBoxW + 1 ? 0 : -1}
-                      aria-label={chartSpec.width > chartBoxW + 1 ? 'Gráfico de vendas por mês: role para o lado para ver os meses anteriores' : undefined}
-                    >
-                      <svg
-                        viewBox={`0 0 ${chartSpec.width} ${chartSpec.height}`}
-                        width={chartSpec.width}
-                        height={chartSpec.height}
-                        role="img"
-                        aria-label={`Gráfico de vendas por mês: ${chartSpec.summary}`}
-                        className="block select-none max-w-none"
-                      >
-                        <defs>
-                          <linearGradient id="garageSaleBar" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0" stopColor="var(--brand-luminous-cyan)" />
-                            <stop offset="1" stopColor="var(--brand-cyan-teal)" />
-                          </linearGradient>
-                        </defs>
-
-                        {/* Linhas de grade + ticks do eixo Y (só quando há valor no período) */}
-                        {chartSpec.tickRatios.map((ratio) => {
-                          const y =
-                            chartSpec.padTop +
-                            (1 - ratio) * (chartSpec.baselineY - chartSpec.padTop);
-                          const tickCents = Math.round(chartSpec.topMax * ratio);
-                          return (
-                            <g key={ratio}>
-                              <line
-                                x1={chartSpec.padLeft}
-                                x2={chartSpec.width - chartSpec.padRight}
-                                y1={y}
-                                y2={y}
-                                stroke="rgba(156, 185, 193, 0.1)"
-                                strokeDasharray="3 4"
-                              />
-                              <text
-                                x={chartSpec.padLeft - 8}
-                                y={y + 3}
-                                textAnchor="end"
-                                fill="var(--mist-slate)"
-                                fontSize="9.5"
-                                fontFamily="JetBrains Mono, monospace"
-                              >
-                                {formatCompactCents(tickCents)}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        {/* Linha base (zero). O rótulo "R$ 0" só aparece quando existe escala;
-                            com piso negativo ele sobe para cima da linha e não colide com o rótulo do piso. */}
-                        <line
-                          x1={chartSpec.padLeft}
-                          x2={chartSpec.width - chartSpec.padRight}
-                          y1={chartSpec.baselineY}
-                          y2={chartSpec.baselineY}
-                          stroke="rgba(156, 185, 193, 0.28)"
-                          strokeWidth="1"
-                        />
-                        {chartSpec.hasScale && (
-                          <text
-                            x={chartSpec.padLeft - 8}
-                            y={
-                              chartSpec.hasNegative
-                                ? chartSpec.baselineY - 4
-                                : chartSpec.baselineY + 3
-                            }
-                            textAnchor="end"
-                            fill="var(--mist-soft-ice)"
-                            fontSize="9.5"
-                            fontFamily="JetBrains Mono, monospace"
-                          >
-                            R$ 0
-                          </text>
-                        )}
-
-                        {/* Piso negativo quando houver margem negativa (rótulo abaixo da linha do piso) */}
-                        {chartSpec.hasNegative && (
-                          <g>
-                            <line
-                              x1={chartSpec.padLeft}
-                              x2={chartSpec.width - chartSpec.padRight}
-                              y1={chartSpec.floorY}
-                              y2={chartSpec.floorY}
-                              stroke="var(--status-critical-border)"
-                              strokeDasharray="3 4"
-                            />
-                            <text
-                              x={chartSpec.padLeft - 8}
-                              y={chartSpec.floorY + 11}
-                              textAnchor="end"
-                              fill="var(--status-critical)"
-                              fontSize="9.5"
-                              fontFamily="JetBrains Mono, monospace"
-                            >
-                              {formatCompactCents(-Math.round(chartSpec.bottomMin))}
-                            </text>
-                          </g>
-                        )}
-
-                        {chartSpec.meses.map((m, idx) => {
-                          const gx = chartSpec.padLeft + idx * chartSpec.groupW;
-                          const centerX = gx + chartSpec.groupW / 2;
-                          const barW = Math.min(28, Math.max(14, chartSpec.groupW * 0.24));
-                          const gap = 6;
-                          const isHovered = hoveredMonthIdx === idx;
-
-                          const saleVal = m.valorVendaCents ?? 0;
-                          const marginVal = m.margemBrutaCents ?? 0;
-
-                          const posScale =
-                            (chartSpec.baselineY - chartSpec.padTop) / chartSpec.topMax;
-                          const negScale =
-                            chartSpec.bottomMin > 0
-                              ? (chartSpec.floorY - chartSpec.baselineY) /
-                                chartSpec.bottomMin
-                              : 0;
-
-                          const saleH =
-                            m.valorVendaCents !== null && saleVal > 0
-                              ? Math.max(4, saleVal * posScale)
-                              : 0;
-                          const marginH =
-                            m.margemBrutaCents !== null && marginVal !== 0
-                              ? Math.max(
-                                  4,
-                                  Math.abs(marginVal) *
-                                    (marginVal >= 0 ? posScale : negScale)
-                                )
-                              : 0;
-
-                          const saleX = centerX - barW - gap / 2;
-                          const marginX = centerX + gap / 2;
-                          const marginY =
-                            marginVal >= 0
-                              ? chartSpec.baselineY - marginH
-                              : chartSpec.baselineY;
-
-                          return (
-                            <g
-                              key={m.mes}
-                              onMouseEnter={() => setHoveredMonthIdx(idx)}
-                              onMouseLeave={() => setHoveredMonthIdx(null)}
-                              onClick={() =>
-                                setHoveredMonthIdx((prev) => (prev === idx ? null : idx))
-                              }
-                              className="cursor-pointer"
-                            >
-                              {/* Área de toque/hover da coluna */}
-                              <rect
-                                x={gx + 2}
-                                y={chartSpec.padTop - 4}
-                                width={Math.max(10, chartSpec.groupW - 4)}
-                                height={chartSpec.plotHeight + 24}
-                                rx={8}
-                                fill={
-                                  isHovered
-                                    ? 'rgba(104, 172, 191, 0.10)'
-                                    : 'transparent'
-                                }
-                              />
-
-                              {m.unidades === 0 ? (
-                                <text
-                                  x={centerX}
-                                  y={chartSpec.baselineY - 8}
-                                  textAnchor="middle"
-                                  fill="var(--mist-slate)"
-                                  fontSize="10"
-                                  fontFamily="JetBrains Mono, monospace"
-                                >
-                                  sem vendas
-                                </text>
-                              ) : (
-                                <>
-                                  {saleH > 0 && (
-                                    <rect
-                                      x={saleX}
-                                      y={chartSpec.baselineY - saleH}
-                                      width={barW}
-                                      height={saleH}
-                                      rx={4}
-                                      fill="url(#garageSaleBar)"
-                                      opacity={
-                                        hoveredMonthIdx === null || isHovered ? 1 : 0.45
-                                      }
-                                    />
-                                  )}
-                                  {marginH > 0 && (
-                                    <rect
-                                      x={marginX}
-                                      y={marginY}
-                                      width={barW}
-                                      height={marginH}
-                                      rx={4}
-                                      fill={
-                                        marginVal < 0
-                                          ? 'var(--status-critical)'
-                                          : 'var(--status-regular)'
-                                      }
-                                      opacity={
-                                        hoveredMonthIdx === null || isHovered ? 0.95 : 0.45
-                                      }
-                                    />
-                                  )}
-                                </>
-                              )}
-
-                              <text
-                                x={centerX}
-                                y={chartSpec.height - 8}
-                                textAnchor="middle"
-                                fill={isHovered ? 'var(--brand-pure-white)' : 'var(--mist-soft-ice)'}
-                                fontSize="11"
-                                fontWeight={isHovered ? '700' : '500'}
-                                fontFamily="JetBrains Mono, monospace"
-                              >
-                                {formatYearMonth(m.mes)}
-                              </text>
-                            </g>
-                          );
-                        })}
-                      </svg>
-                    </div>
-                    {/* Eixo fixo: quando o grafico rola, os valores (R$) ficam parados a esquerda em vez de sumir */}
-                    {chartSpec.width > chartBoxW + 1 && (
-                      <svg
-                        aria-hidden="true"
-                        width={chartSpec.padLeft}
-                        height={chartSpec.height}
-                        className="pointer-events-none absolute left-0 top-0"
-                      >
-                        <rect x="0" y="0" width={chartSpec.padLeft} height={chartSpec.height} fill="var(--brand-obsidian-surface)" />
-                        {chartSpec.tickRatios.map((ratio) => {
-                          const y = chartSpec.padTop + (1 - ratio) * (chartSpec.baselineY - chartSpec.padTop);
-                          return (
-                            <text key={ratio} x={chartSpec.padLeft - 8} y={y + 3} textAnchor="end" fill="var(--mist-slate)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
-                              {formatCompactCents(Math.round(chartSpec.topMax * ratio))}
-                            </text>
-                          );
-                        })}
-                        {chartSpec.hasScale && (
-                          <text x={chartSpec.padLeft - 8} y={chartSpec.hasNegative ? chartSpec.baselineY - 4 : chartSpec.baselineY + 3} textAnchor="end" fill="var(--mist-soft-ice)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
-                            R$ 0
-                          </text>
-                        )}
-                        {chartSpec.hasNegative && (
-                          <text x={chartSpec.padLeft - 8} y={chartSpec.floorY + 11} textAnchor="end" fill="var(--status-critical)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
-                            {formatCompactCents(-Math.round(chartSpec.bottomMin))}
-                          </text>
-                        )}
-                      </svg>
-                    )}
-                    </div>
-
-                    {!chartSpec.hasScale && (
-                      <p className="text-[11px] text-[var(--mist-soft-ice)]">
-                        Sem venda com valor e custo no período: o eixo não mostra escala.
-                      </p>
-                    )}
-
-                    {/* Alternativa acessível mês a mês */}
-                    <ul
-                      aria-label="Resumo mensal de vendas e margem bruta"
-                      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
-                    >
-                      {chartSpec.meses.map((m, idx) => {
-                        const selected = hoveredMonthIdx === idx;
-                        return (
-                          <li key={m.mes}>
-                            <button
-                              type="button"
-                              onMouseEnter={() => setHoveredMonthIdx(idx)}
-                              onFocus={() => setHoveredMonthIdx(idx)}
-                              onMouseLeave={() => setHoveredMonthIdx(null)}
-                              onClick={() =>
-                                setHoveredMonthIdx((prev) => (prev === idx ? null : idx))
-                              }
-                              className={`w-full text-left rounded-lg px-2.5 py-2 border transition-colors cursor-pointer ${
-                                selected
-                                  ? 'border-[var(--brand-luminous-cyan)]/55 bg-[#152128]'
-                                  : 'border-[var(--mist-soft-ice)]/14 bg-[#11191E]/65 hover:border-[var(--brand-luminous-cyan)]/35'
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-1">
-                                <span className="font-data text-[10px] font-bold uppercase text-[var(--brand-luminous-cyan)]">
-                                  {formatYearMonth(m.mes)}
-                                </span>
-                                <span className="font-data text-[10px] text-[var(--mist-soft-ice)]">
-                                  {m.unidades === 0
-                                    ? 'sem vendas'
-                                    : `${formatNumber(m.unidades)} un.`}
-                                </span>
-                              </div>
-                              <p className="font-data text-xs font-bold text-[var(--brand-pure-white)] mt-1 whitespace-nowrap">
-                                {m.unidades === 0
-                                  ? '—'
-                                  : formatCompactCents(m.valorVendaCents)}
-                              </p>
-                              <p
-                                className={`font-data text-[10px] whitespace-nowrap mt-0.5 ${
-                                  m.margemBrutaCents !== null && m.margemBrutaCents < 0
-                                    ? 'text-[var(--status-critical)]'
-                                    : 'text-[var(--mist-soft-ice)]'
-                                }`}
-                              >
-                                {m.unidades === 0
-                                  ? '—'
-                                  : `Margem ${formatCompactCents(m.margemBrutaCents)}`}
-                              </p>
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                    <MissingDataCaption
-                      semDado={data.serieMensal.semDado}
-                      darkSurface
-                    />
-                  </>
-                ) : (
-                  <p className="text-xs text-[var(--mist-soft-ice)] py-4">
-                    Nenhum mês disponível no período selecionado.
-                  </p>
-                )}
-              </div>
-              )}
+              {show('vendas') && <GarageSalesSeries data={data} borderTop={!only} />}
             </>
           )}
         </div>
@@ -1229,5 +708,614 @@ export function GarageHero({
       </div>
       )}
     </section>
+  );
+}
+
+/* ============================================================================
+ * Série "Vendas por mês" (gráfico SVG com eixo fixo, rolagem lateral e detalhe do mês).
+ * Usada no modal "Vendas por mês" (GarageHero only="vendas") e no hero grande do painel
+ * (`fill` + `monthList={false}`). Só desenha o que a API entregou.
+ * ============================================================================ */
+interface GarageSalesSeriesProps {
+  data: GaragePanelData;
+  /** Linha divisória em cima (hero completo antigo). */
+  borderTop?: boolean;
+  /** Ocupa a altura que sobrar no pai (o pai precisa ser flex-col com altura definida). */
+  fill?: boolean;
+  /** Cartões mês a mês abaixo do gráfico (alternativa acessível); no hero ficam só no modal. */
+  monthList?: boolean;
+  /** Texto do período no título (ex.: "30 dias"). */
+  periodLabel?: string;
+  /** Botão "ver detalhes" no cabeçalho (abre o modal). */
+  onOpenDetail?: () => void;
+}
+
+export function GarageSalesSeries({
+  data,
+  borderTop = false,
+  fill = false,
+  monthList = true,
+  periodLabel,
+  onOpenDetail,
+}: GarageSalesSeriesProps) {
+  const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
+  // Largura real da caixa do grafico: ele e desenhado nela (texto no tamanho natural) em vez de encolher por escala.
+  const chartBoxRef = useRef<HTMLDivElement | null>(null);
+  const [chartBoxW, setChartBoxW] = useState(560);
+  const [chartBoxH, setChartBoxH] = useState(0);
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width;
+      const h = entries[0]?.contentRect.height;
+      if (w && Math.abs(w - chartBoxW) > 1) setChartBoxW(w);
+      if (fill && h && Math.abs(h - chartBoxH) > 1) setChartBoxH(h);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [chartBoxW, chartBoxH, fill, data]);
+
+  // Geometria do gráfico SVG inline "Vendas por mês"
+  const chartSpec = useMemo(() => {
+    const meses = data?.serieMensal.meses ?? [];
+    if (meses.length === 0) return null;
+
+    const maxPositive = meses.reduce((acc, m) => {
+      const s = m.valorVendaCents ?? 0;
+      const g = m.margemBrutaCents ?? 0;
+      return Math.max(acc, s, g);
+    }, 0);
+
+    const minNegative = meses.reduce((acc, m) => {
+      const g = m.margemBrutaCents ?? 0;
+      return Math.min(acc, g);
+    }, 0);
+
+    const hasNegative = minNegative < 0;
+    // Sem nenhum valor no período o eixo não tem escala: nada de ticks nem rótulos de R$.
+    const hasScale = maxPositive > 0 || hasNegative;
+    const showPositiveTicks = maxPositive > 0;
+    const topMax =
+      maxPositive > 0
+        ? maxPositive * 1.12
+        : hasNegative
+          ? Math.abs(minNegative) * 0.5
+          : 1;
+    // O piso negativo ganha altura mínima para o rótulo não colidir com o "R$ 0".
+    const bottomMin = hasNegative
+      ? Math.max(Math.abs(minNegative) * 1.25, topMax * 0.2)
+      : 0;
+
+    // No modo `fill` (hero) o gráfico ocupa a altura que sobrar na caixa; no modal fica em 196.
+    const height = fill ? Math.max(90, Math.round(chartBoxH)) : 196;
+    const padLeft = 64;
+    const padRight = 10;
+    // Cada mes tem largura minima: se nao couberem, o grafico rola na horizontal (nunca encolhe barras e texto).
+    const MIN_GROUP_W = 44;
+    const width = Math.max(Math.round(chartBoxW), padLeft + padRight + Math.max(1, meses.length) * MIN_GROUP_W);
+    const padTop = 16;
+    const padBottom = 32;
+    const plotHeight = height - padTop - padBottom;
+
+    const totalRange = topMax + bottomMin;
+    const baselineY = padTop + (topMax / totalRange) * plotHeight;
+    const floorY = height - padBottom;
+    const positiveHeight = baselineY - padTop;
+    const tickRatios = showPositiveTicks
+      ? positiveHeight >= 64
+        ? [0.5, 1]
+        : positiveHeight >= 30
+          ? [1]
+          : []
+      : [];
+    const groupW = (width - padLeft - padRight) / Math.max(1, meses.length);
+
+    const summary = meses
+      .map((m) =>
+        m.unidades === 0
+          ? `${formatYearMonth(m.mes)}: sem vendas`
+          : `${formatYearMonth(m.mes)}: ${m.unidades} unidade(s), venda ${formatCents(
+              m.valorVendaCents
+            )}, margem ${formatCents(m.margemBrutaCents)}`
+      )
+      .join('; ');
+
+    return {
+      meses,
+      width,
+      height,
+      padLeft,
+      padRight,
+      padTop,
+      padBottom,
+      plotHeight,
+      topMax,
+      bottomMin,
+      totalRange,
+      baselineY,
+      floorY,
+      tickRatios,
+      groupW,
+      hasNegative,
+      hasScale,
+      summary,
+    };
+  }, [data, chartBoxW, chartBoxH, fill]);
+
+  // Quando o grafico rola, ele abre mostrando os meses mais recentes (a direita).
+  useEffect(() => {
+    const el = chartBoxRef.current;
+    if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
+  }, [chartSpec?.width]);
+
+  const activeMonth =
+    chartSpec && hoveredMonthIdx !== null
+      ? chartSpec.meses[hoveredMonthIdx] ?? null
+      : null;
+
+  return (
+              <div className={`pt-1 ${borderTop ? 'border-t' : ''} border-[var(--mist-soft-ice)]/14 flex flex-col ${fill ? 'gap-2 flex-1 min-h-0' : 'gap-3'}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className={monthList ? '' : 'flex flex-wrap items-baseline gap-x-4 gap-y-0.5'}>
+                    <h3 className="font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--mist-soft-ice)]">
+                      Vendas por mês{periodLabel ? ` · ${periodLabel}` : ''}
+                    </h3>
+                    {!monthList && activeMonth && (
+                      <p className="font-data text-[11px] text-[var(--mist-soft-ice)]">
+                        <strong className="text-[var(--brand-luminous-cyan)] uppercase">{formatYearMonth(activeMonth.mes)}</strong>
+                        {activeMonth.unidades === 0
+                          ? ' · sem vendas'
+                          : ` · ${formatNumber(activeMonth.unidades)} un. · venda ${formatCents(activeMonth.valorVendaCents)} · margem ${formatCents(activeMonth.margemBrutaCents)}`}
+                      </p>
+                    )}
+                    <div className={`${monthList ? 'mt-1' : ''} flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--mist-soft-ice)] ${!monthList && activeMonth ? 'hidden' : 'flex'}`}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2 rounded-[2px] bg-[var(--brand-cyan-teal)]" aria-hidden="true" />
+                        Valor de venda
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-2 rounded-[2px] bg-[var(--status-regular)]" aria-hidden="true" />
+                        Margem bruta
+                      </span>
+                      {chartSpec?.hasNegative && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2 rounded-[2px] bg-[var(--status-critical)]" aria-hidden="true" />
+                          Margem negativa
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {onOpenDetail && (
+                      <button
+                        type="button"
+                        onClick={onOpenDetail}
+                        aria-haspopup="dialog"
+                        className="min-h-[30px] px-2 rounded-lg text-xs font-bold text-[#68ACBF] hover:text-[#FDFEFF] inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                      >
+                        <span className="hidden sm:inline">detalhes</span>
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                    <BlockInfoPopover
+                      title="Vendas por mês"
+                      block={data.serieMensal}
+                      generatedAt={data.geradoEm}
+                      darkSurface
+                    />
+                  </div>
+                </div>
+
+                {/* Detalhe interativo do mês sob hover/foco */}
+                <div className={`min-h-[30px] rounded-lg bg-[#11191E]/90 border border-[var(--mist-soft-ice)]/14 px-3 py-1.5 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs ${monthList ? 'flex' : 'hidden'}`}>
+                  {activeMonth ? (
+                    activeMonth.unidades === 0 ? (
+                      <span className="font-data text-[var(--mist-soft-ice)]">
+                        <strong className="text-[var(--brand-pure-white)] uppercase">
+                          {formatYearMonth(activeMonth.mes)}
+                        </strong>{' '}
+                        · sem vendas
+                      </span>
+                    ) : (
+                      <>
+                        <span className="font-data font-bold text-[var(--brand-luminous-cyan)] uppercase">
+                          {formatYearMonth(activeMonth.mes)} ·{' '}
+                          {formatNumber(activeMonth.unidades)}{' '}
+                          {activeMonth.unidades === 1 ? 'unidade' : 'unidades'}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 font-data">
+                          <span className="text-[var(--mist-soft-ice)]">
+                            Venda:{' '}
+                            <strong className="text-[var(--brand-pure-white)] whitespace-nowrap">
+                              {formatCents(activeMonth.valorVendaCents)}
+                            </strong>
+                          </span>
+                          <span className="text-[var(--mist-soft-ice)]">
+                            Margem:{' '}
+                            <strong
+                              className={`whitespace-nowrap ${
+                                activeMonth.margemBrutaCents !== null &&
+                                activeMonth.margemBrutaCents < 0
+                                  ? 'text-[var(--status-critical)]'
+                                  : 'text-[var(--brand-pure-white)]'
+                              }`}
+                            >
+                              {formatCents(activeMonth.margemBrutaCents)}
+                            </strong>
+                          </span>
+                        </div>
+                      </>
+                    )
+                  ) : (
+                    <span className="text-[var(--mist-slate)] text-[11px]">
+                      {monthList ? 'Passe o cursor ou selecione um mês abaixo para inspecionar vendas e margem bruta.' : 'Passe o cursor sobre um mês para inspecionar vendas e margem bruta.'}
+                    </span>
+                  )}
+                </div>
+
+                {chartSpec && chartSpec.meses.length > 0 ? (
+                  <>
+                    <div className={`relative ${fill ? 'flex-1 min-h-[110px] [@media(max-height:820px)]:min-h-[96px]' : ''}`}>
+                    <div
+                      ref={chartBoxRef}
+                      className={`${fill ? 'absolute inset-0' : 'w-full'} overflow-x-auto overflow-y-hidden overscroll-x-contain`}
+                      tabIndex={chartSpec.width > chartBoxW + 1 ? 0 : -1}
+                      aria-label={chartSpec.width > chartBoxW + 1 ? 'Gráfico de vendas por mês: role para o lado para ver os meses anteriores' : undefined}
+                    >
+                      <svg
+                        viewBox={`0 0 ${chartSpec.width} ${chartSpec.height}`}
+                        width={chartSpec.width}
+                        height={chartSpec.height}
+                        role="img"
+                        aria-label={`Gráfico de vendas por mês: ${chartSpec.summary}`}
+                        className="block select-none max-w-none"
+                      >
+                        <defs>
+                          <linearGradient id="garageSaleBar" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0" stopColor="var(--brand-luminous-cyan)" />
+                            <stop offset="1" stopColor="var(--brand-cyan-teal)" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Linhas de grade + ticks do eixo Y (só quando há valor no período) */}
+                        {chartSpec.tickRatios.map((ratio) => {
+                          const y =
+                            chartSpec.padTop +
+                            (1 - ratio) * (chartSpec.baselineY - chartSpec.padTop);
+                          const tickCents = Math.round(chartSpec.topMax * ratio);
+                          return (
+                            <g key={ratio}>
+                              <line
+                                x1={chartSpec.padLeft}
+                                x2={chartSpec.width - chartSpec.padRight}
+                                y1={y}
+                                y2={y}
+                                stroke="rgba(156, 185, 193, 0.1)"
+                                strokeDasharray="3 4"
+                              />
+                              <text
+                                x={chartSpec.padLeft - 8}
+                                y={y + 3}
+                                textAnchor="end"
+                                fill="var(--mist-slate)"
+                                fontSize="9.5"
+                                fontFamily="JetBrains Mono, monospace"
+                              >
+                                {formatCompactCents(tickCents)}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Linha base (zero). O rótulo "R$ 0" só aparece quando existe escala;
+                            com piso negativo ele sobe para cima da linha e não colide com o rótulo do piso. */}
+                        <line
+                          x1={chartSpec.padLeft}
+                          x2={chartSpec.width - chartSpec.padRight}
+                          y1={chartSpec.baselineY}
+                          y2={chartSpec.baselineY}
+                          stroke="rgba(156, 185, 193, 0.28)"
+                          strokeWidth="1"
+                        />
+                        {chartSpec.hasScale && (
+                          <text
+                            x={chartSpec.padLeft - 8}
+                            y={
+                              chartSpec.hasNegative
+                                ? chartSpec.baselineY - 4
+                                : chartSpec.baselineY + 3
+                            }
+                            textAnchor="end"
+                            fill="var(--mist-soft-ice)"
+                            fontSize="9.5"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            R$ 0
+                          </text>
+                        )}
+
+                        {/* Piso negativo quando houver margem negativa (rótulo abaixo da linha do piso) */}
+                        {chartSpec.hasNegative && (
+                          <g>
+                            <line
+                              x1={chartSpec.padLeft}
+                              x2={chartSpec.width - chartSpec.padRight}
+                              y1={chartSpec.floorY}
+                              y2={chartSpec.floorY}
+                              stroke="var(--status-critical-border)"
+                              strokeDasharray="3 4"
+                            />
+                            <text
+                              x={chartSpec.padLeft - 8}
+                              y={chartSpec.floorY + 11}
+                              textAnchor="end"
+                              fill="var(--status-critical)"
+                              fontSize="9.5"
+                              fontFamily="JetBrains Mono, monospace"
+                            >
+                              {formatCompactCents(-Math.round(chartSpec.bottomMin))}
+                            </text>
+                          </g>
+                        )}
+
+                        {chartSpec.meses.map((m, idx) => {
+                          const gx = chartSpec.padLeft + idx * chartSpec.groupW;
+                          const centerX = gx + chartSpec.groupW / 2;
+                          // Poucos meses = grupo largo: a barra cresce (até 56 px) para nunca virar um risco solto.
+                          const barW = Math.min(chartSpec.groupW >= 160 ? 56 : 28, Math.max(14, chartSpec.groupW * 0.24));
+                          const showValues = chartSpec.groupW >= 120;
+                          const gap = 6;
+                          const isHovered = hoveredMonthIdx === idx;
+
+                          const saleVal = m.valorVendaCents ?? 0;
+                          const marginVal = m.margemBrutaCents ?? 0;
+
+                          const posScale =
+                            (chartSpec.baselineY - chartSpec.padTop) / chartSpec.topMax;
+                          const negScale =
+                            chartSpec.bottomMin > 0
+                              ? (chartSpec.floorY - chartSpec.baselineY) /
+                                chartSpec.bottomMin
+                              : 0;
+
+                          const saleH =
+                            m.valorVendaCents !== null && saleVal > 0
+                              ? Math.max(4, saleVal * posScale)
+                              : 0;
+                          const marginH =
+                            m.margemBrutaCents !== null && marginVal !== 0
+                              ? Math.max(
+                                  4,
+                                  Math.abs(marginVal) *
+                                    (marginVal >= 0 ? posScale : negScale)
+                                )
+                              : 0;
+
+                          const saleX = centerX - barW - gap / 2;
+                          const marginX = centerX + gap / 2;
+                          const marginY =
+                            marginVal >= 0
+                              ? chartSpec.baselineY - marginH
+                              : chartSpec.baselineY;
+
+                          return (
+                            <g
+                              key={m.mes}
+                              onMouseEnter={() => setHoveredMonthIdx(idx)}
+                              onMouseLeave={() => setHoveredMonthIdx(null)}
+                              onClick={() =>
+                                setHoveredMonthIdx((prev) => (prev === idx ? null : idx))
+                              }
+                              className="cursor-pointer"
+                            >
+                              {/* Área de toque/hover da coluna */}
+                              <rect
+                                x={gx + 2}
+                                y={chartSpec.padTop - 4}
+                                width={Math.max(10, chartSpec.groupW - 4)}
+                                height={chartSpec.plotHeight + 24}
+                                rx={8}
+                                fill={
+                                  isHovered
+                                    ? 'rgba(104, 172, 191, 0.10)'
+                                    : 'transparent'
+                                }
+                              />
+
+                              {m.unidades === 0 ? (
+                                <text
+                                  x={centerX}
+                                  y={chartSpec.baselineY - 8}
+                                  textAnchor="middle"
+                                  fill="var(--mist-slate)"
+                                  fontSize="10"
+                                  fontFamily="JetBrains Mono, monospace"
+                                >
+                                  sem vendas
+                                </text>
+                              ) : (
+                                <>
+                                  {saleH > 0 && (
+                                    <rect
+                                      x={saleX}
+                                      y={chartSpec.baselineY - saleH}
+                                      width={barW}
+                                      height={saleH}
+                                      rx={4}
+                                      fill="url(#garageSaleBar)"
+                                      opacity={
+                                        hoveredMonthIdx === null || isHovered ? 1 : 0.45
+                                      }
+                                    />
+                                  )}
+                                  {showValues && saleH > 0 && (
+                                    <text
+                                      x={saleX + barW / 2}
+                                      y={chartSpec.baselineY - saleH - 5}
+                                      textAnchor="middle"
+                                      fill="var(--brand-pure-white)"
+                                      fontSize="10.5"
+                                      fontWeight="700"
+                                      fontFamily="JetBrains Mono, monospace"
+                                    >
+                                      {formatCompactCents(m.valorVendaCents)}
+                                    </text>
+                                  )}
+                                  {marginH > 0 && (
+                                    <rect
+                                      x={marginX}
+                                      y={marginY}
+                                      width={barW}
+                                      height={marginH}
+                                      rx={4}
+                                      fill={
+                                        marginVal < 0
+                                          ? 'var(--status-critical)'
+                                          : 'var(--status-regular)'
+                                      }
+                                      opacity={
+                                        hoveredMonthIdx === null || isHovered ? 0.95 : 0.45
+                                      }
+                                    />
+                                  )}
+                                  {showValues && marginH > 0 && marginVal >= 0 && (
+                                    <text
+                                      x={marginX + barW / 2}
+                                      y={marginY - 5}
+                                      textAnchor="middle"
+                                      fill="var(--status-regular)"
+                                      fontSize="10.5"
+                                      fontWeight="700"
+                                      fontFamily="JetBrains Mono, monospace"
+                                    >
+                                      {formatCompactCents(m.margemBrutaCents)}
+                                    </text>
+                                  )}
+                                </>
+                              )}
+
+                              <text
+                                x={centerX}
+                                y={chartSpec.height - 8}
+                                textAnchor="middle"
+                                fill={isHovered ? 'var(--brand-pure-white)' : 'var(--mist-soft-ice)'}
+                                fontSize="11"
+                                fontWeight={isHovered ? '700' : '500'}
+                                fontFamily="JetBrains Mono, monospace"
+                              >
+                                {formatYearMonth(m.mes)}
+                              </text>
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    </div>
+                    {/* Eixo fixo: quando o grafico rola, os valores (R$) ficam parados a esquerda em vez de sumir */}
+                    {chartSpec.width > chartBoxW + 1 && (
+                      <svg
+                        aria-hidden="true"
+                        width={chartSpec.padLeft}
+                        height={chartSpec.height}
+                        className="pointer-events-none absolute left-0 top-0"
+                      >
+                        <rect x="0" y="0" width={chartSpec.padLeft} height={chartSpec.height} fill="var(--brand-obsidian-surface)" />
+                        {chartSpec.tickRatios.map((ratio) => {
+                          const y = chartSpec.padTop + (1 - ratio) * (chartSpec.baselineY - chartSpec.padTop);
+                          return (
+                            <text key={ratio} x={chartSpec.padLeft - 8} y={y + 3} textAnchor="end" fill="var(--mist-slate)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+                              {formatCompactCents(Math.round(chartSpec.topMax * ratio))}
+                            </text>
+                          );
+                        })}
+                        {chartSpec.hasScale && (
+                          <text x={chartSpec.padLeft - 8} y={chartSpec.hasNegative ? chartSpec.baselineY - 4 : chartSpec.baselineY + 3} textAnchor="end" fill="var(--mist-soft-ice)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+                            R$ 0
+                          </text>
+                        )}
+                        {chartSpec.hasNegative && (
+                          <text x={chartSpec.padLeft - 8} y={chartSpec.floorY + 11} textAnchor="end" fill="var(--status-critical)" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
+                            {formatCompactCents(-Math.round(chartSpec.bottomMin))}
+                          </text>
+                        )}
+                      </svg>
+                    )}
+                    </div>
+
+                    {!chartSpec.hasScale && (
+                      <p className="text-[11px] text-[var(--mist-soft-ice)]">
+                        Sem venda com valor e custo no período: o eixo não mostra escala.
+                      </p>
+                    )}
+
+                    {monthList && (
+                    <>
+                    {/* Alternativa acessível mês a mês */}
+                    <ul
+                      aria-label="Resumo mensal de vendas e margem bruta"
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                    >
+                      {chartSpec.meses.map((m, idx) => {
+                        const selected = hoveredMonthIdx === idx;
+                        return (
+                          <li key={m.mes}>
+                            <button
+                              type="button"
+                              onMouseEnter={() => setHoveredMonthIdx(idx)}
+                              onFocus={() => setHoveredMonthIdx(idx)}
+                              onMouseLeave={() => setHoveredMonthIdx(null)}
+                              onClick={() =>
+                                setHoveredMonthIdx((prev) => (prev === idx ? null : idx))
+                              }
+                              className={`w-full text-left rounded-lg px-2.5 py-2 border transition-colors cursor-pointer ${
+                                selected
+                                  ? 'border-[var(--brand-luminous-cyan)]/55 bg-[#152128]'
+                                  : 'border-[var(--mist-soft-ice)]/14 bg-[#11191E]/65 hover:border-[var(--brand-luminous-cyan)]/35'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="font-data text-[10px] font-bold uppercase text-[var(--brand-luminous-cyan)]">
+                                  {formatYearMonth(m.mes)}
+                                </span>
+                                <span className="font-data text-[10px] text-[var(--mist-soft-ice)]">
+                                  {m.unidades === 0
+                                    ? 'sem vendas'
+                                    : `${formatNumber(m.unidades)} un.`}
+                                </span>
+                              </div>
+                              <p className="font-data text-xs font-bold text-[var(--brand-pure-white)] mt-1 whitespace-nowrap">
+                                {m.unidades === 0
+                                  ? '—'
+                                  : formatCompactCents(m.valorVendaCents)}
+                              </p>
+                              <p
+                                className={`font-data text-[10px] whitespace-nowrap mt-0.5 ${
+                                  m.margemBrutaCents !== null && m.margemBrutaCents < 0
+                                    ? 'text-[var(--status-critical)]'
+                                    : 'text-[var(--mist-soft-ice)]'
+                                }`}
+                              >
+                                {m.unidades === 0
+                                  ? '—'
+                                  : `Margem ${formatCompactCents(m.margemBrutaCents)}`}
+                              </p>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    </>
+                    )}
+                    <MissingDataCaption
+                      semDado={data.serieMensal.semDado}
+                      darkSurface
+                    />
+                  </>
+                ) : (
+                  <p className="text-xs text-[var(--mist-soft-ice)] py-4">
+                    Nenhum mês disponível no período selecionado.
+                  </p>
+                )}
+              </div>
   );
 }
