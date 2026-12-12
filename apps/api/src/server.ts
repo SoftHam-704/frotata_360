@@ -2681,6 +2681,12 @@ export function createFrotasServer(
       // Frontend Web App (apps/web/public)
       if (method === 'GET') {
         if (serveStaticFile(pathname, res)) return;
+        // arquivo estatico inexistente (ex.: /apple-touch-icon-precomposed.png que o iOS procura) responde 404,
+        // e nao o index.html com 200: o iPhone tomava o HTML como icone e ficava sem icone na tela de inicio
+        if (/\.(png|jpe?g|gif|webp|svg|ico|js|mjs|css|map|json|webmanifest|txt|xml|woff2?|ttf)$/i.test(pathname)) {
+          sendJson(res, 404, { error: 'Recurso nao encontrado.' });
+          return;
+        }
         if (serveStaticFile('/index.html', res)) return;
       }
 

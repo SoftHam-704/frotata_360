@@ -203,3 +203,13 @@ test('Fase 50: botao Instalar app — captura o evento, esconde se instalado e n
   assert.ok(app.indexOf('<PublicDriverZeroAppView') < app.indexOf('<InstallAppButton />'));
   assert.ok(!read('apps/web/src/components/PublicDriverZeroAppView.tsx').includes('InstallAppButton'));
 });
+
+test('iOS: icone da tela de inicio sem resposta HTML falsa', () => {
+  const html = fs.readFileSync(new URL('../../apps/web/index.html', import.meta.url), 'utf8');
+  assert.match(html, /rel="apple-touch-icon" sizes="180x180" href="\/apple-touch-icon\.png"/);
+  assert.match(html, /name="apple-mobile-web-app-capable" content="yes"/);
+  assert.match(html, /name="apple-mobile-web-app-title" content="Frotas 360"/);
+  assert.ok(fs.existsSync(new URL('../../apps/web/public/apple-touch-icon-precomposed.png', import.meta.url)));
+  const srv = fs.readFileSync(new URL('../../apps/api/src/server.ts', import.meta.url), 'utf8');
+  assert.match(srv, /png\|jpe\?g\|gif\|webp\|svg\|ico/, 'arquivo estatico inexistente nao pode cair no index.html');
+});
