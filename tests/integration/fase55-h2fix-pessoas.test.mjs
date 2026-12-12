@@ -81,6 +81,7 @@ test('H2-fix I-2 (HTTP, pool simulado): consulta dentro do withTenantContext, se
         async query(sql, params = []) {
           const q = sql.trim();
           log.push({ sql: q, params });
+          if (q.startsWith('SELECT role, ativo FROM frotas.usuarios')) return { rows: [{ role: 'OPERATOR', ativo: true }], rowCount: 1 };
           if (q.includes('FROM frotas.company_settings')) {
             return { rows: [{ empresa_id: 135, business_profile: 'GARAGEM_RENAVE', dealer_cnae_principal: '4511-1/02', dealer_uf: 'PE', renave_integrator_provider: 'SERPRO_HOMOLOG', show_dealer_prep_costs: true, updated_at: new Date().toISOString() }], rowCount: 1 };
           }

@@ -349,8 +349,8 @@ function RevokeModal({
         {rule.operationType} · {rule.originUf} → {rule.destinationUf} · {REGIME_LABEL[rule.taxRegime] ?? rule.taxRegime} · versão {rule.version}
       </p>
       <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3" noValidate>
-        <Field label="Motivo da revogação" htmlFor="revoke-reason" hint="Obrigatório, mínimo de 5 caracteres.">
-          <textarea id="revoke-reason" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} className={`${FIELD_CLASS} h-auto py-2`} />
+        <Field label="Motivo da revogação" htmlFor="revoke-reason" hint="Obrigatório, de 5 a 500 caracteres.">
+          <textarea id="revoke-reason" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} className={`${FIELD_CLASS} h-auto py-2`} />
         </Field>
         <div aria-live="polite">{error && <Notice tone="error">{error}</Notice>}</div>
         <div className="flex flex-wrap gap-2">

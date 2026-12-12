@@ -41,9 +41,12 @@ const r = (template: string, action: string, roles: readonly GarageRole[], fresh
   method: 'GET', template, action, roles, write: false, ...(freshRead ? { freshRead: true } : {}),
 });
 
-/** Consulta que vai por POST (dado pessoal no corpo, fora da URL): le o corpo, nao grava e nao exige o marcador (D-86). */
+/**
+ * Consulta que vai por POST (dado pessoal no corpo, fora da URL): le o corpo, nao grava e nao exige o marcador (D-86).
+ * Rele papel e situacao no banco: confirma a quem pertence um documento, entao e leitura sensivel.
+ */
 const q = (template: string, action: string, roles: readonly GarageRole[]): RoutePolicy => ({
-  method: 'POST', template, action, roles, write: false,
+  method: 'POST', template, action, roles, write: false, freshRead: true,
 });
 
 /** `/api/v1/renave-dealer/<template>` */

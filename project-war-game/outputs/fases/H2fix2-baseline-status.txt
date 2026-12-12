@@ -1,0 +1,7 @@
+?? RECADO-DO-SUPERVISOR-ao-FROTAS360-2026-12-10-senha-de-administrador-e-auditoria.md
+?? docs/RECADO-DO-TYRESCONTROL-ao-FROTAS360-2026-12-10-migracao.md
+?? frota360.conf.txt
+?? "logotipo/Logo SoftHam Frotas 360.png"
+?? "logotipo/\303\215cone Neon 512.jpg"
+?? "logotipo/\303\215cone Neon 512_png.png"
+?? project-war-game/outputs/fases/H2fix2-baseline-status.txt

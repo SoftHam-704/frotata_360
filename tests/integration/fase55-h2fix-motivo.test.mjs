@@ -50,9 +50,9 @@ const call = async (repo, method, pathname, body) => {
   return out;
 };
 const RULE = { operationType: 'OPERACAO_TESTE', originUf: 'PE', destinationUf: 'PE', taxRegime: 'SIMPLES_NACIONAL', counterpartyType: 'PF', cfop: '5102', icmsCsosn: '102' };
-const refused = (r) => {
+const refused = (r, message = /não pode conter CPF, CNPJ, telefone ou outro número longo/) => {
   assert.equal(r.status, 422, JSON.stringify(r.body));
-  assert.match(r.body.error, /não pode conter CPF ou CNPJ/);
+  assert.match(r.body.error, message);
   assert.ok(!JSON.stringify(r.body).includes('247'), 'a recusa nao ecoa o documento');
 };
 
@@ -126,7 +126,8 @@ test('H2-fix I-1: contestacao e cancelamento de multa e contestacao pelo link pu
       ['/api/v1/public/m/tok123/decide', { decision: 'CONTESTED', cpfLast4: '4725', contestReason: `nao era eu, meu CPF e ${CPF}` }],
     ]) {
       log.length = 0;
-      refused(await post(p, body));
+      // o link publico fala so de CPF/CNPJ (decisao da direcao)
+      refused(await post(p, body), p.includes('/public/') ? /não pode conter CPF ou CNPJ\./ : undefined);
       assert.deepEqual(log.filter((l) => /traffic_fines|audit_events|driver_nomination_terms/.test(l.sql) && !/^SELECT COUNT/.test(l.sql)).map((l) => l.sql), [], `${p}: nada lido nem gravado`);
     }
     // motivo limpo passa pela conferencia e segue para a regra da rota (multa inexistente no pool simulado)

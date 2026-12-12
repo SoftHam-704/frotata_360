@@ -19,17 +19,16 @@ export function maskPersonDocument(personType: 'PF' | 'PJ' | string, document: s
   return personType === 'PF' || /^\d{11}$/.test(document.replace(/[.\-/\s]/g, '')) ? maskCpfPrivacy(document) : document;
 }
 
-/**
- * Motivo (texto livre) nao pode carregar documento de pessoa: o motivo vai para a trilha de auditoria, que nao se apaga.
- * Recusa 11 ou 14 digitos seguidos (ignorando pontuacao e espaco entre eles) e qualquer sequencia que seja CPF/CNPJ de DV valido.
- */
-export function reasonContainsPersonalDocument(text: string): boolean {
-  const raw = String(text ?? '');
-  // 11 ou 14 digitos em sequencia, com pontos, tracos, barras ou espacos entre eles. Traco SOLTO entre espacos separa
-  // valores ("85.000 - 80.000 - 75.500") e nao junta os numeros
-  for (const part of raw.split(/\s+[-–—]\s+/)) {
-    if (/\d{11}/.test(part.replace(/(?<=\d)[.\-/\s]+(?=\d)/g, ''))) return true;
-  }
+/** Numero de auto de infracao no formato ORGAO-AAAA-NNNNNNN (PRF-2026-8841209, DER-SP-2026-0441092). */
+const INFRACTION_NOTICE = /\b[A-Z]{2,}(?:-[A-Z]{2})?-\d{4}-\d{7}\b/gi;
+
+/** Tira os numeros de auto; o "|" no lugar impede que os digitos vizinhos se juntem. */
+function withoutInfractionNotices(text: string): string {
+  return text.replace(INFRACTION_NOTICE, ' | ');
+}
+
+/** CPF ou CNPJ (inclusive alfanumerico) de DV valido no texto, com ou sem pontuacao. */
+function containsValidDocument(raw: string): boolean {
   // CNPJ alfanumerico de DV valido, escrito como palavra de 14 caracteres
   for (const word of raw.toUpperCase().match(/[0-9A-Z][0-9A-Z./-]{12,17}[0-9A-Z]/g) ?? []) {
     if (isValidCnpj(word)) return true;
@@ -48,8 +47,33 @@ export function reasonContainsPersonalDocument(text: string): boolean {
   return false;
 }
 
+/**
+ * Motivo (texto livre) nao pode carregar documento de pessoa: o motivo vai para a trilha de auditoria, que nao se apaga.
+ * Recusa 11 ou 14 digitos seguidos (ignorando pontuacao e espaco entre eles) e qualquer sequencia que seja CPF/CNPJ de DV valido.
+ * Numero de auto de infracao nao conta na regra dos 11 digitos; o DV e conferido no texto original.
+ */
+export function reasonContainsPersonalDocument(text: string): boolean {
+  const raw = String(text ?? '');
+  // 11 ou 14 digitos em sequencia, com pontos, tracos, barras ou espacos entre eles. Traco SOLTO entre espacos separa
+  // valores ("85.000 - 80.000 - 75.500") e nao junta os numeros
+  for (const part of withoutInfractionNotices(raw).split(/\s+[-–—]\s+/)) {
+    if (/\d{11}/.test(part.replace(/(?<=\d)[.\-/\s]+(?=\d)/g, ''))) return true;
+  }
+  return containsValidDocument(raw);
+}
+
+/**
+ * Link publico do motorista (decisao da direcao, opcao a): SOMENTE CPF/CNPJ de DV valido. Telefone, RENAVAM, protocolo
+ * e numero de auto passam.
+ */
+export function publicReasonContainsPersonalDocument(text: string): boolean {
+  return containsValidDocument(withoutInfractionNotices(String(text ?? '')));
+}
+
 export const REASON_WITH_DOCUMENT_MESSAGE =
-  'O motivo não pode conter CPF ou CNPJ (nem números de documento). Descreva a situação sem dados pessoais.';
+  'O motivo não pode conter CPF, CNPJ, telefone ou outro número longo. Descreva a situação sem o número.';
+export const PUBLIC_REASON_WITH_DOCUMENT_MESSAGE =
+  'O motivo não pode conter CPF ou CNPJ. Descreva a situação sem esse número.';
 
 export type ReasonCheck = { ok: true; reason: string } | { ok: false; error: string };
 

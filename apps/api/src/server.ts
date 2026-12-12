@@ -36,7 +36,9 @@ import {
 import {
   maskPersonDocument,
   reasonContainsPersonalDocument,
+  publicReasonContainsPersonalDocument,
   REASON_WITH_DOCUMENT_MESSAGE,
+  PUBLIC_REASON_WITH_DOCUMENT_MESSAGE,
 } from '../../../packages/shared-domain/src/personal-data.ts';
 import {
   CompanyProfileError,
@@ -80,6 +82,7 @@ import {
   updateVehiclePg,
 } from './infra/control-tower-pg.ts';
 import { TowerPeriodError } from './infra/control-tower-domain.ts';
+import { createUserRateLimiter } from './infra/rate-limit.ts';
 import { TenantAccessError, withTenantContext, type PgPoolLike } from './infra/tenant-schema.ts';
 import {
   connectWhatsappQrPg,
@@ -450,6 +453,10 @@ export function createFrotasServer(
   store: FrotasStore,
   options?: FrotasServerOptions,
 ): http.Server {
+  // H2-fix2 I-A: 20 consultas de documento por minuto por usuario, em memoria (um unico processo PM2; reiniciar zera)
+  const allowDocumentLookup = createUserRateLimiter(20, 60_000);
+  // teto diario: so o limite por minuto ainda permitiria varrer os CPFs possiveis em menos de 8 h
+  const allowDocumentLookupDaily = createUserRateLimiter(200, 86_400_000);
   return http.createServer(async (req, res) => {
     try {
       const method = req.method ?? 'GET';
@@ -702,9 +709,9 @@ export function createFrotasServer(
           sendJson(res, 400, { error: 'Informe decision: ACCEPTED ou CONTESTED.' });
           return;
         }
-        // D-66r: o motivo vai para a trilha de auditoria, entao nao carrega CPF/CNPJ
-        if (body.decision === 'CONTESTED' && reasonContainsPersonalDocument(body.contestReason ?? '')) {
-          sendJson(res, 422, { error: REASON_WITH_DOCUMENT_MESSAGE });
+        // D-66r: o motivo vai para a trilha de auditoria, entao nao carrega CPF/CNPJ (aqui so o de DV valido)
+        if (body.decision === 'CONTESTED' && publicReasonContainsPersonalDocument(body.contestReason ?? '')) {
+          sendJson(res, 422, { error: PUBLIC_REASON_WITH_DOCUMENT_MESSAGE });
           return;
         }
         const userAgent = String(req.headers['user-agent'] ?? 'unknown');
@@ -1119,6 +1126,14 @@ export function createFrotasServer(
 
             // I-2: procura pelo numero inteiro (no corpo: nao vai para URL, log nem trilha) e devolve so o mascarado
             if (method === 'POST' && pathname === '/api/v1/renave-dealer/people/lookup') {
+              if (!allowDocumentLookup(`${tenantId}:${auth.sub}`)) {
+                sendJson(res, 429, { error: 'Muitas consultas de documento seguidas. Aguarde um minuto e tente de novo.' });
+                return;
+              }
+              if (!allowDocumentLookupDaily(`${tenantId}:${auth.sub}`)) {
+                sendJson(res, 429, { error: 'Limite diário de consultas de documento atingido. Procure o gerente.' });
+                return;
+              }
               const documento = normalizeLookupDocument(takeBody<{ documento?: unknown }>().documento);
               if (!documento) {
                 sendJson(res, 422, { error: 'Informe o documento completo: CPF com 11 dígitos ou CNPJ com 14 caracteres.' });

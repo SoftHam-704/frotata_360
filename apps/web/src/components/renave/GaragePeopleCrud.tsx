@@ -160,7 +160,7 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
     if (row.personType === 'PF' || row.document.includes('*')) {
       // a lista traz o CPF mascarado: so a ficha (gerente e dono) devolve o numero inteiro
       if (!canSeeFullCpf) {
-        showToast('warning', 'Para alterar o cadastro de uma pessoa física, peça ao gerente da loja.');
+        showToast('warning', 'Para alterar este cadastro, peça ao gerente da loja.');
         return;
       }
       try {
@@ -205,7 +205,13 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
     setSaving(true);
     try {
       // documento ja cadastrado em OUTRA ficha: nao sobrescreve em silencio; avisa e abre a existente
-      const found = (await lookupRenaveDealerPersonApi(authToken, documentForApi(draft.personType, draft.document))).pessoa;
+      let found: Awaited<ReturnType<typeof lookupRenaveDealerPersonApi>>['pessoa'];
+      try {
+        found = (await lookupRenaveDealerPersonApi(authToken, documentForApi(draft.personType, draft.document))).pessoa;
+      } catch (err) {
+        showToast('critical', `Nada foi gravado. ${err instanceof Error ? err.message : 'Falha ao procurar o documento.'}`);
+        return;
+      }
       if (found && found.id !== editingId) {
         const who = `${found.fullName} (${displayDoc(found.personType, found.document)})`;
         if (found.personType === 'PJ' && !found.document.includes('*')) {
