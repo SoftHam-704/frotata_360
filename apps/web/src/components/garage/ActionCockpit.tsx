@@ -17,6 +17,7 @@ import {
   formatNumber,
   getAptitudeMeta,
   getDivergenceCodeLabel,
+  compareCockpitRows,
   getSeverityMeta,
   getStockStateMeta,
 } from './format';
@@ -36,7 +37,7 @@ import type {
   GarageVehicleRow,
 } from './types';
 
-type CockpitTab =
+export type CockpitTab =
   | 'divergencias'
   | 'operacoes'
   | 'aptidao'
@@ -44,7 +45,7 @@ type CockpitTab =
 
 type CockpitSort = 'severidade' | 'placa';
 
-interface CockpitRowItem {
+export interface CockpitRowItem {
   key: string;
   stockVehicleId: string;
   placa: string | null;
@@ -54,6 +55,8 @@ interface CockpitRowItem {
   /** Rótulo em português do código (código desconhecido aparece como ele mesmo). */
   codigoLabel: string;
   mensagem: string;
+  /** Dias desde a venda (só nas transferências em aberto; vem do servidor). */
+  dias?: number | null;
 }
 
 interface ActionCockpitProps {
@@ -70,12 +73,68 @@ interface ActionCockpitProps {
   onInspectVehicle?: (vehicle: GarageVehicleRow) => void;
   /** Incrementado quando um veículo é focado a partir do Hero ou da Lista. */
   dossierFocusTick?: number;
+  /** Aba aberta de início (a tela única abre na aba que o gerente estava vendo). */
+  initialTab?: CockpitTab;
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, WARNING: 1 };
-const severityRank = (s: string) => SEVERITY_RANK[s] ?? 2;
+/** Linhas normalizadas de uma aba da fila (a mesma regra do cockpit e do resumo da tela única). */
+export function buildCockpitRows(data: GaragePanelData, activeTab: CockpitTab): CockpitRowItem[] {
+  const fila = data.filaAcao;
+
+  if (activeTab === 'divergencias') {
+    return fila.divergencias.itens.map((item, idx) => ({
+      key: `div-${item.stockVehicleId}-${item.codigo}-${idx}`,
+      stockVehicleId: item.stockVehicleId,
+      placa: item.placa,
+      severidade: item.severidade,
+      codigo: item.codigo,
+      codigoLabel: getDivergenceCodeLabel(item.codigo),
+      mensagem: item.mensagem,
+    }));
+  }
+
+  if (activeTab === 'operacoes') {
+    return fila.operacoes.itens.map((op, idx) => ({
+      key: `op-${op.id ?? op.stockVehicleId}-${idx}`,
+      stockVehicleId: op.stockVehicleId,
+      placa: op.placa,
+      severidade: 'WARNING',
+      codigo: op.operationType ?? 'OPERACAO_RENAVE',
+      codigoLabel: op.operationType ?? 'Operação RENAVE',
+      mensagem:
+        op.errorMessageUser ??
+        `Operação RENAVE com status ${op.status ?? 'pendente'}, aguardando ação.`,
+    }));
+  }
+
+  if (activeTab === 'aptidao') {
+    return (fila.aptidaoPendente.itens ?? []).map((item, idx) => ({
+      key: `apt-${item.stockVehicleId}-${idx}`,
+      stockVehicleId: item.stockVehicleId,
+      placa: item.placa,
+      severidade: 'WARNING',
+      codigo: 'APTIDAO_PENDENTE',
+      codigoLabel: getDivergenceCodeLabel('APTIDAO_PENDENTE'),
+      mensagem: 'Veículo ainda sem consulta de aptidão RENAVE.',
+    }));
+  }
+
+  return (fila.transferenciasEmAberto.itens ?? []).map((item, idx) => ({
+    key: `tr-${item.stockVehicleId}-${idx}`,
+    stockVehicleId: item.stockVehicleId,
+    placa: item.placa,
+    severidade: 'WARNING',
+    codigo: 'VENDIDO_AGUARDANDO_CRV',
+    codigoLabel: getStockStateMeta('VENDIDO_AGUARDANDO_CRV').label,
+    dias: item.dias,
+    mensagem:
+      item.dias === null
+        ? 'Veículo vendido aguardando a transferência do CRV (sem data de venda para contar os dias).'
+        : `Veículo vendido há ${formatNumber(item.dias)} dia(s) aguardando a transferência do CRV.`,
+  }));
+}
 
 export function ActionCockpit({
   data,
@@ -90,9 +149,10 @@ export function ActionCockpit({
   busyVehicleId,
   onInspectVehicle,
   dossierFocusTick = 0,
+  initialTab,
 }: ActionCockpitProps) {
   const prefersReducedMotion = useReducedMotion();
-  const [activeTab, setActiveTab] = useState<CockpitTab>('divergencias');
+  const [activeTab, setActiveTab] = useState<CockpitTab>(initialTab ?? 'divergencias');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<CockpitSort>('severidade');
   const [dossierHighlighted, setDossierHighlighted] = useState(false);
@@ -129,7 +189,7 @@ export function ActionCockpit({
 
   // Abre na primeira aba com pendencias (ordem: divergencias, operacoes, aptidao, transferencias),
   // so enquanto o usuario nao escolheu uma aba; uma escolha manual nunca e trocada.
-  const [tabChosenByUser, setTabChosenByUser] = useState(false);
+  const [tabChosenByUser, setTabChosenByUser] = useState(initialTab !== undefined);
   useEffect(() => {
     if (tabChosenByUser || !data) return;
     const order: Array<[CockpitTab, number]> = [
@@ -143,61 +203,10 @@ export function ActionCockpit({
   }, [data, totals, tabChosenByUser, activeTab]);
 
   // Linhas normalizadas de cada aba: só o que a API entregou, sem dados inventados
-  const tabRows = useMemo<CockpitRowItem[]>(() => {
-    if (!data) return [];
-    const fila = data.filaAcao;
-
-    if (activeTab === 'divergencias') {
-      return fila.divergencias.itens.map((item, idx) => ({
-        key: `div-${item.stockVehicleId}-${item.codigo}-${idx}`,
-        stockVehicleId: item.stockVehicleId,
-        placa: item.placa,
-        severidade: item.severidade,
-        codigo: item.codigo,
-        codigoLabel: getDivergenceCodeLabel(item.codigo),
-        mensagem: item.mensagem,
-      }));
-    }
-
-    if (activeTab === 'operacoes') {
-      return fila.operacoes.itens.map((op, idx) => ({
-        key: `op-${op.id ?? op.stockVehicleId}-${idx}`,
-        stockVehicleId: op.stockVehicleId,
-        placa: op.placa,
-        severidade: 'WARNING',
-        codigo: op.operationType ?? 'OPERACAO_RENAVE',
-        codigoLabel: op.operationType ?? 'Operação RENAVE',
-        mensagem:
-          op.errorMessageUser ??
-          `Operação RENAVE com status ${op.status ?? 'pendente'}, aguardando ação.`,
-      }));
-    }
-
-    if (activeTab === 'aptidao') {
-      return (fila.aptidaoPendente.itens ?? []).map((item, idx) => ({
-        key: `apt-${item.stockVehicleId}-${idx}`,
-        stockVehicleId: item.stockVehicleId,
-        placa: item.placa,
-        severidade: 'WARNING',
-        codigo: 'APTIDAO_PENDENTE',
-        codigoLabel: getDivergenceCodeLabel('APTIDAO_PENDENTE'),
-        mensagem: 'Veículo ainda sem consulta de aptidão RENAVE.',
-      }));
-    }
-
-    return (fila.transferenciasEmAberto.itens ?? []).map((item, idx) => ({
-      key: `tr-${item.stockVehicleId}-${idx}`,
-      stockVehicleId: item.stockVehicleId,
-      placa: item.placa,
-      severidade: 'WARNING',
-      codigo: 'VENDIDO_AGUARDANDO_CRV',
-      codigoLabel: getStockStateMeta('VENDIDO_AGUARDANDO_CRV').label,
-      mensagem:
-        item.dias === null
-          ? 'Veículo vendido aguardando a transferência do CRV (sem data de venda para contar os dias).'
-          : `Veículo vendido há ${formatNumber(item.dias)} dia(s) aguardando a transferência do CRV.`,
-    }));
-  }, [activeTab, data]);
+  const tabRows = useMemo<CockpitRowItem[]>(
+    () => (data ? buildCockpitRows(data, activeTab) : []),
+    [activeTab, data]
+  );
 
   // Quantos itens da aba o servidor devolveu a menos que o total (limite da fila)
   const tabTotal = useMemo(() => {
@@ -223,9 +232,7 @@ export function ActionCockpit({
       if (sortBy === 'placa') {
         return (a.placa ?? '').localeCompare(b.placa ?? '', 'pt-BR');
       }
-      const diff = severityRank(a.severidade) - severityRank(b.severidade);
-      if (diff !== 0) return diff;
-      return (a.placa ?? '').localeCompare(b.placa ?? '', 'pt-BR');
+      return compareCockpitRows(a, b);
     });
   }, [searchQuery, sortBy, tabRows]);
 
@@ -827,7 +834,7 @@ export function ActionCockpit({
                       className="flex-1 min-h-[40px] px-3 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <ClipboardCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Ver ficha na lista</span>
+                      <span>Abrir no estoque</span>
                     </button>
                   </div>
                 </>

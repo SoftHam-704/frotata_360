@@ -316,3 +316,37 @@ export function maskGarageCnpj(raw: string): string {
   if (parts[4]) out += `-${parts[4]}`;
   return out;
 }
+
+/**
+ * Forma compacta dos cards: nunca arredonda para cima (trunca), com 1 casa em "mil" e até 2 em "mi",
+ * sem zeros sobrando. R$ 11.700 -> "R$ 11,7 mil"; R$ 1.031.900 -> "R$ 1,03 mi". O valor completo
+ * fica no title do card e no modal.
+ */
+export function formatCardCents(cents: Cents | undefined): string {
+  if (cents === null || cents === undefined || !Number.isFinite(cents)) return '—';
+  const abs = Math.abs(Math.trunc(cents));
+  const sign = cents < 0 ? '-' : '';
+  const nf = (n: number, max: number) =>
+    n.toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: max });
+  if (abs >= 100_000_000) return `${sign}R$ ${nf(Math.floor(abs / 1_000_000) / 100, 2)} mi`;
+  if (abs >= 100_000) return `${sign}R$ ${nf(Math.floor(abs / 10_000) / 10, 1)} mil`;
+  return formatCents(cents);
+}
+
+/** Itens da fila: gravidade primeiro; na mesma gravidade, o maior atraso (dias) primeiro; sem dias por último; placa desempata. */
+export function compareCockpitRows(
+  a: { severidade: string; dias?: number | null; placa: string | null },
+  b: { severidade: string; dias?: number | null; placa: string | null }
+): number {
+  const rank = (s: string) => (s === 'CRITICAL' ? 0 : s === 'WARNING' ? 1 : 2);
+  const diff = rank(a.severidade) - rank(b.severidade);
+  if (diff !== 0) return diff;
+  const da = a.dias ?? null;
+  const db = b.dias ?? null;
+  if (da !== db) {
+    if (da === null) return 1;
+    if (db === null) return -1;
+    return db - da;
+  }
+  return (a.placa ?? '').localeCompare(b.placa ?? '', 'pt-BR');
+}

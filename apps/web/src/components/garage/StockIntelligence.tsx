@@ -36,6 +36,8 @@ interface StockIntelligenceProps {
   onSelectBrand: (brand: string | null) => void;
   onRefresh: () => void;
   onOpenSettings: () => void;
+  /** Mostra só um conjunto (usado dentro dos modais da tela única); sem isso, a linha completa. */
+  only?: 'idadeMarcas' | 'regularidade';
 }
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
@@ -49,7 +51,10 @@ export function StockIntelligence({
   onSelectBrand,
   onRefresh,
   onOpenSettings,
+  only,
 }: StockIntelligenceProps) {
+  const showAge = !only || only === 'idadeMarcas';
+  const showReadiness = !only || only === 'regularidade';
   const prefersReducedMotion = useReducedMotion();
   const [hoveredBrand, setHoveredBrand] = useState<string | null>(null);
 
@@ -120,11 +125,12 @@ export function StockIntelligence({
   return (
     <section
       aria-label="Inteligência de estoque e regularidade da loja"
-      className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
+      className={only ? 'flex flex-col gap-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch'}
     >
       {/* ====================================================================
           ESQUERDA (7 col): Idade do Estoque + Composição por Marca
           ==================================================================== */}
+      {showAge && (
       <motion.div
         {...(prefersReducedMotion
           ? {}
@@ -419,10 +425,12 @@ export function StockIntelligence({
           )}
         </div>
       </motion.div>
+      )}
 
       {/* ====================================================================
           DIREITA (5 col): Regularidade da loja (Checklist de prontidão)
           ==================================================================== */}
+      {showReadiness && (
       <motion.aside
         aria-label="Regularidade da loja"
         {...(prefersReducedMotion
@@ -551,6 +559,7 @@ export function StockIntelligence({
           </button>
         )}
       </motion.aside>
+      )}
     </section>
   );
 }

@@ -5,39 +5,43 @@
  * Componente de apresentação: recebe os dados prontos do GaragePanelContainer
  * (que fala com a API) e só formata. Nada é calculado aqui.
  *
- * MAPA CAMPO DA API → CARD / SEÇÃO
+ * TELA ÚNICA: tudo que pede ação cabe na primeira tela (sem rolar). Cabeçalho
+ * compacto, faixa de 6 cards, "Hoje na loja" e minis; cada card abre um MODAL
+ * com o bloco completo (os mesmos blocos de antes, sem recálculo).
+ *
+ * MAPA CAMPO DA API (RenaveDealerPanelApi) → CARD NA TELA → MODAL
  * ----------------------------------------------------------------------------
- * | Campo da API (RenaveDealerPanelApi)     | Bloco / Card na Tela           |
- * |-----------------------------------------|--------------------------------|
- * | `parametros.configurado`                | A. Faixa de comando (aviso)    |
- * | `periodo` + `geradoEm`                  | A. Faixa de comando & popovers |
- * | `capitalPatio` (total/livre/retido/n)   | B. Hero — Card focal escuro    |
- * | `capitalParado` (limite/capital/n)      | B. Hero — Destaque no focal    |
- * | `serieMensal.meses`                     | B. Hero — Gráfico Vendas/mês   |
- * | `vendasMargem` (total/média/med/piores) | B. Hero — Apoio 1 (Margem)     |
- * | `giro` (giro/estoque/vendidos/dias)     | B. Hero — Apoio 2 (Giro)       |
- * | `descontoAnuncio` (mediano/total/n)     | B. Hero — Apoio 3 (Desconto)   |
- * | `vendidosSemTransferencia` (n/dias/it.) | B. Hero — Apoio 4 (Pós-venda)  |
- * | `filaAcao` (div/op/aptidão/transf.)     | C. Cockpit "Hoje na loja"      |
- * | `idadeEstoque` (faixas/foraDasFaixas)   | D. Inteligência — Idade (7col) |
- * | `composicaoPatio.porMarca`              | D. Inteligência — Marcas (Donut)|
- * | `prontidao.resumo` (items)              | D. Inteligência — Regularidade |
- * | /panel/vehicles (página do servidor)    | C. Dossiê + E. Veículos da loja|
+ * | `parametros.configurado`                | Aviso compacto no cabeçalho      |
+ * | `periodo` + `geradoEm`                  | Cabeçalho, "?" e subtítulo modal |
+ * | `capitalPatio`                          | Card 1  → GarageHero "capital"   |
+ * | `capitalParado`                         | Card 2  → GarageHero "parado"    |
+ * | `vendasMargem`                          | Card 3  → GarageHero "margem"    |
+ * | `giro`                                  | Card 4  → GarageHero "giro"      |
+ * | `descontoAnuncio`                       | Card 5  → GarageHero "desconto"  |
+ * | `vendidosSemTransferencia`              | Card 6  → GarageHero "posvenda"  |
+ * | `filaAcao` (div/op/aptidão/transf.)     | Hoje na loja → ActionCockpit     |
+ * | `serieMensal.meses`                     | Mini Vendas → GarageHero "vendas"|
+ * | `idadeEstoque` + `composicaoPatio`      | Mini Idade → StockIntelligence   |
+ * | `prontidao.resumo`                      | Selo do cabeçalho → Regularidade |
+ * | /panel/vehicles (total do servidor)     | Card "Veículos da loja" → Estoque|
  * ============================================================================
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertTriangle,
   BadgeDollarSign,
   Plus,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
-import { ActionCockpit } from './ActionCockpit';
-import { formatDateTimeSP } from './format';
-import { GarageHero } from './GarageHero';
+import { ActionCockpit, type CockpitTab } from './ActionCockpit';
+import { formatDateTimeSP, formatNumber } from './format';
+import { GarageHero, type GarageHeroBlockKey } from './GarageHero';
+import { GarageOneScreen, type GarageModalKey } from './GarageOneScreen';
+import { GarageModal } from './GarageUiPrimitives';
 import { StockIntelligence } from './StockIntelligence';
 import type {
   GaragePanelViewProps,
@@ -45,13 +49,35 @@ import type {
   GarageVehicleRef,
   GarageVehicleRow,
 } from './types';
-import { VehicleList } from './VehicleList';
 
 const PERIOD_OPTIONS: Array<{ key: GaragePeriodKey; label: string }> = [
   { key: '30d', label: '30 dias' },
   { key: '90d', label: '90 dias' },
   { key: 'ano', label: 'Ano corrente' },
 ];
+
+const MODAL_TITLE: Record<GarageModalKey, string> = {
+  capital: 'Capital no pátio',
+  parado: 'Capital parado',
+  margem: 'Margem bruta do período',
+  giro: 'Giro do período',
+  desconto: 'Anúncio × fechamento',
+  posvenda: 'Pós-venda documental',
+  hoje: 'Hoje na loja',
+  vendas: 'Vendas por mês',
+  idade: 'Idade do estoque e composição por marca',
+  regularidade: 'Regularidade de hoje',
+};
+
+const HERO_BLOCK_OF: Partial<Record<GarageModalKey, GarageHeroBlockKey>> = {
+  capital: 'capital',
+  parado: 'parado',
+  margem: 'margem',
+  giro: 'giro',
+  desconto: 'desconto',
+  posvenda: 'posvenda',
+  vendas: 'vendas',
+};
 
 export function GaragePanelView({
   data,
@@ -64,14 +90,10 @@ export function GaragePanelView({
   onNewEntry,
   onNewSale,
   onOpenRenaveBook,
+  onOpenStock,
   storeMeta,
   canConfigure,
   vehicleList,
-  onListPageChange,
-  onListStateFilterChange,
-  onListSearchChange,
-  onListBrandFilterChange,
-  onListRetry,
   selectedVehicle,
   onSelectVehicle,
   dossier,
@@ -80,80 +102,171 @@ export function GaragePanelView({
   actionError,
 }: GaragePanelViewProps) {
   const prefersReducedMotion = useReducedMotion();
+  const [modal, setModal] = useState<GarageModalKey | null>(null);
+  const [todayTab, setTodayTab] = useState<CockpitTab>('divergencias');
+  const [todayTabChosen, setTodayTabChosen] = useState(false);
   const [dossierFocusTick, setDossierFocusTick] = useState(0);
+  // Marca destacada no gráfico de composição (só realce visual; a lista de veículos saiu do painel).
+  const [highlightBrand, setHighlightBrand] = useState<string | null>(null);
 
-  const scrollTo = (id: string, block: ScrollLogicalPosition) => {
-    document.getElementById(id)?.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block,
-    });
+  // A aba de "Hoje na loja" abre na primeira fila com pendência, até o gerente escolher uma.
+  const firstTabWithItems = useMemo<CockpitTab | null>(() => {
+    if (!data) return null;
+    const order: Array<[CockpitTab, number]> = [
+      ['divergencias', data.filaAcao.divergencias.total],
+      ['operacoes', data.filaAcao.operacoes.total],
+      ['aptidao', data.filaAcao.aptidaoPendente.total],
+      ['transferencias', data.filaAcao.transferenciasEmAberto.total],
+    ];
+    return order.find(([, n]) => n > 0)?.[0] ?? null;
+  }, [data]);
+  const effectiveTodayTab = todayTabChosen ? todayTab : (firstTabWithItems ?? todayTab);
+
+  const readiness = useMemo(() => {
+    const resumo = data?.prontidao.resumo;
+    if (!resumo) return null;
+    const items = resumo.items ?? [];
+    const total = resumo.totalCount ?? items.length;
+    const ready = resumo.readyCount ?? items.filter((i) => i.status === 'ok').length;
+    return { total, ready, hasMissing: items.some((i) => i.status === 'missing') };
+  }, [data]);
+
+  const closeModal = () => setModal(null);
+
+  const handleOpen = (key: GarageModalKey, ref?: GarageVehicleRef) => {
+    if (ref) {
+      onSelectVehicle(ref);
+      setDossierFocusTick((prev) => prev + 1);
+    }
+    setModal(key);
   };
 
-  const handleJumpToDossier = (ref: GarageVehicleRef) => {
-    onSelectVehicle(ref);
-    setDossierFocusTick((prev) => prev + 1);
-    const hasDossier = document.getElementById('garage-cockpit-dossier');
-    scrollTo(hasDossier ? 'garage-cockpit-dossier' : 'garage-action-cockpit', 'nearest');
-  };
-
-  // "Ver ficha na lista": filtra a lista (no servidor) pela placa do veículo e rola até ela.
-  const handleInspectFromCockpit = (vehicle: GarageVehicleRow) => {
-    onListSearchChange(vehicle.plate);
-    window.setTimeout(() => scrollTo('garage-vehicle-list', 'start'), 60);
-  };
+  // Veículo escolhido dentro de um bloco (margem, pós-venda): abre o dossiê dele em "Hoje na loja".
+  const handleJumpToDossier = (ref: GarageVehicleRef) => handleOpen('hoje', ref);
 
   const environmentPillLabel = 'RENAVE · Homologação (Simulado)';
-
   const metaParts = [storeMeta?.companyName, storeMeta?.storeType].filter(Boolean);
+  const periodLabel = PERIOD_OPTIONS.find((o) => o.key === period)?.label ?? '';
+
+  const readinessTone = !readiness
+    ? ''
+    : readiness.ready >= readiness.total
+      ? 'border-[var(--status-regular-border)] bg-[var(--status-regular-bg)] text-[var(--status-regular)]'
+      : readiness.hasMissing
+        ? 'border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] text-[var(--status-critical)]'
+        : 'border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning)]';
+
+  const renderModalBody = () => {
+    if (!modal) return null;
+    const heroBlock = HERO_BLOCK_OF[modal];
+    if (heroBlock) {
+      return (
+        <GarageHero
+          data={data}
+          loading={loading}
+          error={error}
+          canConfigure={canConfigure}
+          onRefresh={onRefresh}
+          onOpenSettings={() => {
+            closeModal();
+            onOpenSettings();
+          }}
+          onSelectVehicle={handleJumpToDossier}
+          only={heroBlock}
+        />
+      );
+    }
+    if (modal === 'hoje') {
+      return (
+        <>
+          {actionError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-[var(--status-critical-border)] bg-[var(--status-critical-bg)] px-3 py-2 text-xs text-[var(--text-primary)]"
+            >
+              {actionError}
+            </div>
+          )}
+          <ActionCockpit
+            data={data}
+            loading={loading}
+            error={error}
+            selectedVehicle={selectedVehicle}
+            onSelectVehicle={onSelectVehicle}
+            dossier={dossier}
+            onRefresh={onRefresh}
+            onNewSale={(vehicle?: GarageVehicleRow) => {
+              closeModal();
+              onNewSale(vehicle);
+            }}
+            onConfirmCrv={onConfirmCrv}
+            busyVehicleId={busyVehicleId}
+            onInspectVehicle={() => {
+              closeModal();
+              onOpenStock();
+            }}
+            dossierFocusTick={dossierFocusTick}
+            initialTab={effectiveTodayTab}
+          />
+        </>
+      );
+    }
+    return (
+      <StockIntelligence
+        data={data}
+        loading={loading}
+        error={error}
+        canConfigure={canConfigure}
+        selectedBrand={highlightBrand}
+        onSelectBrand={setHighlightBrand}
+        onRefresh={onRefresh}
+        onOpenSettings={() => {
+          closeModal();
+          onOpenSettings();
+        }}
+        only={modal === 'regularidade' ? 'regularidade' : 'idadeMarcas'}
+      />
+    );
+  };
 
   return (
-    <div className="flex flex-col gap-5 w-full min-w-0">
+    <div className="flex flex-col gap-2.5 w-full min-w-0">
       {/* ====================================================================
-          A. FAIXA DE COMANDO
+          A. CABEÇALHO COMPACTO (uma linha: título, período, regularidade, ações)
           ==================================================================== */}
-      <header className="flex flex-col gap-4">
-        <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <span className="font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--brand-cyan-teal)] dark:text-[var(--brand-luminous-cyan)]">
-                Gestão de pátio &amp; vendas
-              </span>
+      <header className="flex flex-col gap-2">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="min-w-0 lg:flex-1">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h1 className="text-xl font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]">
+                Painel da Garagem
+              </h1>
               {onOpenRenaveBook ? (
-                <button
-                  type="button"
-                  onClick={onOpenRenaveBook}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] font-data text-[10px] font-bold text-[var(--status-warning)] whitespace-nowrap cursor-pointer"
-                  title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)]"
-                    aria-hidden="true"
-                  />
-                  {environmentPillLabel}
-                </button>
-              ) : (
-                <span
-                  className="inline-flex items-center px-2.5 py-0.5 rounded-full border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] font-data text-[10px] font-bold text-[var(--status-warning)] whitespace-nowrap"
-                  title="Ambiente de homologação simulado — sem emissão real no RENAVE produção"
-                >
-                  {environmentPillLabel}
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={onOpenRenaveBook}
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] font-data text-[10px] font-bold text-[var(--status-warning)] whitespace-nowrap cursor-pointer"
+                title="Protocolos RENAVE operam em modo homologação simulado até ativação de integradora em produção."
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--status-warning)]" aria-hidden="true" />
+                {environmentPillLabel}
+              </button>
+            ) : (
+              <span
+                className="inline-flex items-center px-2 py-0.5 rounded-full border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] font-data text-[10px] font-bold text-[var(--status-warning)] whitespace-nowrap"
+                title="Ambiente de homologação simulado — sem emissão real no RENAVE produção"
+              >
+                {environmentPillLabel}
+              </span>
+            )}
             </div>
-
-            <h1 className="text-2xl sm:text-[28px] font-bold tracking-[-0.025em] leading-none text-[var(--text-primary)]">
-              Painel da Garagem
-            </h1>
-
-            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--text-secondary)]">
+            <div className="mt-1 flex flex-nowrap items-center gap-x-2 text-[11px] text-[var(--text-secondary)] min-w-0 overflow-hidden">
               {metaParts.length > 0 ? (
-                <span className="font-medium text-[var(--text-primary)] break-words">
+                <span className="font-medium text-[var(--text-primary)] truncate">
                   {metaParts.join(' · ')}
                 </span>
               ) : (
-                <span className="text-[var(--text-muted)]">
-                  Loja ativa no workspace
-                </span>
+                <span className="text-[var(--text-muted)]">Loja ativa no workspace</span>
               )}
               {!loading && data?.geradoEm && (
                 <>
@@ -168,13 +281,12 @@ export function GaragePanelView({
             </div>
           </div>
 
-          {/* Controles à direita: Pills de período deslizantes + Botões de ação */}
-          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
             {/* Seletor segmentado de período (refaz a chamada ao servidor) */}
             <div
               role="tablist"
               aria-label="Período dos indicadores"
-              className="inline-flex items-center p-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/85 self-start sm:self-auto"
+              className="inline-flex items-center p-1 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-elevated)]/85"
             >
               {PERIOD_OPTIONS.map((opt) => {
                 const active = period === opt.key;
@@ -185,7 +297,7 @@ export function GaragePanelView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => onPeriodChange(opt.key)}
-                    className={`relative min-h-[34px] px-3.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`relative min-h-[28px] px-3 rounded-full text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
                         ? 'text-[var(--brand-pure-white)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -208,150 +320,113 @@ export function GaragePanelView({
               })}
             </div>
 
-            {/* Ações da loja */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onRefresh}
-                disabled={loading}
-                className="min-h-[40px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${
-                    loading && !prefersReducedMotion ? 'animate-spin' : ''
-                  }`}
-                  aria-hidden="true"
-                />
-                <span>Atualizar</span>
-              </button>
-
+            {/* Aviso de parâmetros como chip (âmbar): abre Parâmetros */}
+            {!loading && data && !data.parametros.configurado && (
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="min-h-[40px] px-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                role="status"
+                aria-label="Abrir parâmetros: faltam parâmetros da loja"
+                title="Faltam parâmetros da loja: configure marco de entrada, faixas de idade do estoque e limite de capital parado para liberar todos os indicadores. Clique para abrir os parâmetros."
+                className="min-h-[34px] px-3 rounded-full border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning)] font-data text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Parâmetros</span>
+                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Faltam parâmetros</span>
               </button>
+            )}
 
+            {/* Selo de regularidade: abre o conteúdo de "Regularidade de hoje" */}
+            {!loading && readiness && (
               <button
                 type="button"
-                onClick={onNewEntry}
-                className="min-h-[40px] px-3.5 rounded-xl border border-[var(--brand-cyan-teal)]/45 bg-[var(--brand-deep-petrol)]/90 hover:bg-[var(--brand-deep-petrol)] text-[var(--brand-pure-white)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+                onClick={() => setModal('regularidade')}
+                aria-haspopup="dialog"
+                title="Regularidade de hoje"
+                className={`min-h-[34px] px-3 rounded-full border font-data text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${readinessTone}`}
               >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Entrada de veículo</span>
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  {formatNumber(readiness.ready)} de {formatNumber(readiness.total)} prontos
+                </span>
               </button>
+            )}
 
-              <button
-                type="button"
-                onClick={() => onNewSale()}
-                className="min-h-[40px] px-3.5 rounded-xl bg-[var(--brand-cyan-teal)] hover:bg-[var(--brand-deep-petrol)] text-[var(--brand-pure-white)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer shadow-[0_8px_22px_-10px_rgba(4,124,148,0.8)]"
-              >
-                <BadgeDollarSign className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Registrar venda</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Aviso suave quando faltam parâmetros da loja */}
-        {!loading && data && !data.parametros.configurado && (
-          <div
-            role="status"
-            className="rounded-xl border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-          >
-            <div className="flex items-start gap-2.5">
-              <AlertTriangle
-                className="w-4 h-4 text-[var(--status-warning)] shrink-0 mt-0.5"
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={loading}
+              aria-label="Atualizar"
+              title="Atualizar"
+              className="min-w-[34px] min-h-[34px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loading && !prefersReducedMotion ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <div>
-                <p className="text-xs font-bold text-[var(--text-primary)]">
-                  Faltam parâmetros da loja
-                </p>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  Configure marco de entrada, faixas de idade do estoque e limite de capital parado para liberar todos os indicadores.
-                </p>
-              </div>
-            </div>
+            </button>
+
             <button
               type="button"
               onClick={onOpenSettings}
-              className="min-h-[40px] px-3.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] border border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer self-start sm:self-auto"
+              aria-label="Parâmetros"
+              title="Parâmetros"
+              className="min-w-[34px] min-h-[34px] rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-primary)] inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Abrir parâmetros</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onNewEntry}
+              className="min-h-[34px] px-3 rounded-xl border border-[var(--brand-cyan-teal)]/45 bg-[var(--brand-deep-petrol)]/90 hover:bg-[var(--brand-deep-petrol)] text-[var(--brand-pure-white)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Entrada de veículo</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNewSale()}
+              className="min-h-[34px] px-3 rounded-xl bg-[var(--brand-cyan-teal)] hover:bg-[var(--brand-deep-petrol)] text-[var(--brand-pure-white)] text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer shadow-[0_8px_22px_-10px_rgba(4,124,148,0.8)]"
+            >
+              <BadgeDollarSign className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Registrar venda</span>
             </button>
           </div>
-        )}
+        </div>
       </header>
 
       {/* ====================================================================
-          B. HERO (12 colunas: Card Focal Escuro + 4 Cards de Apoio)
+          B. TELA ÚNICA: 6 cards + Hoje na loja + minis (cada um abre um modal)
           ==================================================================== */}
-      <GarageHero
+      <GarageOneScreen
         data={data}
         loading={loading}
         error={error}
-        canConfigure={canConfigure}
+        vehicleTotal={vehicleList.loading || vehicleList.error ? null : vehicleList.total}
+        todayTab={effectiveTodayTab}
+        onTodayTabChange={(tab) => {
+          setTodayTabChosen(true);
+          setTodayTab(tab);
+        }}
+        onOpen={handleOpen}
+        onOpenStock={onOpenStock}
         onRefresh={onRefresh}
-        onOpenSettings={onOpenSettings}
-        onSelectVehicle={handleJumpToDossier}
       />
 
       {/* ====================================================================
-          C. COCKPIT "HOJE NA LOJA" (Lista à esquerda + Dossiê fixo à direita)
+          C. MODAL (um só: o conteúdo troca sem perder o foco de origem)
           ==================================================================== */}
-      <ActionCockpit
-        data={data}
-        loading={loading}
-        error={error}
-        selectedVehicle={selectedVehicle}
-        onSelectVehicle={onSelectVehicle}
-        dossier={dossier}
-        onRefresh={onRefresh}
-        onNewSale={onNewSale}
-        onConfirmCrv={onConfirmCrv}
-        busyVehicleId={busyVehicleId}
-        onInspectVehicle={handleInspectFromCockpit}
-        dossierFocusTick={dossierFocusTick}
-      />
-
-      {/* ====================================================================
-          D. LINHA DE INTELIGÊNCIA (7 + 5: Idade + Marcas | Regularidade)
-          ==================================================================== */}
-      <StockIntelligence
-        data={data}
-        loading={loading}
-        error={error}
-        canConfigure={canConfigure}
-        selectedBrand={vehicleList.brandFilter}
-        onSelectBrand={onListBrandFilterChange}
-        onRefresh={onRefresh}
-        onOpenSettings={onOpenSettings}
-      />
-
-      {/* ====================================================================
-          E. LISTA "VEÍCULOS DA LOJA" (Tabela no desktop, Cartões abaixo de md)
-          ==================================================================== */}
-      <VehicleList
-        list={vehicleList}
-        data={data}
-        loading={loading}
-        highlightedVehicleId={selectedVehicle?.id ?? null}
-        onRetry={onListRetry}
-        onPageChange={onListPageChange}
-        onStateFilterChange={onListStateFilterChange}
-        onSearchChange={onListSearchChange}
-        onClearBrand={() => onListBrandFilterChange(null)}
-        onNewEntry={onNewEntry}
-        onNewSale={onNewSale}
-        onConfirmCrv={onConfirmCrv}
-        busyVehicleId={busyVehicleId}
-        actionError={actionError}
-        onSelectForDossier={handleJumpToDossier}
-      />
+      {modal && (
+        <GarageModal
+          key="garage-modal"
+          title={MODAL_TITLE[modal]}
+          subtitle={`Período dos indicadores: ${periodLabel}`}
+          onClose={closeModal}
+        >
+          {renderModalBody()}
+        </GarageModal>
+      )}
     </div>
   );
 }

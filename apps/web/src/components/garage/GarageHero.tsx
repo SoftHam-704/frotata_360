@@ -34,7 +34,18 @@ interface GarageHeroProps {
   onRefresh: () => void;
   onOpenSettings: () => void;
   onSelectVehicle?: (ref: GarageVehicleRef) => void;
+  /** Mostra só um bloco (usado dentro dos modais da tela única); sem isso, o hero completo. */
+  only?: GarageHeroBlockKey;
 }
+
+export type GarageHeroBlockKey =
+  | 'capital'
+  | 'parado'
+  | 'vendas'
+  | 'margem'
+  | 'giro'
+  | 'desconto'
+  | 'posvenda';
 
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
@@ -46,7 +57,12 @@ export function GarageHero({
   onRefresh,
   onOpenSettings,
   onSelectVehicle,
+  only,
 }: GarageHeroProps) {
+  const show = (key: GarageHeroBlockKey) => !only || only === key;
+  const showFocal = show('capital') || show('parado') || show('vendas');
+  const showSupport =
+    show('margem') || show('giro') || show('desconto') || show('posvenda');
   const prefersReducedMotion = useReducedMotion();
   const focalCardRef = useRef<HTMLDivElement | null>(null);
   const [spotlight, setSpotlight] = useState({ x: 260, y: 120, active: false });
@@ -201,11 +217,12 @@ export function GarageHero({
   return (
     <section
       aria-label="Indicadores principais da garagem"
-      className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
+      className={only ? 'flex flex-col gap-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch'}
     >
       {/* ====================================================================
           CARD FOCAL ESCURO (7 col no lg/xl, 6 col no 2xl) — SEMPRE var(--brand-obsidian-surface)
           ==================================================================== */}
+      {showFocal && (
       <motion.div
         ref={focalCardRef}
         onMouseMove={handleFocalMouseMove}
@@ -245,6 +262,7 @@ export function GarageHero({
           ) : (
             <>
               {/* Cabeçalho + Número Focal: Capital no pátio */}
+              {show('capital') && (
               <div className="flex flex-col gap-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -343,7 +361,10 @@ export function GarageHero({
                 </div>
               </div>
 
+              )}
+
               {/* Destaque secundário embutido: Capital parado */}
+              {show('parado') && (
               <div className="rounded-xl border border-[var(--mist-soft-ice)]/16 bg-[#11191E]/85 p-3.5 sm:p-4">
                 <div className="flex items-start justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2 min-w-0">
@@ -394,8 +415,11 @@ export function GarageHero({
                 )}
               </div>
 
+              )}
+
               {/* Gráfico embaixo do card focal: Vendas por mês (SVG inline) */}
-              <div className="pt-1 border-t border-[var(--mist-soft-ice)]/14 flex flex-col gap-3">
+              {show('vendas') && (
+              <div className={`pt-1 ${only ? '' : 'border-t'} border-[var(--mist-soft-ice)]/14 flex flex-col gap-3`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="font-data text-[10px] font-bold uppercase tracking-[0.08em] text-[var(--mist-soft-ice)]">
@@ -804,20 +828,30 @@ export function GarageHero({
                   </p>
                 )}
               </div>
+              )}
             </>
           )}
         </div>
       </motion.div>
+      )}
 
       {/* ====================================================================
           COLUNA DIREITA (5 col no lg/xl, 6 col no 2xl)
           Margem em coluna alta (2 linhas) + Giro e Anúncio empilhados + Pós-venda em largura total.
           O conteúdo de cada card se distribui na altura (flex-1) para não sobrar vazio.
           ==================================================================== */}
-      <div className="lg:col-span-5 2xl:col-span-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-4">
+      {showSupport && (
+      <div
+        className={
+          only
+            ? 'flex flex-col gap-4'
+            : 'lg:col-span-5 2xl:col-span-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-4'
+        }
+      >
         {/* ------------------------------------------------------------------
             APOIO 1 — Margem bruta do período (Card financeiro + ranking 3 piores)
             ------------------------------------------------------------------ */}
+        {show('margem') && (
         <motion.article
           {...cardMotion(0.06)}
           className="glass-surface glass-kpi-sheen rounded-2xl p-5 flex flex-col gap-3.5 sm:row-span-2"
@@ -942,10 +976,12 @@ export function GarageHero({
             </>
           )}
         </motion.article>
+        )}
 
         {/* ------------------------------------------------------------------
             APOIO 2 — Giro do período (telemetria pura, sem medidor com meta)
             ------------------------------------------------------------------ */}
+        {show('giro') && (
         <motion.article
           {...cardMotion(0.11)}
           className="glass-surface glass-kpi-sheen rounded-2xl p-5 flex flex-col gap-3"
@@ -1033,10 +1069,12 @@ export function GarageHero({
             </>
           )}
         </motion.article>
+        )}
 
         {/* ------------------------------------------------------------------
             APOIO 3 — Anúncio × fechamento (desconto mediano/total)
             ------------------------------------------------------------------ */}
+        {show('desconto') && (
         <motion.article
           {...cardMotion(0.16)}
           className="glass-surface glass-kpi-sheen rounded-2xl p-5 flex flex-col gap-3"
@@ -1097,10 +1135,12 @@ export function GarageHero({
             </>
           )}
         </motion.article>
+        )}
 
         {/* ------------------------------------------------------------------
             APOIO 4 — Pós-venda documental (fila compacta de transferências CRV)
             ------------------------------------------------------------------ */}
+        {show('posvenda') && (
         <motion.article
           {...cardMotion(0.21)}
           className="glass-surface glass-kpi-sheen rounded-2xl p-5 flex flex-col gap-3.5 sm:col-span-2 lg:col-span-1 xl:col-span-2"
@@ -1185,7 +1225,9 @@ export function GarageHero({
             </>
           )}
         </motion.article>
+        )}
       </div>
+      )}
     </section>
   );
 }

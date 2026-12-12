@@ -158,7 +158,8 @@ test('Fase 40: no carregamento TODOS os blocos mostram skeleton (defeito f)', ()
   assert.equal((stock.match(/loading \? \(\s*<CardSkeleton/g) ?? []).length, 3, 'idade, marcas e regularidade');
   assert.ok(/loading \? \(\s*<CardSkeleton/.test(list), 'lista com skeleton');
   // o painel inteiro repassa o MESMO loading a todos os blocos
-  for (const tag of ['<GarageHero', '<ActionCockpit', '<StockIntelligence', '<VehicleList']) {
+  // VehicleList saiu do painel (fase 57: tela unica; a lista completa e a tela de Estoque), por isso nao esta na lista.
+  for (const tag of ['<GarageHero', '<ActionCockpit', '<StockIntelligence']) {
     const idx = view.indexOf(tag);
     assert.ok(idx > -1, tag);
     const block = view.slice(idx, view.indexOf('/>', idx));

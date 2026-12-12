@@ -69,6 +69,8 @@ export interface GaragePanelViewProps {
   onNewSale: (vehicle?: GarageVehicleRow) => void;
   /** Abre o livro RENAVE (selo de homologacao simulada). */
   onOpenRenaveBook?: () => void;
+  /** Leva à tela de Estoque existente (card "Veículos da loja" e "Abrir no estoque" do dossiê). */
+  onOpenStock: () => void;
   /** Metadados da empresa/loja (sem nomes fixos no layout). */
   storeMeta?: GarageStoreMeta;
   /** Somente administrador altera os parametros (Configurar agora / Peca a um administrador). */

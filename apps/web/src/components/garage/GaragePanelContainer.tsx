@@ -249,6 +249,7 @@ export function GaragePanelContainer({
           onNavigate('dealer-sale');
         }}
         onOpenRenaveBook={() => onNavigate('dealer-renave-book')}
+        onOpenStock={() => onNavigate('dealer-stock')}
         storeMeta={{
           companyName,
           storeType: `Tipo de loja: ${storeTypeLabel(activeNiches)}`,
