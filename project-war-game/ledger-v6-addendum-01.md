@@ -245,3 +245,5 @@ Rotas conferidas em 2026-12-11: `server.ts:985-1168` e `renave-dealer-panel.ts:8
 - 2026-12-12: "Aprovo D-68, D-71, D-78, D-85, D-88 e D-90, e na D-91 (b)" (direcao). Valem as revisoes D-68r, D-71r, D-78r. D-91 = opcao (b): a 016 pode ser aplicada com o usuario de banco atual, como a 015; a D-37 segue pendente, sem travar o v6. Aplicar a 016 continua exigindo "pode aplicar 016". Proximo: spec da 016 (arquiteto), revisor da spec, ensaio.
 
 - 2026-12-12: "pode aplicar" - migration 016 aplicada no renave (H3-M encerrada; outputs/fases/H3M.md). Reserva de testes: fase58 = H3-M, H3 = fase59-h3-*.
+
+- 2026-12-12: H3 publicada como 1.3.0 (build f6de7e2), com o "pode publicar" da direcao. Sem backup no servidor; pacote 18.882.560 bytes, sha256 82adbc18... igual nos dois lados, tar removido. So o frota360 reiniciado: online, 0 instaveis, log de erros vazio. Dominio: version 1.3.0/f6de7e2, site 200, garagem sem login 401. 016 ja aplicada. Volta: build 5071983 - mas o codigo anterior nao entende CANCELAMENTO; havendo cancelamento gravado, corrigir para frente. Pendente: D.7 da 016 depois da primeira operacao real; PAUSA.
