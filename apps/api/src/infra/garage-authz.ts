@@ -41,12 +41,18 @@ const r = (template: string, action: string, roles: readonly GarageRole[], fresh
   method: 'GET', template, action, roles, write: false, ...(freshRead ? { freshRead: true } : {}),
 });
 
+/** Consulta que vai por POST (dado pessoal no corpo, fora da URL): le o corpo, nao grava e nao exige o marcador (D-86). */
+const q = (template: string, action: string, roles: readonly GarageRole[]): RoutePolicy => ({
+  method: 'POST', template, action, roles, write: false,
+});
+
 /** `/api/v1/renave-dealer/<template>` */
 export const GARAGE_ROUTE_POLICIES: readonly RoutePolicy[] = [
   r('overview', 'ver o painel e o estoque', ALL),
   r('people', 'ver a lista de pessoas (documento mascarado)', ALL),
   r('people/export', 'exportar a lista de pessoas', OWNER, true),
   r('people/:id', 'abrir a ficha da pessoa (CPF inteiro só para gerente e dono)', ALL, true),
+  q('people/lookup', 'procurar pessoa pelo documento (devolve só o documento mascarado)', ALL),
   w('POST', 'people', 'cadastrar pessoa', ALL),
   w('POST', 'vehicles', 'cadastrar veículo em avaliação', ALL),
   w('POST', 'vehicles/:id/aptitude', 'declarar a aptidão do veículo', ALL),

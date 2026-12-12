@@ -229,3 +229,5 @@ Rotas conferidas em 2026-12-11: `server.ts:985-1168` e `renave-dealer-panel.ts:8
 - 2026-12-11: H1 consolidada (commit 7379d8d, 503/503, tsc 0/0). Direcao aprovou D-65r, D-66r, D-70r, D-82, D-83, D-84, D-86 e D-87 conforme recomendacao (a) ("aprovo todas, pode seguir"). Liberada a H2. Nao publicar o bloco A sem: H2 auditada pelo revisor sem critico, H0-bis, UF configurada (B-V6-04) e "pode".
 
 - 2026-12-11: H2 consolidada (commit 0cd307c, 529/529). Auditoria do revisor sem critico; I-1, I-2 e I-3 a corrigir antes de publicar o bloco A (ver RETOMADA-v6-2026-12-11.md).
+
+- 2026-12-12: I-3 decidido pela direcao: (a) corrigir agora. Lote H2-fix implementado (I-1, I-2, I-3, M-1, M-2, M-3; 542/542, tsc 0/0) e conferido pelo revisor: apto para commit. Antes de publicar o bloco A: I-A (consulta por documento permite descobrir CPF por tentativa: reler papel e limitar chamadas) e I-B (detector recusa contestacao legitima com auto PRF-AAAA-NNNNNNN e telefone). M-A: tela e API sobem e voltam juntas.

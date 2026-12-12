@@ -1617,6 +1617,14 @@ export function fetchRenaveDealerPersonApi(authToken: string, personId: string) 
   return renaveDealerRequest<RenaveDealerPersonApi>(authToken, `/api/v1/renave-dealer/people/${encodeURIComponent(personId)}`);
 }
 
+/** Procura pelo numero inteiro (no corpo, nunca na URL). Volta so id, nome, tipo e documento mascarado. */
+export function lookupRenaveDealerPersonApi(authToken: string, documento: string) {
+  return renaveDealerRequest<{ encontrada: boolean; pessoa?: Pick<RenaveDealerPersonApi, 'id' | 'fullName' | 'personType' | 'document'> }>(authToken, '/api/v1/renave-dealer/people/lookup', {
+    method: 'POST',
+    body: JSON.stringify({ documento }),
+  });
+}
+
 /** Exportacao de pessoas pelo servidor (so o dono): devolve o CSV pronto, com o documento mascarado. */
 export async function downloadRenaveDealerPeopleCsvApi(authToken: string): Promise<Blob> {
   const res = await apiFetch(`${API_BASE_URL}/api/v1/renave-dealer/people/export`, {

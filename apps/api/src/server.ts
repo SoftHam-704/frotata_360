@@ -33,7 +33,11 @@ import {
   hasGarageContract,
   recheckUserAccess,
 } from './infra/garage-authz.ts';
-import { maskPersonDocument } from '../../../packages/shared-domain/src/personal-data.ts';
+import {
+  maskPersonDocument,
+  reasonContainsPersonalDocument,
+  REASON_WITH_DOCUMENT_MESSAGE,
+} from '../../../packages/shared-domain/src/personal-data.ts';
 import {
   CompanyProfileError,
   LocalCompanyProfileStore,
@@ -162,6 +166,8 @@ import {
   submitRenaveStockEntryPg,
   upsertDealerPersonPg,
   listDealerPeoplePg,
+  findDealerPersonByDocumentPg,
+  normalizeLookupDocument,
   upsertUfFeeConfigPg,
   type RenaveUfFeeConfig,
 } from './infra/renave-dealer-pg.ts';
@@ -696,6 +702,11 @@ export function createFrotasServer(
           sendJson(res, 400, { error: 'Informe decision: ACCEPTED ou CONTESTED.' });
           return;
         }
+        // D-66r: o motivo vai para a trilha de auditoria, entao nao carrega CPF/CNPJ
+        if (body.decision === 'CONTESTED' && reasonContainsPersonalDocument(body.contestReason ?? '')) {
+          sendJson(res, 422, { error: REASON_WITH_DOCUMENT_MESSAGE });
+          return;
+        }
         const userAgent = String(req.headers['user-agent'] ?? 'unknown');
         const publicClientIp =
           clientIpFromForwardedFor(req.headers['x-forwarded-for'], req.socket.remoteAddress);
@@ -907,6 +918,15 @@ export function createFrotasServer(
           }
           const usePg = pgEmpresaId !== null && Boolean(options?.authPools);
           const appPool = options?.authPools?.appPool;
+          // D-83 no Fiscal: toda gravacao e toda leitura de gerente/dono (CPF inteiro) releem papel e situacao no banco.
+          // So fica de fora o GET do balcao, que ja sai mascarado. Erro na releitura derruba a requisicao (falha fechada)
+          if (usePg && (method !== 'GET' || auth.role !== 'OPERATOR')) {
+            const fresh = await recheckUserAccess(appPool!, pgEmpresaId!, auth.sub, auth.role);
+            if (!fresh.ok) {
+              sendJson(res, fresh.statusCode, { error: fresh.error });
+              return;
+            }
+          }
           const cleanDoc = (v: unknown) => String(v ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase() || null;
           let storeDocument = cleanDoc(auth.cnpj);
           if (!storeDocument && usePg) {
@@ -999,9 +1019,9 @@ export function createFrotasServer(
           }
           // gravacao: o corpo e lido UMA vez aqui; app antigo (sem versao no cabecalho ou sem o marcador de contrato) -> 409 (D-86)
           let garageBody: Record<string, unknown> = {};
-          if (garagePolicy.write) {
+          if (garagePolicy.write || method === 'POST') {
             garageBody = await readJsonBody<Record<string, unknown>>(req);
-            if (!hasAppVersionHeader(req) || !hasGarageContract(garageBody)) {
+            if (garagePolicy.write && (!hasAppVersionHeader(req) || !hasGarageContract(garageBody))) {
               sendJson(res, 409, { error: GARAGE_STALE_MESSAGE, code: 'APP_DESATUALIZADO' });
               return;
             }
@@ -1094,6 +1114,22 @@ export function createFrotasServer(
               // D-70r: CPF inteiro so para gerente e dono; o balcao ve o numero mascarado
               const canSeeFullCpf = auth.role === 'ADMIN' || auth.role === 'FLEET_MANAGER';
               sendJson(res, 200, canSeeFullCpf ? person : { ...person, document: maskPersonDocument(person.personType, person.document) });
+              return;
+            }
+
+            // I-2: procura pelo numero inteiro (no corpo: nao vai para URL, log nem trilha) e devolve so o mascarado
+            if (method === 'POST' && pathname === '/api/v1/renave-dealer/people/lookup') {
+              const documento = normalizeLookupDocument(takeBody<{ documento?: unknown }>().documento);
+              if (!documento) {
+                sendJson(res, 422, { error: 'Informe o documento completo: CPF com 11 dígitos ou CNPJ com 14 caracteres.' });
+                return;
+              }
+              const found = usePg
+                ? await findDealerPersonByDocumentPg(appPool!, pgEmpresaId!, documento)
+                : (fallbackRenaveDealer.getPeople(tenantId).find((pe) => pe.document === documento) ?? null);
+              sendJson(res, 200, found
+                ? { encontrada: true, pessoa: { id: found.id, fullName: found.fullName, personType: found.personType, document: maskPersonDocument(found.personType, found.document) } }
+                : { encontrada: false });
               return;
             }
 
@@ -1469,6 +1505,10 @@ export function createFrotasServer(
               sendJson(res, 400, { error: 'Informe o motivo da contestacao.' });
               return;
             }
+            if (reasonContainsPersonalDocument(body.reason)) {
+              sendJson(res, 422, { error: REASON_WITH_DOCUMENT_MESSAGE });
+              return;
+            }
             const result = await contestDriverNominationPg(
               appPool,
               pgEmpresaId,
@@ -1486,6 +1526,10 @@ export function createFrotasServer(
             const body = await readJsonBody<{ reason?: string }>(req);
             if (!body.reason?.trim()) {
               sendJson(res, 400, { error: 'Informe o motivo do cancelamento.' });
+              return;
+            }
+            if (reasonContainsPersonalDocument(body.reason)) {
+              sendJson(res, 422, { error: REASON_WITH_DOCUMENT_MESSAGE });
               return;
             }
             const result = await cancelFinePg(appPool, pgEmpresaId, auth.sub, matchGroup(cancelFineMatch, 1), {

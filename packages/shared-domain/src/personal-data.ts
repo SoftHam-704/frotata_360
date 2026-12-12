@@ -11,9 +11,12 @@ export function maskCpfPrivacy(cpf: string): string {
   return `***.***.${digits.slice(6, 9)}-${digits.slice(9, 11)}`;
 }
 
-/** Documento de pessoa para a resposta da API: CPF (PF) mascarado; CNPJ (PJ) e publico e segue inteiro. */
+/**
+ * Documento de pessoa para a resposta da API: CPF mascarado; CNPJ e publico e segue inteiro. Quem decide e o NUMERO: 11
+ * digitos e CPF mesmo em cadastro antigo marcado como PJ.
+ */
 export function maskPersonDocument(personType: 'PF' | 'PJ' | string, document: string): string {
-  return personType === 'PF' ? maskCpfPrivacy(document) : document;
+  return personType === 'PF' || /^\d{11}$/.test(document.replace(/[.\-/\s]/g, '')) ? maskCpfPrivacy(document) : document;
 }
 
 /**
@@ -22,15 +25,25 @@ export function maskPersonDocument(personType: 'PF' | 'PJ' | string, document: s
  */
 export function reasonContainsPersonalDocument(text: string): boolean {
   const raw = String(text ?? '');
-  // 11 ou 14 digitos em sequencia, com pontos, tracos, barras ou espacos entre eles
-  const spaced = raw.replace(/(?<=\d)[.\-/\s]+(?=\d)/g, '');
-  if (/\d{11}/.test(spaced)) return true;
+  // 11 ou 14 digitos em sequencia, com pontos, tracos, barras ou espacos entre eles. Traco SOLTO entre espacos separa
+  // valores ("85.000 - 80.000 - 75.500") e nao junta os numeros
+  for (const part of raw.split(/\s+[-–—]\s+/)) {
+    if (/\d{11}/.test(part.replace(/(?<=\d)[.\-/\s]+(?=\d)/g, ''))) return true;
+  }
   // CNPJ alfanumerico de DV valido, escrito como palavra de 14 caracteres
   for (const word of raw.toUpperCase().match(/[0-9A-Z][0-9A-Z./-]{12,17}[0-9A-Z]/g) ?? []) {
     if (isValidCnpj(word)) return true;
   }
-  for (const m of raw.match(/\d[\d.\-\s]{9,}\d/g) ?? []) {
-    if (isValidCpf(m) || isValidCnpj(m)) return true;
+  // CPF/CNPJ de DV valido com QUALQUER separacao (inclusive traco solto): testa cada trecho de grupos vizinhos
+  for (const chain of raw.match(/\d+(?:[.\-–—/\s]+\d+)*/g) ?? []) {
+    const groups = chain.split(/\D+/);
+    for (let i = 0; i < groups.length; i++) {
+      let digits = '';
+      for (let j = i; j < groups.length && digits.length < 14; j++) {
+        digits += groups[j];
+        if (isValidCpf(digits) || isValidCnpj(digits)) return true;
+      }
+    }
   }
   return false;
 }

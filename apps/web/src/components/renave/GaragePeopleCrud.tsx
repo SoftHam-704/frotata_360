@@ -9,6 +9,7 @@ import {
   fetchRenaveDealerOverviewApi,
   fetchRenaveDealerPeopleApi,
   fetchRenaveDealerPersonApi,
+  lookupRenaveDealerPersonApi,
   upsertRenaveDealerPersonApi,
   type RenaveDealerPersonApi,
 } from '../../lib/apiClient';
@@ -71,6 +72,12 @@ function documentForApi(type: 'PF' | 'PJ', formatted: string): string {
   return type === 'PJ' ? normalizeCnpjAlfanumerico(formatted) : formatted.replace(/[^0-9]/g, '');
 }
 
+/** A busca que e um documento INTEIRO (CPF ou CNPJ, com ou sem pontuacao); nome, telefone parcial etc. devolvem ''. */
+function fullDocument(search: string): string {
+  const doc = search.replace(/[.\-/\s]/g, '').toUpperCase();
+  return /^\d{11}$/.test(doc) || /^[0-9A-Z]{12}\d{2}$/.test(doc) ? doc : '';
+}
+
 export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps) {
   const canSeeFullCpf = canGarage(userRole, 'verCpfInteiro');
   const canExport = canGarage(userRole, 'exportarPessoas');
@@ -107,19 +114,39 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
     void load();
   }, [load]);
 
+  // a lista vem mascarada: documento inteiro digitado na busca e procurado no servidor
+  const [lookupHitId, setLookupHitId] = useState('');
+  const searchedDocument = fullDocument(search);
+  useEffect(() => {
+    setLookupHitId('');
+    if (!searchedDocument) return;
+    let stale = false;
+    lookupRenaveDealerPersonApi(authToken, searchedDocument)
+      .then((found) => {
+        if (!stale) setLookupHitId(found.pessoa?.id ?? '');
+      })
+      .catch((err: unknown) => {
+        if (!stale) showToast('critical', err instanceof Error ? err.message : 'Falha ao procurar o documento.');
+      });
+    return () => {
+      stale = true;
+    };
+  }, [authToken, searchedDocument]);
+
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return people.filter((p) => {
       if (typeFilter !== 'all' && p.personType !== typeFilter) return false;
       if (!q) return true;
       return (
+        p.id === lookupHitId ||
         p.fullName.toLowerCase().includes(q) ||
         p.document.toLowerCase().includes(q) ||
         (p.city ?? '').toLowerCase().includes(q) ||
         (p.email ?? '').toLowerCase().includes(q)
       );
     });
-  }, [people, search, typeFilter]);
+  }, [people, search, typeFilter, lookupHitId]);
 
   const handleCreateNew = () => {
     setEditingId(null);
@@ -130,7 +157,7 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
 
   const handleEditRow = async (listed: RenaveDealerPersonApi) => {
     let row = listed;
-    if (row.personType === 'PF') {
+    if (row.personType === 'PF' || row.document.includes('*')) {
       // a lista traz o CPF mascarado: so a ficha (gerente e dono) devolve o numero inteiro
       if (!canSeeFullCpf) {
         showToast('warning', 'Para alterar o cadastro de uma pessoa física, peça ao gerente da loja.');
@@ -177,6 +204,23 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
     if (!validate()) return;
     setSaving(true);
     try {
+      // documento ja cadastrado em OUTRA ficha: nao sobrescreve em silencio; avisa e abre a existente
+      const found = (await lookupRenaveDealerPersonApi(authToken, documentForApi(draft.personType, draft.document))).pessoa;
+      if (found && found.id !== editingId) {
+        const who = `${found.fullName} (${displayDoc(found.personType, found.document)})`;
+        if (found.personType === 'PJ' && !found.document.includes('*')) {
+          await handleEditRow(await fetchRenaveDealerPersonApi(authToken, found.id));
+        } else if (canSeeFullCpf) {
+          await handleEditRow(found as RenaveDealerPersonApi);
+        }
+        showToast(
+          'warning',
+          canSeeFullCpf || !found.document.includes('*')
+            ? `Já cadastrado: ${who}. Nada foi gravado; confira a ficha existente.`
+            : `Já cadastrado: ${who}. Nada foi gravado; para alterar o cadastro, peça ao gerente da loja.`,
+        );
+        return;
+      }
       const saved = await upsertRenaveDealerPersonApi(authToken, {
         personType: draft.personType,
         document: documentForApi(draft.personType, draft.document),

@@ -8,7 +8,7 @@ import { reconcileFiscalFacts, type ReconciliationFact, type ReconciliationResul
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { requireAdmin, requireRoles } from './authz-roles.ts';
 import { authorizePolicy, findRoutePolicy, FISCAL_ROUTE_POLICIES } from './garage-authz.ts';
-import { maskCpfDocumentFields } from '../../../../packages/shared-domain/src/personal-data.ts';
+import { checkReason, maskCpfDocumentFields } from '../../../../packages/shared-domain/src/personal-data.ts';
 import { readFiscalXml, sha256Hex, XmlReadError, XML_MAX_FILES, XML_MAX_BYTES, XML_MAX_BODY_BYTES, type FiscalXmlReading } from './fiscal-xml-reader.ts';
 import { withTenantContext, type PgClientLike, type PgPoolLike } from './tenant-schema.ts';
 
@@ -825,12 +825,15 @@ export async function handleFiscalRoute(rawCtx: FiscalRouteContext): Promise<boo
   if (!rawCtx.pathname.startsWith(PREFIX)) return false;
   // H2 (D-65r, D-87): a tabela de papeis confere ANTES do despachante; OPERATOR nunca recebe CPF inteiro de pessoa fisica
   const policy = findRoutePolicy(FISCAL_ROUTE_POLICIES, rawCtx.method, rawCtx.pathname.slice(PREFIX.length));
-  if (policy) {
-    const authz = authorizePolicy(policy, rawCtx.actor.role);
-    if (!authz.ok) {
-      rawCtx.send(authz.statusCode, { error: authz.error });
-      return true;
-    }
+  // negado por padrao: rota sem linha na tabela nao chega ao despachante
+  if (!policy) {
+    rawCtx.send(404, { error: `Rota nao encontrada: ${rawCtx.method} ${rawCtx.pathname}` });
+    return true;
+  }
+  const authz = authorizePolicy(policy, rawCtx.actor.role);
+  if (!authz.ok) {
+    rawCtx.send(authz.statusCode, { error: authz.error });
+    return true;
   }
   const ctx: FiscalRouteContext =
     rawCtx.actor.role === 'OPERATOR'
@@ -930,6 +933,9 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
     const reason = str(body.reason);
     if (!reason || reason.length < 10) throw new FiscalError(422, 'Informe o motivo da correcao (minimo 10 caracteres).');
     if (reason.length > 500) throw new FiscalError(422, 'O motivo deve ter no maximo 500 caracteres.');
+    // D-66r: o motivo vai para a trilha de auditoria (nao se apaga), entao nao carrega CPF/CNPJ
+    const checked = checkReason(reason, 'Correção de direção', 10, 500);
+    if (!checked.ok) throw new FiscalError(422, checked.error);
     const doc = await repo.setDirection(matchGroup(dirMatch, 1), { actor: ctx.actor.id, direction, reason, storeDocuments: [...(ctx.storeDocuments ?? []), ...(ctx.storeDocument ? [ctx.storeDocument] : [])] });
     if (!doc) throw new FiscalError(404, 'Documento fiscal nao encontrado.');
     send(200, { documento: doc });
@@ -1027,6 +1033,9 @@ async function dispatch(ctx: FiscalRouteContext, route: string): Promise<boolean
       if (rule.status !== 'APROVADA') throw new FiscalError(409, 'So regra aprovada pode ser revogada.');
       const reason = str(body.reason);
       if (!reason || reason.length < 5) throw new FiscalError(422, 'Informe o motivo da revogacao (minimo 5 caracteres).');
+      // D-66r: o motivo fica gravado e volta na lista de regras, entao nao carrega CPF/CNPJ (teto de 500 como nos demais)
+      const checked = checkReason(reason, 'Revogação da regra', 5, 500);
+      if (!checked.ok) throw new FiscalError(422, checked.error);
       send(200, await repo.revoke(id, { actor: ctx.actor.id, reason }));
     }
     return true;

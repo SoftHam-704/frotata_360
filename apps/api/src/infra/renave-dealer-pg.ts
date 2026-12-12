@@ -894,6 +894,21 @@ export async function listDealerPeoplePg(appPool: PgPoolLike, empresaId: number)
 }
 
 /** Ficha de uma pessoa (D-70r): documento inteiro; quem chama decide o que mostra ao papel. null = nao existe nesta empresa. */
+/** Documento digitado na consulta: so o numero INTEIRO vale (CPF 11 digitos ou CNPJ 14, alfanumerico); o resto e null. */
+export function normalizeLookupDocument(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const doc = raw.replace(/[.\-/\s]/g, '').toUpperCase();
+  return /^\d{11}$/.test(doc) || /^[0-9A-Z]{12}\d{2}$/.test(doc) ? doc : null;
+}
+
+/** Pessoa da empresa pelo documento (a mesma chave do upsert). So leitura: nada na trilha. */
+export async function findDealerPersonByDocumentPg(appPool: PgPoolLike, empresaId: number, document: string): Promise<RenaveDealerPerson | null> {
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const res = await client.query(`SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND document = $2 LIMIT 1`, [empresaId, document]);
+    return res.rows[0] ? mapPersonRow(res.rows[0] as Record<string, unknown>) : null;
+  });
+}
+
 export async function getDealerPersonPg(appPool: PgPoolLike, empresaId: number, personId: string): Promise<RenaveDealerPerson | null> {
   return withTenantContext(appPool, empresaId, async (client) => {
     const res = await client.query(`SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND id = $2 LIMIT 1`, [empresaId, personId]);
