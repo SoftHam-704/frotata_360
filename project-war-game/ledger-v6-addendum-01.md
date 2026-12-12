@@ -237,3 +237,5 @@ Rotas conferidas em 2026-12-11: `server.ts:985-1168` e `renave-dealer-panel.ts:8
 - 2026-12-12: versao 1.2.0 (commit 1dc4113). H0-bis feita: dealerUf=PE na 135 (B-V6-04), sem documento em motivo na trilha. Publicacao do bloco A aguarda o "pode" da direcao.
 
 - 2026-12-12: bloco A (H1+H2) publicado como 1.2.0 (build 6e000f7) com o "pode fazer o deploy agora" da direcao. Sem migration, sem backup de pasta no servidor (decisao da direcao: rollback pelo git, build 5e25097). Reiniciado so o frota360; instaveis 0. Telas novas NAO conferidas em navegador antes da publicacao.
+
+- 2026-12-12: Painel da Garagem em uma tela publicado (build 89de1dd, versao 1.2.0), com o "pode publicar" da direcao. Sem backup no servidor; pacote 18.483.200 bytes, sha256 b423ca84... igual nos dois lados, tar removido apos extrair. Reiniciado so o frota360: online, 0 instaveis, log de erros vazio. Dominio: version.json e /api/v1/version = 1.2.0/89de1dd, site 200, garagem sem login 401. Volta: build anterior 6e000f7.
