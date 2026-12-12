@@ -54,6 +54,20 @@
 
 ---
 
+## Ajustes da auditoria do revisor (valem sobre o texto abaixo)
+
+- **F1:** o autoteste escolhe o veículo primeiro; sem veículo, NOTICE e segue. Com veículo e sem poder assumir `frotas_app`, a migration **aborta** (nunca só avisa). O `--up` também exige a NOTICE "autoteste OK" (§C.3).
+- **F2 (H3):** linha `CANCELAMENTO` só é gravada com status final de sucesso. Recusa **não** grava linha de cancelamento (ela ocuparia o índice único e a fila não aceita UPDATE nem DELETE).
+- **F3:** os testes removem comentários antes de conferir o SQL, procuram `TRUNCATE` só como instrução e conferem a ordem por marcadores exatos.
+- **F4:** o autoteste tem o caso (h): cancelamento de operação de outro veículo da mesma empresa (se houver segundo veículo).
+- **F5:** `40P01` e `55P03` não contam como erro de ensaio (§C.2).
+- **F6:** o COMMENT da função do gatilho avisa que restauração lógica da fila exige `--disable-triggers` ou `session_replication_role = replica`.
+- **F7:** a D.7 usa a empresa informada na NOTICE, não um número fixo.
+
+O SQL da §A.1 é o anterior a F1, F4 e F6; o que vale é o arquivo em `database/migrations/`.
+
+---
+
 ## A) SQL
 
 ### A.1 `database/migrations/016_frotas_fila_renave_so_inclusao_retrato.sql`
@@ -786,12 +800,12 @@ Executar: C1 `npm test` (exit 0, `fail 0`), C2 `tsc` da API, e C8 `git status --
    - no stderr, `[NOTICE] M016 retrato: N operacao(oes) preenchida(s) de N; divergencias 0 (empresa:operacoes = 135:N)`;
    - no stderr, `[NOTICE] M016 autoteste OK: …`.
 
-   **Sem a linha "autoteste OK" (ou com "AUTOTESTE NAO EXECUTADO") = parar.** Qualquer erro: registrar a mensagem e o SQLSTATE; a segunda falha aborta a fase (§6.2).
+   **Sem a linha "autoteste OK" (ou com "AUTOTESTE NAO EXECUTADO") = parar.** Qualquer erro: registrar a mensagem e o SQLSTATE; a segunda falha aborta a fase (§6.2). `40P01` (bloqueio mútuo) e `55P03` (`lock_timeout`) **não** contam como erro de ensaio: são disputa de trava, repetir fora do horário de uso.
 4. `--dry-run` de novo → a 016 continua pendente (o ensaio deu ROLLBACK, `run-migrations.mjs:186-191`). A consulta D.4 devolve 0 colunas.
 5. Gravar em `outputs/fases/H3M.md`: papel, checksum, N, as duas NOTICEs e a duração.
 
 ### C.3 Aplicação (só com "pode aplicar 016"), fora do horário de uso
-- `node scripts/run-migrations.mjs --up --expect-pending 016 --confirm-apply` → `executed: ["016_…sql"]`.
+- `node scripts/run-migrations.mjs --up --expect-pending 016 --confirm-apply` → `executed: ["016_…sql"]`, e no stderr a NOTICE `M016 autoteste OK: …` (exigida também aqui; sem ela, parar e relatar).
 - `--dry-run` → `pending: []`.
 - Consultas da §D.
 - Acompanhar o log de erros do frota360 nas primeiras gravações: `permission denied for table renave_operations_queue` = código antigo travando ou atualizando a fila (não esperado, B.1); "retrato do Livro" = R-160.
@@ -836,8 +850,9 @@ Somente leitura, sem dado pessoal: só contagens e catálogo, nenhum chassi ou p
  WHERE tgrelid = 'frotas.renave_operations_queue'::regclass AND NOT tgisinternal;
 /*NO LOAD BALANCE*/ SELECT prosecdef, proconfig FROM pg_proc WHERE oid = 'frotas.fn_renave_ops_before_insert()'::regprocedure;
 
--- D.7 dados da 135, so contagens (esperado: ops = N do NOTICE; demais 0)
-/*NO LOAD BALANCE*/ SELECT set_config('app.empresa_id', '135', true);
+-- D.7 dados da empresa da NOTICE, so contagens (esperado: ops = n daquela empresa na NOTICE "empresa:operacoes"; demais 0)
+-- Trocar <EMPRESA> pelo numero da NOTICE; havendo mais de uma empresa, repetir para cada.
+/*NO LOAD BALANCE*/ SELECT set_config('app.empresa_id', '<EMPRESA>', true);
 /*NO LOAD BALANCE*/ SELECT count(*) AS ops,
        count(*) FILTER (WHERE o.vehicle_vin_snapshot IS DISTINCT FROM v.vin_chassi
                            OR o.vehicle_plate_snapshot IS DISTINCT FROM v.plate
@@ -848,7 +863,7 @@ Somente leitura, sem dado pessoal: só contagens e catálogo, nenhum chassi ou p
        count(*) FILTER (WHERE o.id LIKE 'rop_m016_%') AS sobra_autoteste
   FROM frotas.renave_operations_queue o
   JOIN frotas.renave_stock_vehicles v ON v.empresa_id = o.empresa_id AND v.id = o.stock_vehicle_id
- WHERE o.empresa_id = 135;
+ WHERE o.empresa_id = <EMPRESA>;
 
 /*NO LOAD BALANCE*/ ROLLBACK;
 ```
@@ -870,7 +885,7 @@ Somente leitura, sem dado pessoal: só contagens e catálogo, nenhum chassi ou p
 4. **O pool simulado dos testes não executa o gatilho.** Os testes da H3 que leem o retrato precisam semear o retrato no simulado. O gatilho só é provado no ensaio (autoteste).
 5. **O dono continua podendo** fazer UPDATE, DELETE ou desligar o gatilho. O só-inclusão vale para o `frotas_app`, não para o `webadmin` (R-146, D-37 pendente).
 6. **O `.down` não é ensaiável pelo runner**, porque o `--rehearse` só roda o up pendente (`run-migrations.mjs:179-192`). Ele fica coberto só pelo teste estático (T10).
-7. **Aplicador de papel próprio (D-37) que não seja membro de `frotas_app` com SET:** o autoteste é pulado, com NOTICE "AUTOTESTE NAO EXECUTADO". A regra C.2.3 manda parar nesse caso.
+7. **Aplicador de papel próprio (D-37) que não seja membro de `frotas_app` com SET:** havendo veículos, a migration aborta (F1). Só base sem veículo pula o autoteste, com NOTICE "AUTOTESTE NAO EXECUTADO".
 
 **Não verificado**
 - O estado real do banco:
