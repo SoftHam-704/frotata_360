@@ -82,8 +82,10 @@ test('H3: o texto da P4 e o literal do adendo e a tela o mostra', () => {
   assert.ok(fs.readFileSync('apps/web/src/components/renave/GarageStockActions.tsx', 'utf8').includes('{GARAGE_CANCEL_NOTICE}'));
 });
 
-test('H3: a situacao do Livro mostra o nome de quem cancelou quando o banco o conhece', () => {
-  const at = { cancelsOperationId: null, cancelledByUserId: 'usr_1', cancelledAt: '2026-01-10T12:00:00Z' };
-  assert.match(bookSituation({ ...at, cancelledByName: 'Ana Souza' }), /^cancelada por Ana Souza em /);
-  assert.match(bookSituation(at), /^cancelada por usr_1 em /);
+test('H3: a situacao do Livro nao mostra identificador interno e usa o fuso da loja', () => {
+  const at = { cancelsOperationId: null, cancelledAt: '2026-01-10T12:00:00Z' };
+  assert.equal(bookSituation({ ...at, cancelledByName: 'Ana Souza' }), 'cancelada por Ana Souza em 10/01/2026, 09:00');
+  assert.equal(bookSituation(at), 'cancelada por usuário da loja em 10/01/2026, 09:00');
+  const target = { operationType: 'SAIDA_VENDA', occurredAt: '2026-01-09T12:00:00Z' };
+  assert.equal(bookSituation({ cancelsOperationId: 'rop_1', cancelledAt: null, target }), 'cancela a venda de 09/01/2026, 09:00');
 });

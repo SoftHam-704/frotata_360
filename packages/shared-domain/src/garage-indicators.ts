@@ -69,13 +69,13 @@ function readSoldAt(v: GarageVehicleFact): number | null {
 
 function requireNow(now: GarageDateInput): number {
   const t = toGarageTimestamp(now);
-  if (t === null) throw new Error('Informe "now" (data de referencia valida): o dominio nao le o relogio.');
+  if (t === null) throw new Error('Informe "now" (data de referência válida): o domínio não lê o relógio.');
   return t;
 }
 
 function requireMilestone(m: unknown): GarageMilestone {
   if (m !== 'stockEntryAt' && m !== 'readyForSaleAt') {
-    throw new Error('Informe o marco de entrada no estoque: "stockEntryAt" ou "readyForSaleAt". Nao ha marco padrao.');
+    throw new Error('Informe o marco de entrada no estoque: "stockEntryAt" ou "readyForSaleAt". Não há marco padrão.');
   }
   return m;
 }
@@ -84,7 +84,7 @@ function requirePeriod(p: GaragePeriod): { start: number; end: number; days: num
   const start = toGarageTimestamp(p?.start);
   const end = toGarageTimestamp(p?.end);
   if (start === null || end === null || end <= start) {
-    throw new Error('Informe o periodo (inicio e fim validos, fim depois do inicio).');
+    throw new Error('Informe o período (início e fim válidos, fim depois do início).');
   }
   return { start, end, days: (end - start) / DAY_MS };
 }
@@ -173,12 +173,12 @@ export interface GarageAgingResult { buckets: GarageAgingBucket[] | null; outsid
 
 export function validateAgingBands(bands: GarageAgingBand[] | null | undefined): GarageAgingBand[] {
   if (!Array.isArray(bands) || bands.length === 0) {
-    throw new Error('Faixas de aging sao obrigatorias: a loja precisa configura-las. Nao ha faixa padrao.');
+    throw new Error('Faixas de aging são obrigatórias: a loja precisa configurá-las. Não há faixa padrão.');
   }
   const sorted = [...bands].sort((a, b) => a.minDays - b.minDays);
   sorted.forEach((b, i) => {
     if (!b.label || !Number.isInteger(b.minDays) || b.minDays < 0 || (b.maxDays !== null && (!Number.isInteger(b.maxDays) || b.maxDays < b.minDays))) {
-      throw new Error(`Faixa de aging invalida: "${b?.label ?? ''}".`);
+      throw new Error(`Faixa de aging inválida: "${b?.label ?? ''}".`);
     }
     if (i > 0) {
       const prev = sorted[i - 1];
@@ -222,7 +222,7 @@ export function computeIdleCapital(
   opts: { now: GarageDateInput; milestone: GarageMilestone; thresholdDays: number },
 ): GarageIdleCapitalResult {
   if (!Number.isInteger(opts?.thresholdDays) || opts.thresholdDays < 0) {
-    throw new Error('Informe o marco de dias do capital parado (inteiro >= 0). Nao ha marco padrao.');
+    throw new Error('Informe o marco de dias do capital parado (inteiro >= 0). Não há marco padrão.');
   }
   const { items, semDado } = computeDaysInStock(vehicles, opts);
   const byId = new Map(vehicles.map((v) => [v.id, v]));

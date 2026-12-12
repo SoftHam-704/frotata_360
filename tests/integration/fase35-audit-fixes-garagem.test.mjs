@@ -193,7 +193,7 @@ test('Fase 35 item 2 — PG (pool simulado): reentrada apos venda zera o ciclo e
 test('Fase 35 item 2 — PG: entrada dupla (EM_ESTOQUE) => 409', async () => {
   for (const state of ['EM_ESTOQUE', 'ESTOQUE_VINCULADO']) {
     const { pool, log } = statefulPool({ stock_state: state });
-    const expected = state === 'EM_ESTOQUE' ? /ja esta em estoque.*Registre a venda/ : /estoque vinculado\. Resolva o vinculo/;
+    const expected = state === 'EM_ESTOQUE' ? /já está em estoque.*Registre a venda/ : /estoque vinculado\. Resolva o vínculo/;
     await assert.rejects(() => submitRenaveStockEntryPg(pool, 1, 'u1', 'rnv_x', entry()), (e) => e.statusCode === 409 && expected.test(e.message) && (state !== 'ESTOQUE_VINCULADO' || !/Registre a venda/.test(e.message)), state);
     assert.ok(!log.some((l) => /UPDATE frotas.renave_stock_vehicles/.test(l.sql)), 'nada gravado');
   }

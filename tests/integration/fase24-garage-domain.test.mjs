@@ -62,8 +62,8 @@ test('Fase 24 (War Game v4 G3) — dominio puro da garagem e da NF-e', async (t)
   await t.test('aging: sem faixas exige faixas; sobreposicao e erro; faixas recebidas sao usadas', () => {
     const vs = [veh({ id: 'a', stockEntryAt: '2026-12-01T12:00:00Z' }), veh({ id: 'b', stockEntryAt: '2026-09-01T12:00:00Z' })];
     const base = { now: NOW, milestone: 'stockEntryAt' };
-    assert.throws(() => ind.computeAging(vs, base), /obrigatorias/);
-    assert.throws(() => ind.computeAging(vs, { ...base, bands: [] }), /obrigatorias/);
+    assert.throws(() => ind.computeAging(vs, base), /obrigatórias/);
+    assert.throws(() => ind.computeAging(vs, { ...base, bands: [] }), /obrigatórias/);
     assert.throws(() => ind.computeAging(vs, { ...base, bands: [{ label: 'x', minDays: 0, maxDays: 50 }, { label: 'y', minDays: 40, maxDays: null }] }), /sobrepoem/);
     const r = ind.computeAging(vs, { ...base, bands: [{ label: 'novo', minDays: 0, maxDays: 15 }, { label: 'velho', minDays: 60, maxDays: null }] });
     assert.deepEqual(r.buckets.map((b) => b.count), [1, 1]);
@@ -92,7 +92,7 @@ test('Fase 24 (War Game v4 G3) — dominio puro da garagem e da NF-e', async (t)
     assert.ok(Math.abs(r.turnover - 1 / 1.5) < 1e-9);
     assert.ok(Math.abs(r.averageDays - 45) < 1e-9);
     assert.equal(r.semDado, 1);
-    assert.throws(() => ind.computeTurnover(vs, { period: { start: PERIOD.end, end: PERIOD.start }, milestone: 'stockEntryAt' }), /periodo/);
+    assert.throws(() => ind.computeTurnover(vs, { period: { start: PERIOD.end, end: PERIOD.start }, milestone: 'stockEntryAt' }), /período/);
   });
 
   await t.test('margem: unidade negativa nao some na media; mediana; piores; dinheiro inteiro', () => {

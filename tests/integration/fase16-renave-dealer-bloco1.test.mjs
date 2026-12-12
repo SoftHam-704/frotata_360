@@ -22,9 +22,9 @@ function makeValidNfeKey(seq = '000000001') {
 test('Fase 16 (Bloco 1 RENAVE): Validadores puros NF-e 44d modulo 11 e Chassi VIN 17 chars', () => {
   const validKey = makeValidNfeKey('000000123');
   assert.equal(validateNfeAccessKey44(validKey), validKey);
-  assert.throws(() => validateNfeAccessKey44('12345'), /44 digitos/);
+  assert.throws(() => validateNfeAccessKey44('12345'), /44 dígitos/);
   const wrongDv = `${validKey.slice(0, 43)}${(Number(validKey[43]) + 1) % 10}`;
-  assert.throws(() => validateNfeAccessKey44(wrongDv), /Digito verificador/);
+  assert.throws(() => validateNfeAccessKey44(wrongDv), /Dígito verificador/);
 
   assert.equal(normalizeVinChassi('9bwzzZ377vt004251'), '9BWZZZ377VT004251');
   assert.throws(() => normalizeVinChassi('9BWZZZ377VT00425I'), /Chassi/);

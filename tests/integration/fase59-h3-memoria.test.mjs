@@ -81,8 +81,9 @@ test('H3: vender, cancelar e vender de novo com a mesma nota (documento religado
     const book = await bookOf(ctx);
     const original = book.find((e) => e.id === first.operation.id);
     const cancel = book.find((e) => e.id === cancelled.operation.id);
-    assert.match(original.situation, /^cancelada por usr_admin_.+ em /);
-    assert.equal(cancel.situation, `cancela a operação ${first.operation.id}`);
+    assert.match(original.situation, /^cancelada por usuário da loja em \d{2}\/\d{2}\/\d{4}/);
+    assert.match(cancel.situation, /^cancela a venda de \d{2}\/\d{2}\/\d{4}/);
+    assert.ok(!/rop_|usr_/.test(original.situation + cancel.situation), 'sem identificador interno');
     assert.equal(original.occurredAt, first.operation.occurredAt, 'a data original fica');
     assert.equal(book.find((e) => e.id === second.operation.id).situation, null);
     const electronic = await ok('GET', `${G}/electronic-book`, admin);
@@ -390,6 +391,28 @@ test('H3 auditoria: formato e tamanho errados respondem 422 em portugues, nunca 
       const r = await api('POST', `${G}/vehicles/${v.id}/sale-exit`, admin, sale(buyer.id, nfeKey(9501), extra));
       assert.equal(r.status, 422, `${JSON.stringify(extra)}: ${r.status}`);
     }
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('H3 navegador: editar nao grava a placa de outro veiculo da loja; comprovante curto cita o campo', async () => {
+  const ctx = await garage('placa');
+  try {
+    const { ok, api, manager } = ctx;
+    const a = await newVehicle(api, manager);
+    const b = await newVehicle(api, manager);
+    const dup = await api('PATCH', `${G}/vehicles/${b.id}`, manager, { plate: a.plate, reason: REASON });
+    assert.equal(dup.status, 409, JSON.stringify(dup.body));
+    assert.match(dup.body.error, /Placa já cadastrada/);
+    assert.equal((await ok('PATCH', `${G}/vehicles/${b.id}`, manager, { plate: b.plate, color: 'Azul', reason: REASON })).color, 'Azul');
+
+    await toYard(api, manager, a.id);
+    await ok('POST', `${G}/vehicles/${a.id}/flag-linked`, manager, { reason: 'Multa apontada', kind: 'DEBITO' });
+    const short = await api('POST', `${G}/vehicles/${a.id}/regularize-linked`, manager,
+      { source: 'Documento apresentado', proofDate: '2026-01-05', proofDescription: 'curto', hasOpenDebts: false, hasActiveGravame: false });
+    assert.equal(short.status, 422);
+    assert.match(short.body.error, /^Descrição do comprovante/);
   } finally {
     await ctx.close();
   }

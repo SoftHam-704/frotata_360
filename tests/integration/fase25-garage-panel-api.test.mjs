@@ -242,7 +242,7 @@ test('Fase 25 (G4): aptidao exige origem e autor/data do servidor; datas derivad
     const A = `/api/v1/renave-dealer/vehicles/${v.id}/aptitude`;
     const empty = await api('POST', A, admin, {});
     assert.equal(empty.status, 422);
-    assert.match(empty.body.error, /origem da informacao de aptidao/i);
+    assert.match(empty.body.error, /origem da informação de aptidão/i);
     assert.equal((await api('POST', A, admin, { hasOpenDebts: false, hasActiveGravame: false })).status, 422, 'sem origem nao ha APTO por clique');
     // os dois booleanos sao obrigatorios e explicitos
     assert.equal((await api('POST', A, admin, { aptitudeSource: 'Vistoria da loja' })).status, 422, 'sem booleanos nao ha aptidao');

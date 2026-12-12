@@ -78,7 +78,7 @@ test('Fase 37 B1 — PG: entrada com chave ja registrada como SAIDA => 200 com a
   assert.equal(r.operation.operationType, 'ENTRADA_USADO', 'operacao gravada');
   assert.equal(ops.length, 1);
   assert.equal(r.vehicle.stockState, 'EM_ESTOQUE');
-  assert.deepEqual(r.avisos, ['A NF-e informada ja esta registrada no modulo Fiscal como SAIDA (documento fdoc_abc123). O vinculo com esta operacao nao foi feito; corrija a direcao no modulo Fiscal.']);
+  assert.deepEqual(r.avisos, ['A NF-e informada já está registrada no módulo Fiscal como SAIDA (documento fdoc_abc123). O vínculo com esta operação não foi feito; corrija a direção no módulo Fiscal.']);
   assert.ok(!r.avisos.join(' ').includes(k), 'aviso sem a chave inteira');
   assert.ok(!log.some((l) => /UPDATE frotas\.fiscal_documents/.test(l.sql)), 'nada ligado');
   assert.ok(!log.some((l) => /^\s*ROLLBACK/i.test(l.sql) && !/SAVEPOINT/.test(l.sql)), 'transacao nao revertida');
@@ -90,7 +90,7 @@ test('Fase 37 B1 — PG: venda com chave ja registrada como ENTRADA => 200 com a
   assert.equal(ops.length, 1);
   assert.equal(r.operation.operationType, 'SAIDA_VENDA');
   assert.equal(r.avisos.length, 1);
-  assert.match(r.avisos[0], /registrada no modulo Fiscal como ENTRADA \(documento fdoc_zzz\)/);
+  assert.match(r.avisos[0], /registrada no módulo Fiscal como ENTRADA \(documento fdoc_zzz\)/);
   assert.ok(!log.some((l) => /UPDATE frotas\.fiscal_documents/.test(l.sql)));
   // sem conflito: sem o campo avisos (compativel)
   const ok = mkPool({ stock_state: 'EM_ESTOQUE' });
@@ -256,7 +256,7 @@ test('Fase 37 B3 — PG: a contagem e feita DENTRO da transacao, depois da trava
 test('Fase 37 B3 — PG: chave de idempotencia explicita de OUTRO veiculo => 409 sem devolver a operacao alheia', async () => {
   const other = { id: 'rop_9', stock_vehicle_id: 'rnv_outro', idempotency_key: 'chave-x', operation_type: 'ENTRADA_PROPRIO', status: 'CONFIRMADA', occurred_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z' };
   const { pool, ops } = mkPool({ stock_state: 'APTIDAO_CONSULTADA' }, { extraOps: [other] });
-  await assert.rejects(() => submitRenaveStockEntryPg(pool, 1, 'u1', 'rnv_x', own({ idempotencyKey: 'chave-x' })), (e) => e.statusCode === 409 && e.message === 'Esta chave de idempotencia ja foi usada em outro veiculo.');
+  await assert.rejects(() => submitRenaveStockEntryPg(pool, 1, 'u1', 'rnv_x', own({ idempotencyKey: 'chave-x' })), (e) => e.statusCode === 409 && e.message === 'Esta chave de idempotência já foi usada em outro veículo.');
   assert.equal(ops.length, 1, 'nada gravado');
   // mesma chave, mesmo veiculo: replay idempotente devolve a operacao
   const mine = { ...other, id: 'rop_10', stock_vehicle_id: 'rnv_x', idempotency_key: 'chave-y' };
@@ -278,7 +278,7 @@ test('Fase 37 B3 — servico local: chave padrao por contagem; recompras no mesm
   assert.deepEqual(keys, [`ent_${a.id}_ENTRADA_VEICULO_PROPRIO`, `ent_${a.id}_ENTRADA_VEICULO_PROPRIO_n2`, `ent_${a.id}_ENTRADA_VEICULO_PROPRIO_n3`]);
   // H2 (achado 17): chave de cliente nao pode usar o prefixo ent_ do servidor; a colisao com outro veiculo vem de uma chave livre
   svc.submitEntry(T, 'u1', a.id, own({ idempotencyKey: 'chave-livre-a', stockEntryAt: '2025-01-05T12:00:00Z' }));
-  assert.throws(() => svc.submitEntry(T, 'u1', b.id, own({ idempotencyKey: 'chave-livre-a' })), (e) => e.statusCode === 409 && /outro veiculo/.test(e.message));
+  assert.throws(() => svc.submitEntry(T, 'u1', b.id, own({ idempotencyKey: 'chave-livre-a' })), (e) => e.statusCode === 409 && /outro veículo/.test(e.message));
   assert.equal(b.stockState, 'APTIDAO_CONSULTADA', 'nada mudou no veiculo recusado');
 });
 
@@ -293,7 +293,7 @@ test('Fase 37 B5 — servico local: ESTOQUE_VINCULADO nao manda "registrar a ven
   assert.throws(() => svc.submitEntry(T, 'u1', v.id, own({ idempotencyKey: 'z' })), (e) => e.statusCode === 409 && /Registre a venda antes de uma nova entrada/.test(e.message));
   svc.flagLinked(T, v.id, 'debito superveniente', 'DEBITO');
   assert.throws(() => svc.submitEntry(T, 'u1', v.id, own({ idempotencyKey: 'z2' })),
-    (e) => e.statusCode === 409 && e.message === 'Entrada recusada: o veiculo esta no patio com estoque vinculado. Resolva o vinculo antes de uma nova entrada.');
+    (e) => e.statusCode === 409 && e.message === 'Entrada recusada: o veículo está no pátio com estoque vinculado. Resolva o vínculo antes de uma nova entrada.');
 });
 
 // ---------------------------------------------------------------------------

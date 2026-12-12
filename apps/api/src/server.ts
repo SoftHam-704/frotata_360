@@ -1058,7 +1058,7 @@ export function createFrotasServer(
           // H2 (D-65r): UMA tabela rota -> papeis. Rota fora da tabela nao responde; o papel e conferido aqui, no servidor.
           const garagePolicy = findRoutePolicy(GARAGE_ROUTE_POLICIES, method, pathname.slice('/api/v1/renave-dealer/'.length));
           if (!garagePolicy) {
-            sendJson(res, 404, { error: `Rota nao encontrada: ${method} ${pathname}` });
+            sendJson(res, 404, { error: `Rota não encontrada: ${method} ${pathname}` });
             return;
           }
           const garageAuthz = authorizePolicy(garagePolicy, auth.role);
@@ -1157,7 +1157,7 @@ export function createFrotasServer(
                 ? await getDealerPersonPg(appPool!, pgEmpresaId!, personId)
                 : (fallbackRenaveDealer.getPeople(tenantId).find((pe) => pe.id === personId) ?? null);
               if (!person) {
-                sendJson(res, 404, { error: 'Pessoa nao encontrada nesta loja.' });
+                sendJson(res, 404, { error: 'Pessoa não encontrada nesta loja.' });
                 return;
               }
               // D-70r: CPF inteiro so para gerente e dono; o balcao ve o numero mascarado
@@ -1428,20 +1428,20 @@ export function createFrotasServer(
             if (pgDup?.code === '23505') {
               const where = `${pgDup.constraint ?? ''} ${pgDup.detail ?? ''}`;
               if (/vin_chassi/.test(where)) {
-                sendJson(res, 409, { error: 'Chassi ja cadastrado nesta loja: abra a ficha do veiculo.' });
+                sendJson(res, 409, { error: 'Chassi já cadastrado nesta loja: abra a ficha do veículo.' });
                 return;
               }
               // indice unico do cancelamento: duplo clique que passou pela checagem de estado
               if (/renave_ops_cancels/.test(where)) {
-                sendJson(res, 409, { error: 'Operacao ja cancelada.' });
+                sendJson(res, 409, { error: 'Operação já cancelada.' });
                 return;
               }
               if (/document/.test(where)) {
-                sendJson(res, 409, { error: 'Ja existe pessoa com este documento nesta loja.' });
+                sendJson(res, 409, { error: 'Já existe pessoa com este documento nesta loja.' });
                 return;
               }
               if (/idempotency_key/.test(where)) {
-                sendJson(res, 409, { error: 'Operacao ja registrada.' });
+                sendJson(res, 409, { error: 'Operação já registrada.' });
                 return;
               }
             }
@@ -2866,7 +2866,7 @@ export function createFrotasServer(
       sendJson(res, status, {
         error:
           pgCode === '23505'
-            ? 'Registro duplicado (placa, RENAVAM, CPF ou AIT ja cadastrado).'
+            ? 'Registro duplicado (placa, RENAVAM, CPF ou AIT já cadastrado).'
             : pgCode === '23503'
               ? 'Registro possui vinculos de auditoria/termos ativos. Inative-o em vez de excluir.'
               : message,

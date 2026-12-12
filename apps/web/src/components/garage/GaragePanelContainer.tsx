@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   fetchRenaveDealerPanelApi,
   fetchRenaveDealerPanelVehiclesApi,
+  onGarageChanged,
   type RenaveDealerPanelApi,
   type RenaveDealerPanelVehicleApi,
   type RenaveDealerPanelVehiclesPageApi,
@@ -203,6 +204,8 @@ export function GaragePanelContainer({
     void loadPanel();
     void loadList();
   }, [loadPanel, loadList]);
+
+  useEffect(() => onGarageChanged(reloadAll), [reloadAll]);
 
   // H3: confirmar transferencia pede data, comprovante e duas etapas
   const [crvTarget, setCrvTarget] = useState<{ id: string; plate: string } | null>(null);

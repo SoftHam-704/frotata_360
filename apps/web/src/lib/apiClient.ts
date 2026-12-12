@@ -1584,6 +1584,14 @@ function withGarageContract(init?: RequestInit): RequestInit | undefined {
   return { ...init, body: JSON.stringify({ ...parsed, contratoGaragem: GARAGE_CONTRACT_VERSION }) };
 }
 
+const GARAGE_CHANGED_EVENT = 'frotas:garage-changed';
+
+/** As abas da garagem ficam montadas: depois de uma gravacao cada uma recarrega o que mostra. */
+export function onGarageChanged(listener: () => void): () => void {
+  window.addEventListener(GARAGE_CHANGED_EVENT, listener);
+  return () => window.removeEventListener(GARAGE_CHANGED_EVENT, listener);
+}
+
 async function renaveDealerRequest<T>(
   authToken: string,
   path: string,
@@ -1600,7 +1608,11 @@ async function renaveDealerRequest<T>(
   });
   const data = (await res.json().catch(() => ({}))) as T & { error?: string };
   if (!res.ok) {
-    throw new Error(data.error || `Erro na operacao RENAVE (${res.status})`);
+    throw new Error(data.error || `Erro na operação RENAVE (${res.status})`);
+  }
+  // consulta por documento usa POST, mas nao grava
+  if (init?.method && init.method !== 'GET' && !path.endsWith('/lookup') && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(GARAGE_CHANGED_EVENT));
   }
   return data;
 }

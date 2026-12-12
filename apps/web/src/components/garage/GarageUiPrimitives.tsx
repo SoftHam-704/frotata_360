@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
@@ -612,9 +613,9 @@ export function GarageModal({ title, subtitle, onClose, children }: GarageModalP
     };
   }, []);
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-[var(--brand-obsidian-frame)]/60 backdrop-blur-sm"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-6 bg-[var(--brand-obsidian-frame)]/60 backdrop-blur-sm"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -656,6 +657,7 @@ export function GarageModal({ title, subtitle, onClose, children }: GarageModalP
           {children}
         </div>
       </motion.section>
-    </div>
+    </div>,
+    document.body,
   );
 }

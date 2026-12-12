@@ -26,7 +26,7 @@ const ENTRY_OPS = ['ENTRADA_USADO', 'ENTRADA_PROPRIO'];
 
 /** Aviso (nao bloqueante) quando um veiculo de entrada propria recebe nota de entrada: ele nao tem nota de compra. */
 export const OWN_VEHICLE_NOTE_WARNING =
-  'Veiculo de entrada propria normalmente nao tem nota fiscal de entrada. Confira se a nota pertence mesmo a este veiculo.';
+  'Veículo de entrada própria normalmente não tem nota fiscal de entrada. Confira se a nota pertence mesmo a este veículo.';
 
 export function garageEntryWarnings(isOwnVehicle: boolean, informedKey: string | null | undefined): string[] {
   return isOwnVehicle && dig(informedKey) ? [OWN_VEHICLE_NOTE_WARNING] : [];
@@ -134,7 +134,7 @@ export interface GarageDocumentLinkResult {
 
 /** Aviso (sem chave nem dado pessoal) quando a nota ja existe no modulo Fiscal com a direcao oposta. */
 export function garageDirectionConflictWarning(c: NonNullable<GarageDocumentLinkResult['conflict']>): string {
-  return `A NF-e informada ja esta registrada no modulo Fiscal como ${c.existingDirection} (documento ${c.documentId}). O vinculo com esta operacao nao foi feito; corrija a direcao no modulo Fiscal.`;
+  return `A NF-e informada já está registrada no módulo Fiscal como ${c.existingDirection} (documento ${c.documentId}). O vínculo com esta operação não foi feito; corrija a direção no módulo Fiscal.`;
 }
 
 /** Mesma gravacao para o modo local (sem banco): usa o repositorio em memoria do nucleo. */
@@ -152,15 +152,15 @@ export function createGarageFiscalPort(src: GarageDataSource, ctx: { companyId: 
     async validateLink({ assetId, operationId, direction }) {
       const avisos: string[] = [];
       const vehicle = assetId ? await src.vehicleById(assetId) : null;
-      if (assetId && !vehicle) throw new FiscalError(404, 'Veiculo nao encontrado nesta empresa.');
+      if (assetId && !vehicle) throw new FiscalError(404, 'Veículo não encontrado nesta empresa.');
       if (operationId) {
         const op = await src.operationById(operationId);
-        if (!op) throw new FiscalError(404, 'Operacao nao encontrada nesta empresa.');
-        if (assetId && op.stockVehicleId !== assetId) throw new FiscalError(422, 'A operacao informada pertence a outro veiculo.');
+        if (!op) throw new FiscalError(404, 'Operação não encontrada nesta empresa.');
+        if (assetId && op.stockVehicleId !== assetId) throw new FiscalError(422, 'A operação informada pertence a outro veículo.');
         const opDirection: FiscalDirection | null = ENTRY_OPS.includes(op.operationType) ? 'ENTRADA' : op.operationType === 'SAIDA_VENDA' ? 'SAIDA' : null;
-        if (!opDirection) throw new FiscalError(422, 'Esta operacao nao e de entrada nem de venda: nao leva nota fiscal.');
-        if (opDirection !== direction) throw new FiscalError(422, `A nota e de ${direction}, mas a operacao e de ${opDirection}.`);
-        if (op.effective === false) throw new FiscalError(409, 'Esta operacao foi cancelada: ligue a nota a uma operacao ativa.');
+        if (!opDirection) throw new FiscalError(422, 'Esta operação não é de entrada nem de venda: não leva nota fiscal.');
+        if (opDirection !== direction) throw new FiscalError(422, `A nota é de ${direction}, mas a operação é de ${opDirection}.`);
+        if (op.effective === false) throw new FiscalError(409, 'Esta operação foi cancelada: ligue a nota a uma operação ativa.');
       }
       if (vehicle && direction === 'ENTRADA' && vehicle.entryTitle === 'ENTRADA_VEICULO_PROPRIO') avisos.push(OWN_VEHICLE_NOTE_WARNING);
       return { avisos };

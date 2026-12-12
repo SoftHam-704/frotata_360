@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { UF_LIST } from '../../data/crudSeedData';
 import {
   cancelRenaveOperationApi,
@@ -42,31 +43,35 @@ function GarageDialog({
   onConfirm: () => void;
   children: React.ReactNode;
 }) {
-  return (
-    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-      <div className="w-full max-w-lg max-h-full overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
-        <h3 className="text-base font-bold text-[var(--text-primary)]">{title}</h3>
-        {children}
-        {error && (
-          <p role="alert" className="text-xs" style={{ color: 'var(--status-critical)' }}>
-            {error}
-          </p>
-        )}
-        <div className="flex flex-wrap justify-end gap-2 pt-1">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onCancel}
-            className={`${BTN} border border-[var(--border-subtle)] text-[var(--text-secondary)]`}
-          >
-            Voltar
-          </button>
-          <button type="button" disabled={busy} onClick={onConfirm} className={`${BTN} bg-[#047C94] hover:bg-[#058CA8] text-white`}>
-            {busy ? 'Gravando…' : confirmLabel}
-          </button>
+  // portal no body: dentro da ficha (vidro com desfoque) o `fixed` ficava preso e o rodapé caía sob a barra de status
+  return createPortal(
+    <div role="dialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
+      <div className="w-full max-w-lg max-h-full flex flex-col rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+        <h3 className="shrink-0 px-5 pt-5 pb-3 text-base font-bold text-[var(--text-primary)]">{title}</h3>
+        <div className="min-h-0 overflow-y-auto px-5 pb-3 space-y-3">{children}</div>
+        <div className="shrink-0 px-5 py-3 space-y-2 border-t border-[var(--border-subtle)]">
+          {error && (
+            <p role="alert" className="text-xs" style={{ color: 'var(--status-critical)' }}>
+              {error}
+            </p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancel}
+              className={`${BTN} border border-[var(--border-subtle)] text-[var(--text-secondary)]`}
+            >
+              Voltar
+            </button>
+            <button type="button" disabled={busy} onClick={onConfirm} className={`${BTN} bg-[#047C94] hover:bg-[#058CA8] text-white`}>
+              {busy ? 'Gravando…' : confirmLabel}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -87,6 +92,10 @@ function useSubmit() {
   };
   return { busy, error, setError, submit };
 }
+
+/** Hoje (AAAA-MM-DD) no fuso da loja: o teto do campo de data; quem recusa futuro é o servidor. */
+const todayInSaoPaulo = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 /** Confirmação da transferência: data do novo CRV, comprovante e duas etapas. */
 export function CrvConfirmDialog({
@@ -135,7 +144,7 @@ export function CrvConfirmDialog({
       ) : (
         <>
           <CrudField label="Data do novo CRV (CRLV-e)" required>
-            <CrudInput type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <CrudInput type="date" max={todayInSaoPaulo()} value={date} onChange={(e) => setDate(e.target.value)} />
           </CrudField>
           <CrudField label="Comprovante apresentado" required hint="Sem nome, CPF, CNPJ nem telefone.">
             <CrudInput value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
@@ -246,8 +255,8 @@ function EditVehicleDialog({
         if (form[key] === initial[key]) continue;
         changed[key] = numeric.has(key) ? (form[key] === '' ? null : Number(form[key])) : form[key].trim();
       }
-      await updateRenaveVehicleApi(authToken, vehicle.id, { ...changed, ...(reason.trim() ? { reason: reason.trim() } : {}) });
-      onDone(`Cadastro de ${vehicle.plate} atualizado.`);
+      const saved = await updateRenaveVehicleApi(authToken, vehicle.id, { ...changed, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+      onDone(`Cadastro de ${saved.plate} atualizado.`);
     });
 
   const text = (key: keyof typeof initial, label: string, clean: (v: string) => string = (v) => v, disabled = false) => (

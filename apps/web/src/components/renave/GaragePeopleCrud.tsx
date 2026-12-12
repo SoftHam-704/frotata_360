@@ -10,6 +10,7 @@ import {
   fetchRenaveDealerPeopleApi,
   fetchRenaveDealerPersonApi,
   lookupRenaveDealerPersonApi,
+  onGarageChanged,
   updateRenaveDealerPersonApi,
   upsertRenaveDealerPersonApi,
   type RenaveDealerPersonApi,
@@ -126,6 +127,15 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
   useEffect(() => {
     void load();
   }, [load]);
+  // outra aba gravou: recarrega e tira o aviso de sucesso antigo
+  useEffect(
+    () =>
+      onGarageChanged(() => {
+        setToast((t) => (t?.tone === 'regular' ? null : t));
+        void load();
+      }),
+    [load],
+  );
 
   // a lista vem mascarada: documento inteiro digitado na busca e procurado no servidor
   const [lookupHitId, setLookupHitId] = useState('');
@@ -237,17 +247,28 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
         return;
       }
       if (found && found.id !== editingId) {
+        // alterando uma ficha: fica nela; a ficha da outra pessoa nunca entra no lugar
+        if (editingId) {
+          const message = 'Este documento já é de outro cadastro. Nada foi gravado.';
+          setErrors({ document: message });
+          showToast('critical', message);
+          return;
+        }
         const who = `${found.fullName} (${displayDoc(found.personType, found.document)})`;
+        let opensOther = false;
         if (found.personType === 'PJ' && !found.document.includes('*')) {
           await handleEditRow(await fetchRenaveDealerPersonApi(authToken, found.id));
+          opensOther = true;
         } else if (canSeeFullCpf) {
           await handleEditRow(found as RenaveDealerPersonApi);
+          opensOther = true;
         }
+        if (opensOther) setErrors({ document: `Atenção: esta é a ficha de OUTRA pessoa, já cadastrada com este documento: ${found.fullName}.` });
         showToast(
           'warning',
-          canSeeFullCpf || !found.document.includes('*')
-            ? `Já cadastrado: ${who}. Nada foi gravado; confira a ficha existente.`
-            : `Já cadastrado: ${who}. Nada foi gravado; para alterar o cadastro, peça ao gerente da loja.`,
+          opensOther
+            ? `Já cadastrado para outra pessoa: ${who}. Nada foi gravado; a ficha aberta é a dela.`
+            : `Já cadastrado para outra pessoa: ${who}. Nada foi gravado; para alterar o cadastro, peça ao gerente da loja.`,
         );
         return;
       }

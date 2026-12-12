@@ -163,23 +163,23 @@ export function parsePanelPeriod(query: URLSearchParams): { from: number; to: nu
   const rawFrom = query.get('from');
   const rawTo = query.get('to');
   if (!rawFrom || !rawTo) {
-    throw new RenaveDealerError(400, 'Informe o periodo: from e to (AAAA-MM-DD ou ISO com fuso). O servidor nao assume periodo.');
+    throw new RenaveDealerError(400, 'Informe o período: from e to (AAAA-MM-DD ou ISO com fuso). O servidor não assume período.');
   }
   const bound = (raw: string, isEnd: boolean): number => {
     if (/^\d{4}-/.test(raw.trim()) && !isPlausibleYearText(raw.trim())) {
-      throw new RenaveDealerError(400, `Ano fora do intervalo aceito (1990 a 2100) no periodo: ${raw}.`);
+      throw new RenaveDealerError(400, `Ano fora do intervalo aceito (1990 a 2100) no período: ${raw}.`);
     }
     const t = parseStrictInstant(raw);
     if (t === null) {
-      throw new RenaveDealerError(400, `Data invalida no periodo: ${raw}. Use AAAA-MM-DD ou ISO com fuso (Z ou +-hh:mm).`);
+      throw new RenaveDealerError(400, `Data inválida no período: ${raw}. Use AAAA-MM-DD ou ISO com fuso (Z ou +-hh:mm).`);
     }
     // "to" so com data = dia inclusivo (fim exclusivo = inicio do dia seguinte), fuso America/Sao_Paulo
     return /^\d{4}-\d{2}-\d{2}$/.test(raw.trim()) && isEnd ? t + DAY_MS : t;
   };
   const from = bound(rawFrom, false);
   const to = bound(rawTo, true);
-  if (to <= from) throw new RenaveDealerError(400, 'Periodo invalido: o fim deve ser depois do inicio.');
-  if ((to - from) / DAY_MS > 3660) throw new RenaveDealerError(400, 'Periodo longo demais (maximo de 3660 dias).');
+  if (to <= from) throw new RenaveDealerError(400, 'Período inválido: o fim deve ser depois do início.');
+  if ((to - from) / DAY_MS > 3660) throw new RenaveDealerError(400, 'Período longo demais (máximo de 3660 dias).');
   return { from, to, days: (to - from) / DAY_MS };
 }
 
@@ -220,8 +220,8 @@ export function buildPanelPayload(input: PanelInput) {
   // 1. Capital no patio (livre x retido)
   const cap = computeGarageCapital(facts);
   const capitalPatio = bloco(
-    'renave_stock_vehicles (veiculos em EM_ESTOQUE e ESTOQUE_VINCULADO)',
-    'soma de (valor de compra + custo de preparacao) dos veiculos no patio; retido = ESTOQUE_VINCULADO, livre = EM_ESTOQUE',
+    'renave_stock_vehicles (veículos em EM_ESTOQUE e ESTOQUE_VINCULADO)',
+    'soma de (valor de compra + custo de preparação) dos veículos no pátio; retido = ESTOQUE_VINCULADO, livre = EM_ESTOQUE',
     posicao,
     cap.semDado,
     {
@@ -252,7 +252,7 @@ export function buildPanelPayload(input: PanelInput) {
   }
   // Capital parado depende SO do marco de entrada + limite proprio da loja (capitalParadoLimitDays);
   // NAO usa a ultima faixa como marco e NAO exige faixas de aging.
-  const idleFormula = 'soma de (compra + preparacao) dos veiculos no patio acima de um limite de dias proprio da loja';
+  const idleFormula = 'soma de (compra + preparação) dos veículos no pátio acima de um limite de dias próprio da loja';
   const idleMissing: string[] = [];
   if (milestone === null) idleMissing.push('stockEntryMilestone');
   if (settings.capitalParadoLimitDays === null || settings.capitalParadoLimitDays === undefined) idleMissing.push('capitalParadoLimitDays');
@@ -273,8 +273,8 @@ export function buildPanelPayload(input: PanelInput) {
   const margins = computeUnitMargins(facts, { period: { start: periodo.from, end: periodo.to }, worstCount: 5 });
   const nMargin = margins.items?.length ?? 0;
   const vendasMargem = bloco(
-    'renave_stock_vehicles (veiculos vendidos com data de venda no periodo)',
-    'margem bruta da unidade = valor de venda - valor de compra - custo de preparacao; media = soma / unidades',
+    'renave_stock_vehicles (veículos vendidos com data de venda no período)',
+    'margem bruta da unidade = valor de venda - valor de compra - custo de preparação; média = soma / unidades',
     periodo,
     margins.semDado,
     {
@@ -290,8 +290,8 @@ export function buildPanelPayload(input: PanelInput) {
   // 3b. Serie mensal (mes civil de Sao Paulo) das vendas do periodo
   const monthly = computeMonthlySales(facts, { period: { start: periodo.from, end: periodo.to } });
   const serieMensal = bloco(
-    'renave_stock_vehicles (veiculos vendidos com data de venda no periodo, agrupados por mes civil de Sao Paulo)',
-    'por mes: unidades vendidas; valor de venda e margem bruta somados so dos veiculos com venda, compra e preparacao validos (margem = venda - compra - preparacao); mes sem venda = 0 unidades e valores nulos',
+    'renave_stock_vehicles (veículos vendidos com data de venda no período, agrupados por mês civil de São Paulo)',
+    'por mês: unidades vendidas; valor de venda e margem bruta somados só dos veículos com venda, compra e preparação válidos (margem = venda - compra - preparação); mês sem venda = 0 unidades e valores nulos',
     periodo,
     monthly.semDado,
     {
@@ -307,7 +307,7 @@ export function buildPanelPayload(input: PanelInput) {
 
   // 4. Giro do periodo
   const giroFonte = 'renave_stock_vehicles (entrada, venda e marco configurado)';
-  const giroFormula = 'giro = vendidos no periodo / estoque medio do periodo; dias medios = dias do periodo / giro';
+  const giroFormula = 'giro = vendidos no período / estoque médio do período; dias médios = dias do período / giro';
   let giro;
   if (milestone === null) {
     giro = needConfig(giroFonte, giroFormula, periodo, ['stockEntryMilestone']);
@@ -325,8 +325,8 @@ export function buildPanelPayload(input: PanelInput) {
   // 5. Desconto anuncio -> fechamento (so com preco anunciado)
   const disc = computeListingDiscount(facts, { period: { start: periodo.from, end: periodo.to } });
   const descontoAnuncio = bloco(
-    'renave_stock_vehicles (preco anunciado e valor de venda; so vendidos com preco anunciado)',
-    'desconto = preco anunciado - valor de fechamento (negativo = vendeu acima do anuncio)',
+    'renave_stock_vehicles (preço anunciado e valor de venda; só vendidos com preço anunciado)',
+    'desconto = preço anunciado - valor de fechamento (negativo = vendeu acima do anúncio)',
     periodo,
     disc.semDado,
     {
@@ -340,7 +340,7 @@ export function buildPanelPayload(input: PanelInput) {
   const untr = computeDaysSinceSaleWithoutTransfer(facts, { now });
   const vendidosSemTransferencia = bloco(
     'renave_stock_vehicles (VENDIDO_AGUARDANDO_CRV com data de venda)',
-    'dias entre a data da venda e hoje, para veiculos vendidos cujo novo CRV ainda nao foi confirmado',
+    'dias entre a data da venda e hoje, para veículos vendidos cujo novo CRV ainda não foi confirmado',
     posicao,
     untr.semDado,
     {
@@ -373,8 +373,8 @@ export function buildPanelPayload(input: PanelInput) {
     .map(([marca, x]) => ({ marca, ...x }))
     .sort((a, b) => b.custoCents - a.custoCents || (a.marca < b.marca ? -1 : 1));
   const composicaoPatio = bloco(
-    'renave_stock_vehicles (veiculos no patio)',
-    'custo (compra + preparacao) agrupado por marca; nao inclui veiculos fora do patio nem valor de venda',
+    'renave_stock_vehicles (veículos no pátio)',
+    'custo (compra + preparação) agrupado por marca; não inclui veículos fora do pátio nem valor de venda',
     posicao,
     compSemDado,
     {
@@ -392,8 +392,8 @@ export function buildPanelPayload(input: PanelInput) {
     (computeDaysSinceSaleWithoutTransfer(facts, { now }).items ?? []).map((i) => [i.id, i.days] as const),
   );
   const filaAcao = bloco(
-    'renave_operations_queue (PENDENTE e REJEITADA_COM_CRITICA) + conciliacao dos veiculos',
-    'contagens de pendencias que exigem acao; aptidao pendente = veiculo em avaliacao sem consulta; transferencia em aberto = VENDIDO_AGUARDANDO_CRV',
+    'renave_operations_queue (PENDENTE e REJEITADA_COM_CRITICA) + conciliação dos veículos',
+    'contagens de pendências que exigem ação; aptidão pendente = veículo em avaliação sem consulta; transferência em aberto = VENDIDO_AGUARDANDO_CRV',
     posicao,
     0,
     {
@@ -527,7 +527,7 @@ export function validatePanelSettingsInput(
   const hasLimits = body?.agingBandLimitsDays !== undefined;
   const hasIdle = body?.capitalParadoLimitDays !== undefined;
   if (!hasMilestone && !hasLimits && !hasIdle) {
-    throw new RenaveDealerError(422, 'Informe o marco de entrada (stockEntryMilestone), as faixas de aging (agingBandLimitsDays) e/ou o limite de capital parado (capitalParadoLimitDays). Nao ha valor padrao.');
+    throw new RenaveDealerError(422, 'Informe o marco de entrada (stockEntryMilestone), as faixas de aging (agingBandLimitsDays) e/ou o limite de capital parado (capitalParadoLimitDays). Não há valor padrão.');
   }
   let milestone = current.stockEntryMilestone;
   let limits = current.agingBandLimitsDays;
@@ -536,14 +536,14 @@ export function validatePanelSettingsInput(
     const d = body!.capitalParadoLimitDays;
     // null enviado de forma explicita limpa o parametro; qualquer outro valor fora de 1..3650 inteiro e recusado
     if (d !== null && (typeof d !== 'number' || !Number.isSafeInteger(d) || d < 1 || d > 3650)) {
-      throw new RenaveDealerError(422, 'Limite de capital parado: informe um numero inteiro de dias entre 1 e 3650.');
+      throw new RenaveDealerError(422, 'Limite de capital parado: informe um número inteiro de dias entre 1 e 3650.');
     }
     idleDays = d as number | null;
   }
   if (hasMilestone) {
     const m = body!.stockEntryMilestone;
     if (m !== 'ENTRADA_ESTOQUE' && m !== 'PRONTO_PARA_VENDA') {
-      throw new RenaveDealerError(422, 'Marco de entrada invalido: use ENTRADA_ESTOQUE ou PRONTO_PARA_VENDA.');
+      throw new RenaveDealerError(422, 'Marco de entrada inválido: use ENTRADA_ESTOQUE ou PRONTO_PARA_VENDA.');
     }
     milestone = m;
   }
@@ -554,7 +554,7 @@ export function validatePanelSettingsInput(
     }
     for (let i = 0; i < l.length; i++) {
       if (typeof l[i] !== 'number' || !Number.isSafeInteger(l[i]) || l[i] <= 0 || l[i] > 36500) {
-        throw new RenaveDealerError(422, 'Faixas de aging: cada limite deve ser um numero inteiro positivo de dias.');
+        throw new RenaveDealerError(422, 'Faixas de aging: cada limite deve ser um número inteiro positivo de dias.');
       }
       if (i > 0 && l[i] <= l[i - 1]) {
         throw new RenaveDealerError(422, 'Faixas de aging: os limites devem ser estritamente crescentes.');
@@ -860,7 +860,7 @@ export function listBookLocal(local: LocalDealer, tenantId: string, page: { limi
       valueCents: op.operationValueCents,
       operatorUserId: op.operatorUserId,
       ...cancel,
-      situation: bookSituation(cancel),
+      situation: bookSituation({ ...cancel, target: op.cancelsOperationId ? (all.find((o) => o.id === op.cancelsOperationId) ?? null) : null }),
     };
   });
   return { total: ops.length, entries };
@@ -900,7 +900,7 @@ export async function handleRenaveDealerPanelRoute(ctx: PanelRouteContext): Prom
   if (method === 'GET' && route === 'panel/vehicles') {
     const { page, pageSize, offset } = parsePage(query, 25, 100);
     const state = query.get('state');
-    if (state && !ALL_STATES.includes(state)) throw new RenaveDealerError(400, 'Estado do veiculo invalido.');
+    if (state && !ALL_STATES.includes(state)) throw new RenaveDealerError(400, 'Estado do veículo inválido.');
     const q = query.get('q')?.trim() || null;
     if (pg) {
       const r = await listPanelVehiclesPg(pg.pool, pg.empresaId, { state, q, limit: pageSize, offset });
@@ -953,7 +953,7 @@ export async function handleRenaveDealerPanelRoute(ctx: PanelRouteContext): Prom
       send(200, pg ? await getPanelSettingsPg(pg.pool, pg.empresaId) : ctx.local.settings.get(ctx.tenantId));
       return true;
     }
-    const authz = requireAdmin(ctx.actor.role, 'alterar os parametros do painel da garagem');
+    const authz = requireAdmin(ctx.actor.role, 'alterar os parâmetros do painel da garagem');
     if (!authz.ok) {
       send(authz.statusCode, { error: authz.error });
       return true;
@@ -973,7 +973,7 @@ export async function handleRenaveDealerPanelRoute(ctx: PanelRouteContext): Prom
 
   const priceMatch = /^vehicles\/([^/]+)\/listed-price$/.exec(route);
   if (method === 'PUT' && priceMatch) {
-    const authz = requireRoles(ctx.actor.role, ['ADMIN', 'FLEET_MANAGER'], 'definir ou remarcar o preco anunciado');
+    const authz = requireRoles(ctx.actor.role, ['ADMIN', 'FLEET_MANAGER'], 'definir ou remarcar o preço anunciado');
     if (!authz.ok) {
       send(authz.statusCode, { error: authz.error });
       return true;

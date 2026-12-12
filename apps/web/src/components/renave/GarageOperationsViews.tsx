@@ -17,6 +17,7 @@ import {
 import {
   fetchRenaveBookPageApi,
   fetchRenaveDealerOverviewApi,
+  onGarageChanged,
   fetchRenaveDealerPeopleApi,
   fetchRenaveElectronicBookApi,
   submitRenaveEntryApi,
@@ -42,6 +43,11 @@ import {
 import { MercosulPlate } from '../crud/MercosulPlate';
 import { StatusPill } from '../crud/StatusPill';
 import { PetrolAtmosphere, ReticleMark } from '../ui/PetrolAtmosphere';
+
+/** Data e hora no fuso da loja, o mesmo da situacao do Livro. */
+function storeDateTime(iso: string): string {
+  return new Date(iso).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+}
 
 function fmtBrl(cents: number | null | undefined): string {
   if (cents === null || cents === undefined) return '—';
@@ -154,6 +160,15 @@ export function GarageEntryView({
   useEffect(() => {
     void load();
   }, [load]);
+  // outra aba gravou: recarrega e tira o aviso de sucesso antigo
+  useEffect(
+    () =>
+      onGarageChanged(() => {
+        setFeedback('');
+        void load();
+      }),
+    [load],
+  );
 
   const eligibleVehicles = (data?.vehicles ?? []).filter(
     (v) => v.stockState === 'EM_AVALIACAO' || v.stockState === 'APTIDAO_CONSULTADA',
@@ -454,6 +469,15 @@ export function GarageSaleView({
   useEffect(() => {
     void load();
   }, [load]);
+  // outra aba gravou: recarrega e tira o aviso de sucesso antigo
+  useEffect(
+    () =>
+      onGarageChanged(() => {
+        setFeedback('');
+        void load();
+      }),
+    [load],
+  );
 
   const availableVehicles = (data?.vehicles ?? []).filter((v) => v.stockState === 'EM_ESTOQUE');
 
@@ -806,6 +830,15 @@ export function GarageRenaveBookView({ authToken, userRole }: { authToken: strin
   useEffect(() => {
     void load();
   }, [load]);
+  // outra aba gravou: recarrega e tira o aviso de sucesso antigo
+  useEffect(
+    () =>
+      onGarageChanged(() => {
+        setFeedback('');
+        void load();
+      }),
+    [load],
+  );
 
   const ufLabel = data?.pilotUf ?? null;
 
@@ -824,7 +857,7 @@ export function GarageRenaveBookView({ authToken, userRole }: { authToken: strin
           'data,operacao,titulo,status,registro_interno,chassi,placa,nfe_numero,nfe_chave,valor_centavos,operador,situacao';
         const rows = entries.map((e) =>
           [
-            e.occurredAt,
+            storeDateTime(String(e.occurredAt)),
             e.operationType,
             e.legalTitle ?? '',
             e.status,
@@ -985,7 +1018,7 @@ export function GarageRenaveBookView({ authToken, userRole }: { authToken: strin
                     return (
                       <tr key={op.id} className="hover:bg-[var(--bg-surface-elevated)]/40">
                         <td className="py-3 px-4 font-data text-[11px] text-[var(--text-muted)]">
-                          {new Date(op.occurredAt).toLocaleString('pt-BR')}
+                          {storeDateTime(op.occurredAt)}
                         </td>
                         <td className="py-3 px-4 font-semibold text-[var(--text-primary)]">
                           {getOperationTypeLabel(op.operationType)}

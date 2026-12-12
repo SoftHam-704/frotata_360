@@ -243,7 +243,7 @@ test('Fase 27 (G6): garagem pelo adaptador — veiculo proprio com NF-e avisa; v
     const entOwn = await api('POST', `/api/v1/renave-dealer/vehicles/${own.id}/entry`, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 3_000_000, nfeEntryKey: key('55', 6001) });
     assert.equal(entOwn.status, 200);
     assert.ok(entOwn.body.avisos?.length >= 1);
-    assert.match(entOwn.body.avisos[0], /entrada propria/);
+    assert.match(entOwn.body.avisos[0], /entrada própria/);
     // vinculo de uma nota de ENTRADA a veiculo proprio: aviso do adaptador
     const noteOwn = await api('POST', '/api/v1/fiscal/documents', t, { accessKey: key('55', 6002, OTHER), direction: 'ENTRADA', assetId: own.id });
     assert.equal(noteOwn.status, 201);

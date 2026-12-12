@@ -262,14 +262,14 @@ export function validateNfeAccessKey44(rawKey: string): string {
   if (digits.length !== 44) {
     throw new RenaveDealerError(
       422,
-      `Chave de acesso da NF-e deve conter exatamente 44 digitos numericos (recebido: ${digits.length}).`,
+      `Chave de acesso da NF-e deve conter exatamente 44 dígitos numéricos (recebido: ${digits.length}).`,
     );
   }
   const model = digits.slice(20, 22);
   if (model !== '55') {
     throw new RenaveDealerError(
       422,
-      `Chave informada nao corresponde a NF-e modelo 55 (modelo encontrado: ${model}).`,
+      `Chave informada não corresponde a NF-e modelo 55 (modelo encontrado: ${model}).`,
     );
   }
   const expectedDv = computeNfeCheckDigit(digits.slice(0, 43));
@@ -277,7 +277,7 @@ export function validateNfeAccessKey44(rawKey: string): string {
   if (expectedDv !== actualDv) {
     throw new RenaveDealerError(
       422,
-      `Digito verificador da chave NF-e invalido (esperado ${expectedDv}, recebido ${actualDv}).`,
+      `Dígito verificador da chave NF-e inválido (esperado ${expectedDv}, recebido ${actualDv}).`,
     );
   }
   return digits;
@@ -344,7 +344,7 @@ export function normalizeVinChassi(raw: string): string {
   if (clean.length !== 17 || /[IOQ]/.test(clean)) {
     throw new RenaveDealerError(
       422,
-      'Chassi (VIN) invalido: informe exatamente 17 caracteres alfanumericos (sem letras I, O ou Q).',
+      'Chassi (VIN) inválido: informe exatamente 17 caracteres alfanuméricos (sem letras I, O ou Q).',
     );
   }
   return clean;
@@ -378,7 +378,7 @@ function isCentsNumber(v: unknown): v is number {
 
 export function validateSaleValueCents(value: unknown): number {
   if (!isCentsNumber(value) || value <= 0 || value > BRL_MAX_CENTS) {
-    throw new RenaveDealerError(422, 'Informe o valor da venda em centavos (numero inteiro maior que zero).');
+    throw new RenaveDealerError(422, 'Informe o valor da venda em centavos (número inteiro maior que zero).');
   }
   return value;
 }
@@ -397,7 +397,7 @@ export function validateCostCents(input: { purchaseValueCents?: unknown; prepCos
     if (!isCentsNumber(v) || v <= 0 || v > BRL_MAX_CENTS) {
       throw new RenaveDealerError(
         422,
-        'Valor de compra invalido: informe centavos inteiros maiores que zero ou deixe em branco (sem dado).',
+        'Valor de compra inválido: informe centavos inteiros maiores que zero ou deixe em branco (sem dado).',
       );
     }
     purchase = v;
@@ -406,7 +406,7 @@ export function validateCostCents(input: { purchaseValueCents?: unknown; prepCos
   if (input.prepCostCents !== undefined && input.prepCostCents !== null) {
     const v = input.prepCostCents;
     if (!isCentsNumber(v) || v < 0 || v > BRL_MAX_CENTS) {
-      throw new RenaveDealerError(422, 'Valor de preparacao invalido: informe centavos inteiros (zero ou mais).');
+      throw new RenaveDealerError(422, 'Valor de preparação inválido: informe centavos inteiros (zero ou mais).');
     }
     prep = v;
   }
@@ -501,7 +501,7 @@ export function validateUfFeeInput(input: RenaveUfFeeConfig): RenaveUfFeeConfig 
     uf,
     serproOpFeeCents: validateUfFeeCents(input.serproOpFeeCents, 'Taxa operacional SERPRO'),
     integratorFeeCents: validateUfFeeCents(input.integratorFeeCents, 'Tarifa da integradora'),
-    detranTransferFeeCents: validateUfFeeCents(input.detranTransferFeeCents, 'Taxa de transferencia DETRAN'),
+    detranTransferFeeCents: validateUfFeeCents(input.detranTransferFeeCents, 'Taxa de transferência DETRAN'),
   };
 }
 
@@ -519,21 +519,21 @@ export function validateVehicleSpecs(input: {
     }
     return v;
   };
-  const yearFab = year(input.yearFab, 'Ano de fabricacao');
+  const yearFab = year(input.yearFab, 'Ano de fabricação');
   const yearModel = year(input.yearModel, 'Ano do modelo');
   const color = typeof input.color === 'string' ? input.color.trim() : '';
-  if (!color) throw new RenaveDealerError(422, 'Informe a cor do veiculo (conforme o documento).');
+  if (!color) throw new RenaveDealerError(422, 'Informe a cor do veículo (conforme o documento).');
   const km = input.odometerKm;
   if (typeof km !== 'number' || !Number.isInteger(km) || km < 0 || km > 9_999_999) {
     throw new RenaveDealerError(422, 'Informe a quilometragem do painel (inteiro maior ou igual a zero).');
   }
   const uf = typeof input.uf === 'string' ? input.uf.trim().toUpperCase() : '';
-  if (!uf) throw new RenaveDealerError(422, 'Informe a UF do veiculo.');
+  if (!uf) throw new RenaveDealerError(422, 'Informe a UF do veículo.');
   checkUf(uf);
   return { yearFab, yearModel, color, odometerKm: km, uf };
 }
 
-const LEGACY_DOCUMENT_WARNING = 'Documento com digito verificador invalido: corrija na ficha.';
+const LEGACY_DOCUMENT_WARNING = 'Documento com dígito verificador inválido: corrija na ficha.';
 
 /**
  * Documento da pessoa: PF so digitos (CPF), PJ alfanumerico (CNPJ). Formato errado = 422.
@@ -542,18 +542,18 @@ const LEGACY_DOCUMENT_WARNING = 'Documento com digito verificador invalido: corr
 export function checkPersonDocument(personType: 'PF' | 'PJ', raw: string): { doc: string; dvOk: boolean } {
   if (personType === 'PF') {
     const doc = String(raw ?? '').replace(/\D/g, '');
-    if (doc.length !== 11) throw new RenaveDealerError(422, 'Documento invalido: CPF deve ter 11 digitos e CNPJ 14 caracteres.');
+    if (doc.length !== 11) throw new RenaveDealerError(422, 'Documento inválido: CPF deve ter 11 dígitos e CNPJ 14 caracteres.');
     return { doc, dvOk: isValidCpf(doc) };
   }
   const doc = normalizeCnpjAlfanumerico(raw);
   if (!/^[0-9A-Z]{12}[0-9]{2}$/.test(doc)) {
-    throw new RenaveDealerError(422, 'Documento invalido: CPF deve ter 11 digitos e CNPJ 14 caracteres.');
+    throw new RenaveDealerError(422, 'Documento inválido: CPF deve ter 11 dígitos e CNPJ 14 caracteres.');
   }
   return { doc, dvOk: isValidCnpj(doc) };
 }
 
 export function personDvRefusal(personType: 'PF' | 'PJ'): RenaveDealerError {
-  return new RenaveDealerError(422, `${personType === 'PJ' ? 'CNPJ' : 'CPF'} invalido: confira os digitos.`);
+  return new RenaveDealerError(422, `${personType === 'PJ' ? 'CNPJ' : 'CPF'} inválido: confira os dígitos.`);
 }
 
 export { LEGACY_DOCUMENT_WARNING };
@@ -565,13 +565,13 @@ export { LEGACY_DOCUMENT_WARNING };
 export function parseInformedInstant(raw: unknown, label: string, nowMs = Date.now()): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
   if (typeof raw !== 'string') {
-    throw new RenaveDealerError(422, `${label}: informe uma data valida (AAAA-MM-DD ou ISO com fuso).`);
+    throw new RenaveDealerError(422, `${label}: informe uma data válida (AAAA-MM-DD ou ISO com fuso).`);
   }
   const t = parseStrictInstant(raw);
   if (t === null) {
-    throw new RenaveDealerError(422, `${label}: data invalida (use AAAA-MM-DD ou ISO com fuso, ex.: 2026-05-01T10:00:00Z).`);
+    throw new RenaveDealerError(422, `${label}: data inválida (use AAAA-MM-DD ou ISO com fuso, ex.: 2026-05-01T10:00:00Z).`);
   }
-  if (t > nowMs) throw new RenaveDealerError(422, `${label}: a data informada esta no futuro.`);
+  if (t > nowMs) throw new RenaveDealerError(422, `${label}: a data informada está no futuro.`);
   return new Date(t).toISOString();
 }
 
@@ -606,12 +606,12 @@ export function validateAptitudeInput(
   if (source.length < 3) {
     throw new RenaveDealerError(
       422,
-      'Informe a origem da informacao de aptidao (declaracao do operador, documento apresentado, vistoria da loja ou outra). Nao existe aptidao por padrao.',
+      'Informe a origem da informação de aptidão (declaração do operador, documento apresentado, vistoria da loja ou outra). Não existe aptidão por padrão.',
     );
   }
   for (const k of ['hasOpenDebts', 'hasActiveGravame'] as const) {
     if (typeof input?.[k] !== 'boolean') {
-      throw new RenaveDealerError(422, `Campo ${k} e obrigatorio e deve ser verdadeiro ou falso (declare a situacao; nao existe padrao).`);
+      throw new RenaveDealerError(422, `Campo ${k} é obrigatório e deve ser verdadeiro ou falso (declare a situação; não existe padrão).`);
     }
   }
   return {
@@ -628,10 +628,10 @@ export function validateListedPriceInput(input: { priceCents?: unknown; reason?:
 } {
   const price = input?.priceCents;
   if (typeof price !== 'number' || !Number.isSafeInteger(price) || price < 0) {
-    throw new RenaveDealerError(422, 'Informe o preco anunciado em centavos (inteiro maior ou igual a zero).');
+    throw new RenaveDealerError(422, 'Informe o preço anunciado em centavos (inteiro maior ou igual a zero).');
   }
   const reason = typeof input?.reason === 'string' ? input.reason.trim() : '';
-  if (reason.length < 3) throw new RenaveDealerError(422, 'Informe o motivo da definicao/remarcacao do preco anunciado.');
+  if (reason.length < 3) throw new RenaveDealerError(422, 'Informe o motivo da definição/remarcação do preço anunciado.');
   // achado 10: motivo vai para a trilha de auditoria (nao se apaga), entao nao carrega CPF/CNPJ
   const checked = checkOptionalReason(reason, 'Preço anunciado');
   if (!checked.ok) throw new RenaveDealerError(422, checked.error);
@@ -653,11 +653,11 @@ export function startsNewStockCycle(v: { soldAt: string | null; stockState: stri
   return v.soldAt !== null || VEHICLE_LEFT_YARD_STATES.includes(v.stockState);
 }
 
-const STATE_CHANGED_MESSAGE = 'O veiculo mudou de estado durante a operacao. Atualize a tela e tente novamente.';
-const ALREADY_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo ja esta em estoque (entrada dupla). Registre a venda antes de uma nova entrada.';
-const LINKED_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo esta no patio com estoque vinculado. Resolva o vinculo antes de uma nova entrada.';
-const IDEMPOTENCY_OTHER_VEHICLE_MESSAGE = 'Esta chave de idempotencia ja foi usada em outro veiculo.';
-const IDEMPOTENCY_CANCELLED_MESSAGE = 'Esta chave de idempotencia e de uma operacao ja cancelada. Envie a operacao de novo.';
+const STATE_CHANGED_MESSAGE = 'O veículo mudou de estado durante a operação. Atualize a tela e tente novamente.';
+const ALREADY_IN_YARD_MESSAGE = 'Entrada recusada: o veículo já está em estoque (entrada dupla). Registre a venda antes de uma nova entrada.';
+const LINKED_IN_YARD_MESSAGE = 'Entrada recusada: o veículo está no pátio com estoque vinculado. Resolva o vínculo antes de uma nova entrada.';
+const IDEMPOTENCY_OTHER_VEHICLE_MESSAGE = 'Esta chave de idempotência já foi usada em outro veículo.';
+const IDEMPOTENCY_CANCELLED_MESSAGE = 'Esta chave de idempotência é de uma operação já cancelada. Envie a operação de novo.';
 export const SALE_KEY_IN_USE_MESSAGE = 'A chave desta NF-e de saída já está ligada a outra venda ou a outro veículo. Confira a nota.';
 export const SALE_KEY_ISSUER_MESSAGE = 'O emitente da chave da NF-e de saída não é um CNPJ desta loja. Confira a nota.';
 
@@ -682,7 +682,7 @@ export function buildReconciliationDivergences(
         vinChassi: v.vinChassi,
         severity: 'CRITICAL',
         code: 'ESTOQUE_VINCULADO',
-        message: 'Veiculo com restricao ou debito superveniente (anotacao "veiculo em estoque vinculado"). Regularizar antes da venda.',
+        message: 'Veículo com restrição ou débito superveniente (anotação "veículo em estoque vinculado"). Regularizar antes da venda.',
       });
     }
     if (
@@ -706,7 +706,7 @@ export function buildReconciliationDivergences(
         vinChassi: v.vinChassi,
         severity: 'CRITICAL',
         code: 'NFE_SAIDA_AUSENTE',
-        message: 'Venda registrada sem chave NF-e de saida vinculada (Art. 18).',
+        message: 'Venda registrada sem chave NF-e de saída vinculada (Art. 18).',
       });
     }
     if (v.stockState === 'EM_AVALIACAO' && v.aptitudeStatus === 'NAO_CONSULTADA') {
@@ -716,7 +716,7 @@ export function buildReconciliationDivergences(
         vinChassi: v.vinChassi,
         severity: 'WARNING',
         code: 'APTIDAO_PENDENTE',
-        message: 'Veiculo em avaliacao sem consulta de aptidao (Art. 11 par. 2o).',
+        message: 'Veículo em avaliação sem consulta de aptidão (Art. 11 par. 2o).',
       });
     }
   }
@@ -806,11 +806,11 @@ function computeOverviewFromCollections(params: {
     onboardingChecklist: [
       {
         id: 'cnae',
-        label: 'CNAE Principal compativel (Res. 1.026/2026)',
+        label: 'CNAE Principal compatível (Res. 1.026/2026)',
         ok: cnaeOk,
         detail: cnaeOk
           ? `CNAE ${params.dealerCnaePrincipal} configurado (atividade principal)`
-          : 'Configure o CNAE principal da loja (ex.: 4511-1/02) em Configuracoes.',
+          : 'Configure o CNAE principal da loja (ex.: 4511-1/02) em Configurações.',
       },
       {
         id: 'cert-a1',
@@ -834,7 +834,7 @@ function computeOverviewFromCollections(params: {
         ok: Boolean(params.integratorProvider) && params.integratorProvider !== 'SERPRO_HOMOLOG',
         detail:
           params.integratorProvider === 'SERPRO_HOMOLOG'
-            ? 'Homologacao simulada (SERPRO_HOMOLOG): nenhuma integradora autorizada em producao.'
+            ? 'Homologação simulada (SERPRO_HOMOLOG): nenhuma integradora autorizada em produção.'
             : `Provedor ativo: ${params.integratorProvider} (porta agnostica RenavePartnerPort)`,
       },
     ],
@@ -1078,7 +1078,7 @@ export async function createDealerPersonPg(
   if (input.personType !== 'PF' && input.personType !== 'PJ') throw new RenaveDealerError(422, 'Tipo de pessoa inválido (PF ou PJ).');
   const { doc, dvOk } = checkPersonDocument(input.personType, input.document);
   if (!input.fullName?.trim()) {
-    throw new RenaveDealerError(422, 'Informe o nome completo ou razao social.');
+    throw new RenaveDealerError(422, 'Informe o nome completo ou razão social.');
   }
   const id = `rnp_${crypto.randomUUID().slice(0, 12)}`;
   const roles = input.roleTags?.length ? input.roleTags : ['COMPRADOR'];
@@ -1204,7 +1204,7 @@ export async function updateDealerPersonPg(
       `SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
       [empresaId, personId],
     );
-    if (cur.rows.length === 0) throw new RenaveDealerError(404, 'Pessoa nao encontrada nesta loja.');
+    if (cur.rows.length === 0) throw new RenaveDealerError(404, 'Pessoa não encontrada nesta loja.');
     const current = mapPersonRow(cur.rows[0] as Record<string, unknown>);
     const patch = applyPersonPatch(current, input, actorRole);
     const warn = patch.avisos.length ? { avisos: patch.avisos } : {};
@@ -1269,9 +1269,9 @@ export async function createStockVehicleEvaluationPg(
   refuseCostsOnVehicleCreate(input);
   const plate = (input.plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const renavam = (input.renavam || '').replace(/\D/g, '');
-  if (plate.length !== 7) throw new RenaveDealerError(422, 'Placa invalida (informe 7 caracteres).');
+  if (plate.length !== 7) throw new RenaveDealerError(422, 'Placa inválida (informe 7 caracteres).');
   if (renavam.length < 9 || renavam.length > 11) {
-    throw new RenaveDealerError(422, 'RENAVAM invalido (9 a 11 digitos).');
+    throw new RenaveDealerError(422, 'RENAVAM inválido (9 a 11 dígitos).');
   }
   const id = `rnv_${crypto.randomUUID().slice(0, 12)}`;
 
@@ -1335,8 +1335,8 @@ export async function runAptitudeCheckPg(
   const notes =
     declared.notes ||
     (aptitudeStatus === 'APTO'
-      ? 'Consulta de aptidao limpa: sem debitos nem restricoes impeditivas (Art. 11 par. 2o).'
-      : 'Entrada bloqueada pelo Art. 11 par. 2o da Res. CONTRAN 1.026/2026: regularize debitos/restricoes antes de registrar no RENAVE.');
+      ? 'Consulta de aptidão limpa: sem débitos nem restrições impeditivas (Art. 11 par. 2o).'
+      : 'Entrada bloqueada pelo Art. 11 par. 2o da Res. CONTRAN 1.026/2026: regularize débitos/restrições antes de registrar no RENAVE.');
 
   return withTenantContext(appPool, empresaId, async (client) => {
     const vRes = await client.query(
@@ -1355,7 +1355,7 @@ export async function runAptitudeCheckPg(
         RETURNING *`,
       [empresaId, stockVehicleId, aptitudeStatus, notes, hasDebts, hasGravame, nextState, declared.source, actorUserId],
     );
-    if (vRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado no estoque.');
+    if (vRes.rows.length === 0) throw new RenaveDealerError(404, 'Veículo não encontrado no estoque.');
 
     const opId = `rop_${crypto.randomUUID().slice(0, 12)}`;
     const opRes = await client.query(
@@ -1424,7 +1424,7 @@ export async function submitRenaveStockEntryPg(
     }
     validatedNfeKey = validateNfeAccessKey44(input.nfeEntryKey || '');
     if (!input.nfeEntryNumber?.trim()) {
-      throw new RenaveDealerError(422, 'Compra de usado (Art. 15) exige o numero da NF-e de entrada.');
+      throw new RenaveDealerError(422, 'Compra de usado (Art. 15) exige o número da NF-e de entrada.');
     }
   }
 
@@ -1436,7 +1436,7 @@ export async function submitRenaveStockEntryPg(
       `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
       [empresaId, stockVehicleId],
     );
-    if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+    if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veículo não encontrado.');
     const current = mapVehicleRow(vCurRes.rows[0] as Record<string, unknown>);
     // Chave padrao pela contagem de entradas do veiculo (apos a trava): reenvio apos sucesso cai na checagem de estado (409),
     // nunca devolve a operacao do ciclo anterior; duas recompras no mesmo instante informado nao colidem.
@@ -1465,7 +1465,7 @@ export async function submitRenaveStockEntryPg(
     if (current.aptitudeStatus !== 'APTO') {
       throw new RenaveDealerError(
         422,
-        'Entrada bloqueada: realize a Consulta de Aptidao limpa (APTO) antes de registrar entrada no RENAVE (Art. 11 par. 2o).',
+        'Entrada bloqueada: realize a Consulta de Aptidão limpa (APTO) antes de registrar entrada no RENAVE (Art. 11 par. 2o).',
       );
     }
 
@@ -1582,7 +1582,7 @@ function garageLinkWarnings(link: GarageDocumentLinkResult): string[] {
 }
 
 const CRV_ALREADY_INFORMED_MESSAGE =
-  'Codigo de seguranca (ou numero do CRV) ja informado: a troca e pela ficha do veiculo, com gerente.';
+  'Código de segurança (ou número do CRV) já informado: a troca é pela ficha do veículo, com gerente.';
 
 /**
  * CRV da venda (D-69): com valor gravado, a venda usa o gravado; corpo diferente do gravado = 409.
@@ -1639,7 +1639,7 @@ export async function submitRenaveSaleExitPg(
   }
   const validatedNfeKey = validateNfeAccessKey44(input.nfeExitKey || '');
   if (!input.nfeExitNumber?.trim()) {
-    throw new RenaveDealerError(422, 'Venda de usado (Art. 18) exige o numero da NF-e de saida.');
+    throw new RenaveDealerError(422, 'Venda de usado (Art. 18) exige o número da NF-e de saída.');
   }
   checkSaleKeyIssuer(validatedNfeKey, opts.storeDocuments);
   const idemBase = `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
@@ -1650,7 +1650,7 @@ export async function submitRenaveSaleExitPg(
       `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
       [empresaId, stockVehicleId],
     );
-    if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+    if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veículo não encontrado.');
     const current = mapVehicleRow(vCurRes.rows[0] as Record<string, unknown>);
     // chave padrao pela contagem de TODAS as saidas do veiculo (inclusive canceladas), no padrao da entrada
     const saleCountRes = await client.query(
@@ -1673,26 +1673,26 @@ export async function submitRenaveSaleExitPg(
     if (current.stockState === 'ESTOQUE_VINCULADO') {
       throw new RenaveDealerError(
         422,
-        'Saida bloqueada: veiculo em ESTOQUE VINCULADO (debito ou restricao superveniente). Regularize antes de vender.',
+        'Saída bloqueada: veículo em ESTOQUE VINCULADO (débito ou restrição superveniente). Regularize antes de vender.',
       );
     }
     if (current.stockState !== 'EM_ESTOQUE') {
       throw new RenaveDealerError(
         422,
-        `Saida bloqueada: o veiculo precisa estar EM_ESTOQUE no RENAVE (estado atual: ${current.stockState}).`,
+        `Saída bloqueada: o veículo precisa estar EM_ESTOQUE no RENAVE (estado atual: ${current.stockState}).`,
       );
     }
     if (current.hasActiveGravame || current.hasOpenDebts) {
       throw new RenaveDealerError(
         422,
-        'Saida bloqueada: existe gravame ativo ou debito pendente no veiculo.',
+        'Saída bloqueada: existe gravame ativo ou débito pendente no veículo.',
       );
     }
     const { crvNum, crvSec } = resolveSaleCrv(current, input);
     if (!crvNum || !crvSec) {
       throw new RenaveDealerError(
         422,
-        'Art. 18 da Res. CONTRAN 1.026/2026 exige numero do CRV e codigo de seguranca do veiculo para registrar a saida.',
+        'Art. 18 da Res. CONTRAN 1.026/2026 exige número do CRV e código de segurança do veículo para registrar a saída.',
       );
     }
     // D-66r: custo gravado (compra + preparo) contra o preco; abaixo do custo ou custo desconhecido so com gerente/dono e motivo
@@ -1818,7 +1818,7 @@ export function validateCrvConfirmation(input: { newCrvIssuedAt?: unknown; evide
 }
 
 const CRV_CONFIRM_STATE_MESSAGE =
-  'Somente veiculos em VENDIDO_AGUARDANDO_CRV podem receber o registro interno do novo CRV (CRLV-e); no RENAVE real a informacao vem do sistema (art. 18, § 4º).';
+  'Somente veículos em VENDIDO_AGUARDANDO_CRV podem receber o registro interno do novo CRV (CRLV-e); no RENAVE real a informação vem do sistema (art. 18, § 4º).';
 
 export async function confirmNewCrvIssuedPg(
   appPool: PgPoolLike,
@@ -1904,7 +1904,7 @@ export async function flagLinkedStockPg(
       [empresaId, stockVehicleId, flag.kind === 'DEBITO', flag.kind === 'RESTRICAO'],
     );
     if (res.rows.length === 0) {
-      throw new RenaveDealerError(422, 'Somente veiculos EM_ESTOQUE podem ser marcados como ESTOQUE_VINCULADO.');
+      throw new RenaveDealerError(422, 'Somente veículos EM_ESTOQUE podem ser marcados como ESTOQUE_VINCULADO.');
     }
     const vehicle = mapVehicleRow(res.rows[0] as Record<string, unknown>);
     await appendWormEventTx(client, empresaId, {
@@ -1921,7 +1921,7 @@ export async function flagLinkedStockPg(
 // ---------------------------------------------------------------------------
 // H3: corrigir e desfazer. Toda transicao trava a linha do veiculo (nunca a da fila, que e so inclusao).
 // ---------------------------------------------------------------------------
-const VEHICLE_NOT_FOUND_MESSAGE = 'Veiculo nao encontrado.';
+const VEHICLE_NOT_FOUND_MESSAGE = 'Veículo não encontrado.';
 
 async function lockVehicleTx(client: PgClientLike, empresaId: number, stockVehicleId: string): Promise<RenaveStockVehicle> {
   const res = await client.query(
@@ -2103,12 +2103,16 @@ export function validateRegularizeInput(input: RenaveRegularizeInput | null | un
   if (!source.ok) throw new RenaveDealerError(422, source.error);
   const proofDate = parseInformedInstant(input?.proofDate, 'Data do comprovante');
   if (!proofDate) throw new RenaveDealerError(422, 'Informe a data do comprovante da regularização.');
-  const proof = checkReason(input?.proofDescription, 'Comprovante da regularização');
+  if (typeof input?.proofDescription !== 'string' || input.proofDescription.trim().length < 10) {
+    throw new RenaveDealerError(422, 'Descrição do comprovante: escreva pelo menos 10 caracteres.');
+  }
+  const proof = checkReason(input.proofDescription, 'Descrição do comprovante');
   if (!proof.ok) throw new RenaveDealerError(422, proof.error);
   const aptitudeStatus: RenaveAptitudeStatus = declared.hasDebts ? 'BLOQUEADO_DEBITO' : declared.hasGravame ? 'BLOQUEADO_RESTRICAO' : 'APTO';
   return { source: source.reason, proofDate, proofDescription: proof.reason, hasDebts: declared.hasDebts, hasGravame: declared.hasGravame, aptitudeStatus };
 }
 
+const PLATE_TAKEN_MESSAGE = 'Placa já cadastrada em outro veículo desta loja: confira a placa ou abra a ficha dele.';
 const NOT_LINKED_MESSAGE = 'Somente veículos em estoque vinculado podem ser regularizados.';
 export const LINKED_KEPT_MESSAGE =
   'Regularização registrada, mas há débito ou gravame declarado: o veículo continua em estoque vinculado (retido).';
@@ -2211,11 +2215,11 @@ export function planVehicleEdit(current: RenaveStockVehicle, patch: RenaveVehicl
   if (has('vinChassi')) next.vinChassi = normalizeVinChassi(String(patch.vinChassi));
   if (has('plate')) {
     next.plate = String(patch.plate).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (next.plate.length !== 7) throw new RenaveDealerError(422, 'Placa invalida (informe 7 caracteres).');
+    if (next.plate.length !== 7) throw new RenaveDealerError(422, 'Placa inválida (informe 7 caracteres).');
   }
   if (has('renavam')) {
     next.renavam = String(patch.renavam).replace(/\D/g, '');
-    if (next.renavam.length < 9 || next.renavam.length > 11) throw new RenaveDealerError(422, 'RENAVAM invalido (9 a 11 digitos).');
+    if (next.renavam.length < 9 || next.renavam.length > 11) throw new RenaveDealerError(422, 'RENAVAM inválido (9 a 11 dígitos).');
   }
   for (const k of ['brand', 'model'] as const) {
     if (!has(k)) continue;
@@ -2275,6 +2279,14 @@ export async function editStockVehiclePg(
     const current = await lockVehicleTx(client, empresaId, stockVehicleId);
     const plan = planVehicleEdit(current, patch, actorRole);
     const n = plan.next;
+    // so quando a placa muda: cadastro antigo repetido nao trava o resto da edicao
+    if (n.plate !== current.plate) {
+      const taken = await client.query(
+        `SELECT 1 FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND plate = $2 AND id <> $3 LIMIT 1`,
+        [empresaId, n.plate, stockVehicleId],
+      );
+      if (taken.rows.length > 0) throw new RenaveDealerError(409, PLATE_TAKEN_MESSAGE);
+    }
     const res = await client.query(
       `UPDATE frotas.renave_stock_vehicles
           SET vin_chassi = $3, plate = $4, renavam = $5, brand = $6, model = $7, version = $8, year_fab = $9, year_model = $10,
@@ -2449,13 +2461,28 @@ export interface RenaveBookEntry {
   situation: string | null;
 }
 
+const BOOK_TARGET_LABEL: Partial<Record<RenaveOperationType, string>> = {
+  ENTRADA_USADO: 'a entrada',
+  ENTRADA_PROPRIO: 'a entrada',
+  SAIDA_VENDA: 'a venda',
+  CONFIRMACAO_CRV: 'a confirmação da transferência',
+};
+const storeDateTime = (iso: string): string =>
+  new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso));
+
+/** Situacao em portugues claro (sem identificador interno), no fuso da loja; nulo = sem cancelamento. */
 export function bookSituation(e: {
-  cancelsOperationId: string | null; cancelledByUserId: string | null; cancelledByName?: string | null; cancelledAt: string | null;
+  cancelsOperationId: string | null;
+  target?: { operationType: RenaveOperationType; occurredAt: string } | null;
+  cancelledByName?: string | null;
+  cancelledAt: string | null;
 }): string | null {
-  if (e.cancelsOperationId) return `cancela a operação ${e.cancelsOperationId}`;
+  if (e.cancelsOperationId) {
+    if (!e.target) return 'cancela uma operação anterior';
+    return `cancela ${BOOK_TARGET_LABEL[e.target.operationType] ?? 'a operação'} de ${storeDateTime(e.target.occurredAt)}`;
+  }
   if (!e.cancelledAt) return null;
-  const when = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(e.cancelledAt));
-  return `cancelada por ${e.cancelledByName || e.cancelledByUserId} em ${when}`;
+  return `cancelada por ${e.cancelledByName || 'usuário da loja'} em ${storeDateTime(e.cancelledAt)}`;
 }
 
 /** Livro do art. 330: consulta propria (sem LIMIT fixo). page = null devolve TODAS as operacoes. */
@@ -2474,10 +2501,12 @@ export async function listBookArt330Pg(
               o.nfe_number, o.nfe_key, o.operation_value_cents, o.operator_user_id, o.cancels_operation_id,
               o.vehicle_vin_snapshot, o.vehicle_plate_snapshot, o.vehicle_brand_snapshot, o.vehicle_model_snapshot,
               c.id AS cancelled_by_id, c.operator_user_id AS cancelled_by_user, c.occurred_at AS cancelled_at,
-              NULLIF(TRIM(CONCAT(u.nome, ' ', u.sobrenome)), '') AS cancelled_by_name
+              NULLIF(TRIM(CONCAT(u.nome, ' ', u.sobrenome)), '') AS cancelled_by_name,
+              x.operation_type AS target_type, x.occurred_at AS target_at
          FROM frotas.renave_operations_queue o
          LEFT JOIN frotas.renave_operations_queue c ON c.empresa_id = o.empresa_id AND c.cancels_operation_id = o.id AND c.status = 'CONFIRMADA'
          LEFT JOIN frotas.usuarios u ON u.empresa_id = c.empresa_id AND u.id = c.operator_user_id
+         LEFT JOIN frotas.renave_operations_queue x ON x.empresa_id = o.empresa_id AND x.id = o.cancels_operation_id
         WHERE o.empresa_id = $1
         ORDER BY o.occurred_at DESC, o.id`;
     const res = page
@@ -2509,7 +2538,13 @@ export async function listBookArt330Pg(
           valueCents: Number(x.operation_value_cents ?? 0),
           operatorUserId: String(x.operator_user_id),
           ...cancel,
-          situation: bookSituation({ ...cancel, cancelledByName: x.cancelled_by_name ? String(x.cancelled_by_name) : null }),
+          situation: bookSituation({
+            ...cancel,
+            cancelledByName: x.cancelled_by_name ? String(x.cancelled_by_name) : null,
+            target: x.target_type
+              ? { operationType: x.target_type as RenaveOperationType, occurredAt: new Date(String(x.target_at)).toISOString() }
+              : null,
+          }),
         };
       }),
     };
@@ -2530,10 +2565,10 @@ export async function setListedPricePg(
         WHERE empresa_id = $1 AND id = $2 FOR UPDATE`,
       [empresaId, stockVehicleId],
     );
-    if (cur.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+    if (cur.rows.length === 0) throw new RenaveDealerError(404, 'Veículo não encontrado.');
     const row = cur.rows[0] as Record<string, unknown>;
     if (VEHICLE_LEFT_YARD_STATES.includes(String(row.stock_state))) {
-      throw new RenaveDealerError(422, 'O veiculo ja saiu do patio: o preco anunciado nao pode mais ser alterado.');
+      throw new RenaveDealerError(422, 'O veículo já saiu do pátio: o preço anunciado não pode mais ser alterado.');
     }
     const previous = row.listed_price_cents !== null && row.listed_price_cents !== undefined ? Number(row.listed_price_cents) : null;
     await client.query(
@@ -2658,7 +2693,7 @@ export function createInMemoryRenaveDealerService(
       validatePersonText(input);
       if (input.personType !== 'PF' && input.personType !== 'PJ') throw new RenaveDealerError(422, 'Tipo de pessoa inválido (PF ou PJ).');
       const { doc, dvOk } = checkPersonDocument(input.personType, input.document);
-      if (!input.fullName?.trim()) throw new RenaveDealerError(422, 'Informe o nome completo ou razao social.');
+      if (!input.fullName?.trim()) throw new RenaveDealerError(422, 'Informe o nome completo ou razão social.');
       const list = getList(peopleByTenant, tenantId);
       if (list.some((p) => p.document === doc)) throw new RenaveDealerError(409, PERSON_EXISTS_MESSAGE);
       if (!dvOk) throw personDvRefusal(input.personType);
@@ -2680,7 +2715,7 @@ export function createInMemoryRenaveDealerService(
     updatePerson(tenantId: string, actorRole: string | null | undefined, personId: string, input: RenavePersonPatch): RenaveDealerPerson & { avisos?: string[] } {
       const list = getList(peopleByTenant, tenantId);
       const current = list.find((p) => p.id === personId);
-      if (!current) throw new RenaveDealerError(404, 'Pessoa nao encontrada nesta loja.');
+      if (!current) throw new RenaveDealerError(404, 'Pessoa não encontrada nesta loja.');
       const patch = applyPersonPatch(current, input, actorRole);
       if (patch.documentChanged && list.some((p) => p.id !== personId && p.document === patch.next.document)) {
         throw new RenaveDealerError(409, PERSON_DOCUMENT_TAKEN_MESSAGE);
@@ -2693,7 +2728,7 @@ export function createInMemoryRenaveDealerService(
       const vin = normalizeVinChassi(input.vinChassi);
       const plate = (input.plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       const renavam = (input.renavam || '').replace(/\D/g, '');
-      if (plate.length !== 7) throw new RenaveDealerError(422, 'Placa invalida (informe 7 caracteres).');
+      if (plate.length !== 7) throw new RenaveDealerError(422, 'Placa inválida (informe 7 caracteres).');
       const specs = validateVehicleSpecs(input);
       refuseCostsOnVehicleCreate(input);
       const now = new Date().toISOString();
@@ -2754,7 +2789,7 @@ export function createInMemoryRenaveDealerService(
     },
     runAptitude(tenantId: string, actorUserId: string, vehicleId: string, input: { hasOpenDebts?: boolean; hasActiveGravame?: boolean; notes?: string; aptitudeSource?: string }) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
-      if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+      if (!v) throw new RenaveDealerError(404, 'Veículo não encontrado.');
       const declared = validateAptitudeInput(input);
       v.hasOpenDebts = declared.hasDebts;
       v.hasActiveGravame = declared.hasGravame;
@@ -2762,7 +2797,7 @@ export function createInMemoryRenaveDealerService(
       v.aptitudeDeclaredBy = actorUserId;
       v.aptitudeDeclaredAt = new Date().toISOString();
       v.aptitudeStatus = v.hasOpenDebts ? 'BLOQUEADO_DEBITO' : v.hasActiveGravame ? 'BLOQUEADO_RESTRICAO' : 'APTO';
-      v.aptitudeNotes = declared.notes || (v.aptitudeStatus === 'APTO' ? 'Aptidao limpa.' : 'Bloqueado por debito/restricao.');
+      v.aptitudeNotes = declared.notes || (v.aptitudeStatus === 'APTO' ? 'Aptidão limpa.' : 'Bloqueado por débito/restrição.');
       v.aptitudeCheckedAt = new Date().toISOString();
       if (v.aptitudeStatus === 'APTO' && v.stockState === 'EM_AVALIACAO') v.stockState = 'APTIDAO_CONSULTADA';
       const op = addOp(tenantId, v, actorUserId, {
@@ -2777,7 +2812,7 @@ export function createInMemoryRenaveDealerService(
     },
     submitEntry(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveStockEntryPg>[4], opts: { allowRepurchase?: boolean } = {}) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
-      if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+      if (!v) throw new RenaveDealerError(404, 'Veículo não encontrado.');
       validateEntryText(input);
       const costs = validateEntryCosts(input);
       const clientKey = checkClientIdempotencyKey(input.idempotencyKey);
@@ -2787,7 +2822,7 @@ export function createInMemoryRenaveDealerService(
       const legalTitle: RenaveLegalTitle = isOwn ? 'ENTRADA_VEICULO_PROPRIO' : 'COMPRA';
       const validatedKey = isOwn ? null : validateNfeAccessKey44(input.nfeEntryKey || '');
       if (!isOwn && (!input.sellerPersonId || !input.nfeEntryNumber?.trim())) {
-        throw new RenaveDealerError(422, 'Compra de usado exige vendedor e numero da NF-e.');
+        throw new RenaveDealerError(422, 'Compra de usado exige vendedor e número da NF-e.');
       }
       const newCycle = startsNewStockCycle(v);
       const tenantOps = getList(opsByTenant, tenantId);
@@ -2805,7 +2840,7 @@ export function createInMemoryRenaveDealerService(
         throw new RenaveDealerError(409, entryRefusalMessage(v.stockState));
       }
       if (v.aptitudeStatus !== 'APTO') {
-        throw new RenaveDealerError(422, 'Realize Consulta de Aptidao limpa (APTO) antes da entrada.');
+        throw new RenaveDealerError(422, 'Realize Consulta de Aptidão limpa (APTO) antes da entrada.');
       }
       const protocol = `SIM-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'EM_ESTOQUE';
@@ -2856,7 +2891,7 @@ export function createInMemoryRenaveDealerService(
     },
     submitSaleExit(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveSaleExitPg>[4], opts: { actorRole?: string | null; belowCostReason?: unknown; storeDocuments?: readonly string[] } = {}) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
-      if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+      if (!v) throw new RenaveDealerError(404, 'Veículo não encontrado.');
       validateSaleText(input);
       const validatedKey = validateNfeAccessKey44(input.nfeExitKey || '');
       const informedSoldAt = parseInformedInstant(input.soldAt, 'Data da venda');
@@ -2874,16 +2909,16 @@ export function createInMemoryRenaveDealerService(
         return { vehicle: v, operation: found };
       }
       if (v.stockState === 'ESTOQUE_VINCULADO') {
-        throw new RenaveDealerError(422, 'Saida bloqueada: veiculo em ESTOQUE_VINCULADO.');
+        throw new RenaveDealerError(422, 'Saída bloqueada: veículo em ESTOQUE_VINCULADO.');
       }
       if (v.stockState !== 'EM_ESTOQUE') {
-        throw new RenaveDealerError(422, `Veiculo precisa estar EM_ESTOQUE (atual: ${v.stockState}).`);
+        throw new RenaveDealerError(422, `Veículo precisa estar EM_ESTOQUE (atual: ${v.stockState}).`);
       }
       if (v.hasActiveGravame || v.hasOpenDebts) {
-        throw new RenaveDealerError(422, 'Saida bloqueada: existe gravame ativo ou debito pendente no veiculo.');
+        throw new RenaveDealerError(422, 'Saída bloqueada: existe gravame ativo ou débito pendente no veículo.');
       }
       const { crvNum, crvSec } = resolveSaleCrv(v, input);
-      if (!crvNum || !crvSec) throw new RenaveDealerError(422, 'CRV e codigo de seguranca obrigatorios (Art. 18).');
+      if (!crvNum || !crvSec) throw new RenaveDealerError(422, 'CRV e código de segurança obrigatórios (Art. 18).');
       assessSaleCost(v, saleValueCents, opts);
       const effective = effectiveOperations(tenantOps);
       const linked = hooks.linkedDocument?.(tenantId, validatedKey) ?? null;
@@ -2942,7 +2977,7 @@ export function createInMemoryRenaveDealerService(
       const flag = validateFlagLinked(reason, kind);
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v || v.stockState !== 'EM_ESTOQUE') {
-        throw new RenaveDealerError(422, 'Somente veiculos EM_ESTOQUE podem virar ESTOQUE_VINCULADO.');
+        throw new RenaveDealerError(422, 'Somente veículos EM_ESTOQUE podem virar ESTOQUE_VINCULADO.');
       }
       v.stockState = 'ESTOQUE_VINCULADO';
       v.renaveAnnotation = 'VEICULO_EM_ESTOQUE_VINCULADO';
@@ -3005,8 +3040,11 @@ export function createInMemoryRenaveDealerService(
     editVehicle(tenantId: string, actorRole: string | null | undefined, vehicleId: string, patch: RenaveVehiclePatch) {
       const v = findVehicle(tenantId, vehicleId);
       const plan = planVehicleEdit(v, patch, actorRole);
+      if (plan.next.plate !== v.plate && getList(vehiclesByTenant, tenantId).some((x) => x.id !== v.id && x.plate === plan.next.plate)) {
+        throw new RenaveDealerError(409, PLATE_TAKEN_MESSAGE);
+      }
       if (getList(vehiclesByTenant, tenantId).some((x) => x.id !== v.id && x.vinChassi === plan.next.vinChassi)) {
-        throw new RenaveDealerError(409, 'Chassi ja cadastrado nesta loja: abra a ficha do veiculo.');
+        throw new RenaveDealerError(409, 'Chassi já cadastrado nesta loja: abra a ficha do veículo.');
       }
       Object.assign(v, plan.next, { updatedAt: new Date().toISOString() });
       return v;
@@ -3033,9 +3071,9 @@ export function createInMemoryRenaveDealerService(
     setListedPrice(tenantId: string, actorUserId: string, vehicleId: string, input: { priceCents?: unknown; reason?: unknown }): RenaveListedPriceChange {
       const { priceCents, reason } = validateListedPriceInput(input);
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
-      if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+      if (!v) throw new RenaveDealerError(404, 'Veículo não encontrado.');
       if (VEHICLE_LEFT_YARD_STATES.includes(v.stockState)) {
-        throw new RenaveDealerError(422, 'O veiculo ja saiu do patio: o preco anunciado nao pode mais ser alterado.');
+        throw new RenaveDealerError(422, 'O veículo já saiu do pátio: o preço anunciado não pode mais ser alterado.');
       }
       const change: RenaveListedPriceChange = {
         id: `rph_${crypto.randomUUID().slice(0, 12)}`,

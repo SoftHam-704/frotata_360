@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { canGarage } from '../garage/garageRoles';
 import {
   ArrowRight,
@@ -13,6 +14,7 @@ import { UF_LIST } from '../../data/crudSeedData';
 import { CrvConfirmDialog, VehicleCorrections } from './GarageStockActions';
 import {
   createRenaveStockVehicleApi,
+  onGarageChanged,
   fetchRenaveDealerOverviewApi,
   flagRenaveLinkedStockApi,
   runRenaveAptitudeApi,
@@ -147,6 +149,16 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
   useEffect(() => {
     void load();
   }, [load]);
+
+  // outra aba gravou (venda, estorno, cancelamento...): recarrega e tira o aviso de sucesso antigo
+  useEffect(
+    () =>
+      onGarageChanged(() => {
+        setToast((t) => (t?.tone === 'regular' ? null : t));
+        void load();
+      }),
+    [load],
+  );
 
   const vehicles = data?.vehicles ?? [];
 
@@ -833,12 +845,12 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
         }}
       />
     )}
-    {aptDialog && (
+    {aptDialog && createPortal(
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Declarar aptidão"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
       >
         <div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
           <h3 className="text-base font-bold text-[var(--text-primary)]">Declarar aptidão · {aptDialog.plate}</h3>
@@ -888,7 +900,7 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
               {aptError}
             </p>
           )}
-          <div className="flex flex-wrap justify-end gap-2 pt-1">
+          <div className="sticky -bottom-5 -mx-5 -mb-5 px-5 py-3 flex justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]">
             <button
               type="button"
               disabled={aptBusy}
@@ -907,7 +919,8 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
             </button>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body,
     )}
     </>
   );
