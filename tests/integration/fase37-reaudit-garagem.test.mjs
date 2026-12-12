@@ -291,7 +291,7 @@ test('Fase 37 B5 — servico local: ESTOQUE_VINCULADO nao manda "registrar a ven
   const v = localVehicle(svc, T, 4);
   svc.submitEntry(T, 'u1', v.id, own());
   assert.throws(() => svc.submitEntry(T, 'u1', v.id, own({ idempotencyKey: 'z' })), (e) => e.statusCode === 409 && /Registre a venda antes de uma nova entrada/.test(e.message));
-  svc.flagLinked(T, v.id, 'debito superveniente');
+  svc.flagLinked(T, v.id, 'debito superveniente', 'DEBITO');
   assert.throws(() => svc.submitEntry(T, 'u1', v.id, own({ idempotencyKey: 'z2' })),
     (e) => e.statusCode === 409 && e.message === 'Entrada recusada: o veiculo esta no patio com estoque vinculado. Resolva o vinculo antes de uma nova entrada.');
 });

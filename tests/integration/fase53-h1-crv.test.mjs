@@ -23,7 +23,7 @@ test('H1 CRV: nenhuma rota da garagem devolve a chave crvSecurityCode nem o valo
     take('entry', await api('POST', `/api/v1/renave-dealer/vehicles/${id}/entry`, t, { entryMode: 'VEICULO_PROPRIO', purchaseValueCents: 1000 }));
     const buyer = await newBuyer(api, t);
     take('sale', await api('POST', `/api/v1/renave-dealer/vehicles/${id}/sale-exit`, t, { buyerPersonId: buyer.id, saleValueCents: 2000, nfeExitNumber: '1', nfeExitKey: nfeKey(5601) }));
-    take('confirm', await api('POST', `/api/v1/renave-dealer/vehicles/${id}/confirm-crv`, t, {}));
+    take('confirm', await api('POST', `/api/v1/renave-dealer/vehicles/${id}/confirm-crv`, t, { newCrvIssuedAt: new Date().toISOString(), evidenceNote: 'CRLV-e novo conferido no balcao' }));
     take('overview', await api('GET', '/api/v1/renave-dealer/overview', t));
     take('list', await api('GET', '/api/v1/renave-dealer/vehicles', t));
     take('book', await api('GET', '/api/v1/renave-dealer/book', t));

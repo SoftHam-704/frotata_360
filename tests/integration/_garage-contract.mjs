@@ -1,7 +1,7 @@
 // Apoio dos testes HTTP da garagem (H2 do v6, D-86): emula o cliente atual. Toda gravacao em /renave-dealer/ leva o
 // cabecalho de versao do app e o marcador `contratoGaragem` no corpo; sem eles o servidor responde 409 APP_DESATUALIZADO.
 // Nao e teste: so ferramentas. Os testes que PROVAM a recusa usam `rawFetch` (o fetch sem marcador).
-export const GARAGE_CONTRACT = 2;
+export const GARAGE_CONTRACT = 3;
 export const rawFetch = globalThis.fetch;
 
 export function withGarageContract(url, init = {}) {

@@ -128,7 +128,7 @@ test('H2 motivo com documento (HTTP): vinculado e preco anunciado recusam 422; m
     assert.equal(bad.status, 422);
     assert.match(JSON.stringify(bad.body), /não pode conter CPF, CNPJ, telefone ou outro número longo/);
     assert.ok(!JSON.stringify(bad.body).includes('247'), 'a recusa nao ecoa o documento');
-    assert.equal((await api('POST', F, mgr, { reason: 'Restricao superveniente apontada no sistema' })).status, 200);
+    assert.equal((await api('POST', F, mgr, { reason: 'Restricao superveniente apontada no sistema', kind: 'RESTRICAO' })).status, 200);
   } finally {
     await close();
   }

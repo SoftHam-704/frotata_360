@@ -1559,13 +1559,15 @@ export interface RenaveBookEntryApi {
   nfeKey: string | null;
   valueCents: number;
   operatorUserId: string;
+  /** H3: "cancelada por ... em ..." / "cancela a operacao ..."; nulo = sem cancelamento. */
+  situation: string | null;
 }
 
 /**
  * D-86 (H2): toda gravacao da garagem leva o marcador do contrato no corpo. Sem ele, ou sem o cabecalho de versao, o servidor
- * recusa com 409 APP_DESATUALIZADO (aba antiga). Sobe a cada bloco que muda o contrato (2 = bloco A).
+ * recusa com 409 APP_DESATUALIZADO (aba antiga). Sobe a cada bloco que muda o contrato (3 = bloco B, H3).
  */
-export const GARAGE_CONTRACT_VERSION = 2;
+export const GARAGE_CONTRACT_VERSION = 3;
 
 function withGarageContract(init?: RequestInit): RequestInit | undefined {
   const method = (init?.method ?? 'GET').toUpperCase();
@@ -1837,6 +1839,29 @@ export function upsertRenaveDealerPersonApi(
   });
 }
 
+/** Alterar a ficha (H3, D-71r): so os campos enviados; apagar e `remover`; trocar CPF/CNPJ pede motivo. */
+export function updateRenaveDealerPersonApi(
+  authToken: string,
+  personId: string,
+  patch: {
+    personType?: 'PF' | 'PJ';
+    document?: string;
+    fullName?: string;
+    phone?: string;
+    email?: string;
+    city?: string;
+    uf?: string;
+    remover?: string[];
+    reason?: string;
+  },
+) {
+  return renaveDealerRequest<RenaveDealerPersonApi & { avisos?: string[] }>(
+    authToken,
+    `/api/v1/renave-dealer/people/${encodeURIComponent(personId)}`,
+    { method: 'PATCH', body: JSON.stringify(patch) },
+  );
+}
+
 export function createRenaveStockVehicleApi(
   authToken: string,
   payload: {
@@ -1917,18 +1942,61 @@ export function submitRenaveSaleExitApi(
   );
 }
 
-export function confirmRenaveNewCrvApi(authToken: string, vehicleId: string) {
+export function confirmRenaveNewCrvApi(
+  authToken: string,
+  vehicleId: string,
+  payload: { newCrvIssuedAt: string; evidenceNote: string },
+) {
   return renaveDealerRequest<RenaveStockVehicleApi>(
     authToken,
     `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/confirm-crv`,
-    { method: 'POST', body: JSON.stringify({}) },
+    { method: 'POST', body: JSON.stringify(payload) },
   );
 }
 
-export function flagRenaveLinkedStockApi(authToken: string, vehicleId: string, reason: string) {
+export function flagRenaveLinkedStockApi(authToken: string, vehicleId: string, reason: string, kind: string) {
   return renaveDealerRequest<RenaveStockVehicleApi>(
     authToken,
     `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/flag-linked`,
+    { method: 'POST', body: JSON.stringify({ reason, kind }) },
+  );
+}
+
+export function regularizeRenaveLinkedStockApi(
+  authToken: string,
+  vehicleId: string,
+  payload: { source: string; proofDate: string; proofDescription: string; hasOpenDebts: boolean; hasActiveGravame: boolean },
+) {
+  return renaveDealerRequest<RenaveStockVehicleApi & { aviso?: string }>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/regularize-linked`,
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+}
+
+/** Editar cadastro (H3): vao so os campos que mudaram. */
+export function updateRenaveVehicleApi(authToken: string, vehicleId: string, patch: Record<string, unknown>) {
+  return renaveDealerRequest<RenaveStockVehicleApi>(authToken, `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export function updateRenavePrepCostApi(authToken: string, vehicleId: string, payload: { prepCostCents: number; reason: string }) {
+  return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; avisos?: string[] }>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/costs`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+  );
+}
+
+export type RenaveUndoAction = 'cancel-entry' | 'cancel-sale' | 'undo-crv';
+
+/** Estorno, cancelamento ou desfazer (so o dono): grava um CANCELAMENTO; nada e apagado. */
+export function cancelRenaveOperationApi(authToken: string, vehicleId: string, action: RenaveUndoAction, reason: string) {
+  return renaveDealerRequest<{ vehicle: RenaveStockVehicleApi; operation: RenaveOperationApi; aviso: string }>(
+    authToken,
+    `/api/v1/renave-dealer/vehicles/${encodeURIComponent(vehicleId)}/${action}`,
     { method: 'POST', body: JSON.stringify({ reason }) },
   );
 }

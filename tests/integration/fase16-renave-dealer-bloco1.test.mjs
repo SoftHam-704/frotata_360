@@ -184,7 +184,7 @@ test('Fase 16 (Bloco 1 RENAVE): Guarda 403 para FROTA e ciclo completo PE (Usado
     const crvRes = await fetch(`${baseUrl}/api/v1/renave-dealer/vehicles/${veh.id}/confirm-crv`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({}),
+      body: JSON.stringify({ newCrvIssuedAt: new Date().toISOString(), evidenceNote: 'CRLV-e novo conferido no balcao' }),
     });
     assert.equal(crvRes.status, 200);
     const crvData = await crvRes.json();

@@ -435,6 +435,8 @@ export function GarageSaleView({
   const [saleReais, setSaleReais] = useState('');
   const [nfeExitNumber, setNfeExitNumber] = useState('');
   const [nfeExitKey, setNfeExitKey] = useState('');
+  const [crvNumber, setCrvNumber] = useState('');
+  const [crvCode, setCrvCode] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -473,6 +475,12 @@ export function GarageSaleView({
   const marginPct =
     marginCents !== null && saleCents !== null && saleCents > 0 ? ((marginCents / saleCents) * 100).toFixed(1) : null;
   const nfeDigits = nfeExitKey.replace(/\D/g, '').length;
+  // art. 18, II: número do CRV e código de segurança entram na venda quando ainda não estão gravados
+  const needsCrvNumber = selectedVehicle !== null && !selectedVehicle.crvNumber;
+  const needsCrvCode = selectedVehicle !== null && !selectedVehicle.crvSecurityCodeInformed;
+  const missingCrv = [needsCrvNumber && !crvNumber.trim() && 'número do CRV', needsCrvCode && !crvCode.trim() && 'código de segurança do CRV']
+    .filter(Boolean)
+    .join(' e ');
   // D-66r: abaixo do custo, ou custo de compra desconhecido, só passa com o gerente ou o dono e um motivo. O servidor recalcula.
   const needsCostApproval =
     selectedVehicle !== null && saleCents !== null && saleCents > 0 && (!costKnown || (costCents !== null && saleCents < costCents));
@@ -490,7 +498,10 @@ export function GarageSaleView({
       if (needsCostApproval && !canApproveBelowCost) {
         throw new Error('Venda abaixo do custo (ou com custo desconhecido): peça ao gerente da loja.');
       }
+      if (missingCrv) throw new Error(`Falta informar: ${missingCrv}.`);
       const res = await submitRenaveSaleExitApi(authToken, saleVehicleId, {
+        ...(needsCrvNumber ? { crvNumber: crvNumber.trim() } : {}),
+        ...(needsCrvCode ? { crvSecurityCode: crvCode.trim() } : {}),
         buyerPersonId,
         saleValueCents: saleValue,
         nfeExitNumber,
@@ -505,6 +516,8 @@ export function GarageSaleView({
       setBelowCostReason('');
       setNfeExitNumber('');
       setNfeExitKey('');
+      setCrvNumber('');
+      setCrvCode('');
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao registrar venda.');
@@ -695,6 +708,20 @@ export function GarageSaleView({
             />
           </CrudField>
 
+          {needsCrvNumber && (
+            <CrudField label="Nº do CRV" required>
+              <CrudInput mono value={crvNumber} onChange={(e) => setCrvNumber(e.target.value)} />
+            </CrudField>
+          )}
+          {needsCrvCode && (
+            <CrudField label="Cód. Segurança CRV" required hint="Só escrita: depois de gravado, o sistema não mostra o código.">
+              <CrudInput mono value={crvCode} onChange={(e) => setCrvCode(e.target.value)} />
+            </CrudField>
+          )}
+          {missingCrv && (
+            <p className="sm:col-span-2 text-xs text-amber-200">Falta para registrar a venda: {missingCrv}.</p>
+          )}
+
           <div className="sm:col-span-2 rounded-xl border border-[#047C94]/35 bg-[#047C94]/10 p-3.5 text-[11px] text-[#9CB9C1]">
             O registro de saída e o lançamento no Livro são internos (RENAVE simulado, não enviado).
             As etapas legais depois da venda não são controladas por este sistema nesta versão.
@@ -794,7 +821,7 @@ export function GarageRenaveBookView({ authToken, userRole }: { authToken: strin
       let ext = 'json';
       if (format === 'csv') {
         const header =
-          'data,operacao,titulo,status,registro_interno,chassi,placa,nfe_numero,nfe_chave,valor_centavos,operador';
+          'data,operacao,titulo,status,registro_interno,chassi,placa,nfe_numero,nfe_chave,valor_centavos,operador,situacao';
         const rows = entries.map((e) =>
           [
             e.occurredAt,
@@ -808,6 +835,7 @@ export function GarageRenaveBookView({ authToken, userRole }: { authToken: strin
             e.nfeKey ?? '',
             e.valueCents ?? 0,
             e.operatorUserId ?? '',
+            e.situation ?? '',
           ]
             .map((c) => `"${String(c).replace(/"/g, '""')}"`)
             .join(','),
@@ -974,6 +1002,7 @@ export function GarageRenaveBookView({ authToken, userRole }: { authToken: strin
                         </td>
                         <td className="py-3 px-4">
                           <StatusPill tone={status.tone} label={status.label} />
+                          {op.situation && <span className="mt-1 block text-[10px] text-amber-200">{op.situation}</span>}
                         </td>
                         <td className="py-3 px-4 font-data text-[11px] text-[#68ACBF]">
                           {op.protocolId ?? '—'}

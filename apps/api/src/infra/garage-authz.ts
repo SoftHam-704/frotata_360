@@ -17,8 +17,8 @@ const ALL: readonly GarageRole[] = ['OPERATOR', 'FLEET_MANAGER', 'ADMIN'];
 const MANAGERS: readonly GarageRole[] = ['FLEET_MANAGER', 'ADMIN'];
 const OWNER: readonly GarageRole[] = ['ADMIN'];
 
-/** Contrato minimo do corpo das gravacoes da garagem (D-86): sobe a cada bloco que muda o contrato. 2 = bloco A. */
-export const GARAGE_CONTRACT_VERSION = 2;
+/** Contrato minimo do corpo das gravacoes da garagem (D-86): sobe a cada bloco que muda o contrato. 3 = bloco B (H3). */
+export const GARAGE_CONTRACT_VERSION = 3;
 export const GARAGE_STALE_MESSAGE = 'Versão do app desatualizada: atualize a página';
 export const GARAGE_ACCESS_CHANGED_MESSAGE = 'Seu acesso mudou. Entre de novo.';
 
@@ -63,6 +63,14 @@ export const GARAGE_ROUTE_POLICIES: readonly RoutePolicy[] = [
   w('POST', 'vehicles/:id/sale-exit', 'registrar a venda', ALL),
   w('POST', 'vehicles/:id/confirm-crv', 'confirmar o novo CRV (CRLV-e)', ALL),
   w('POST', 'vehicles/:id/flag-linked', 'marcar estoque vinculado', MANAGERS),
+  // H3 (D-68r, D-85): editar, regularizar, estornar, cancelar e desfazer
+  w('PATCH', 'people/:id', 'alterar a ficha da pessoa (CPF/CNPJ só gerente e dono)', ALL),
+  w('PATCH', 'vehicles/:id', 'editar o cadastro do veículo (depois da entrada só gerente e dono)', ALL),
+  w('PATCH', 'vehicles/:id/costs', 'editar o custo de preparação', MANAGERS),
+  w('POST', 'vehicles/:id/regularize-linked', 'regularizar estoque vinculado', MANAGERS),
+  w('POST', 'vehicles/:id/cancel-entry', 'estornar a entrada', OWNER),
+  w('POST', 'vehicles/:id/cancel-sale', 'cancelar a venda', OWNER),
+  w('POST', 'vehicles/:id/undo-crv', 'desfazer a confirmação de transferência', OWNER),
   r('electronic-book', 'ver o Livro eletrônico (art. 330)', ALL),
   r('book', 'ver o Livro', ALL),
   r('book/export', 'exportar o Livro', ALL),

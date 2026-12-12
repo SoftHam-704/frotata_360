@@ -10,3 +10,4 @@ export * from './nfe-structural-rules.js';
 export * from './fiscal-reconciliation.js';
 export * from './brl-money.js';
 export * from './personal-data.js';
+export * from './garage-operations.js';

@@ -11,7 +11,14 @@ export type GarageUiAction =
   | 'verCpfInteiro'
   | 'exportarPessoas'
   | 'alterarTaxasUf'
-  | 'alterarParametrosPainel';
+  | 'alterarParametrosPainel'
+  | 'editarAposEntrada'
+  | 'editarPreparacao'
+  | 'regularizarVinculado'
+  | 'trocarDocumento'
+  | 'estornarEntrada'
+  | 'cancelarVenda'
+  | 'desfazerConfirmacao';
 
 const MANAGERS = ['FLEET_MANAGER', 'ADMIN'] as const;
 const OWNER = ['ADMIN'] as const;
@@ -25,6 +32,13 @@ export const GARAGE_UI_ROLES: Record<GarageUiAction, readonly string[]> = {
   exportarPessoas: OWNER,
   alterarTaxasUf: OWNER,
   alterarParametrosPainel: OWNER,
+  editarAposEntrada: MANAGERS,
+  editarPreparacao: MANAGERS,
+  regularizarVinculado: MANAGERS,
+  trocarDocumento: MANAGERS,
+  estornarEntrada: OWNER,
+  cancelarVenda: OWNER,
+  desfazerConfirmacao: OWNER,
 };
 
 export function canGarage(role: string | undefined | null, action: GarageUiAction): boolean {

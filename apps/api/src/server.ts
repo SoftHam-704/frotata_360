@@ -167,14 +167,26 @@ import {
   runAptitudeCheckPg,
   submitRenaveSaleExitPg,
   submitRenaveStockEntryPg,
-  upsertDealerPersonPg,
+  createDealerPersonPg,
+  updateDealerPersonPg,
+  editStockVehiclePg,
+  editPrepCostPg,
+  regularizeLinkedStockPg,
+  LINKED_KEPT_MESSAGE,
+  cancelRenaveOperationPg,
+  effectiveOpSql,
+  type RenavePersonPatch,
+  type RenaveRegularizeInput,
+  type RenaveVehiclePatch,
+  type RenavePrepCostInput,
   listDealerPeoplePg,
   findDealerPersonByDocumentPg,
   normalizeLookupDocument,
   upsertUfFeeConfigPg,
   type RenaveUfFeeConfig,
 } from './infra/renave-dealer-pg.ts';
-import { createInMemoryPanelSettingsStore, handleRenaveDealerPanelRoute } from './infra/renave-dealer-panel.ts';
+import { createInMemoryPanelSettingsStore, handleRenaveDealerPanelRoute, listBookLocal } from './infra/renave-dealer-panel.ts';
+import { effectiveOperations } from '../../../packages/shared-domain/src/garage-operations.ts';
 import {
   createInMemoryFiscalStore,
   createLocalFiscalRepo,
@@ -191,7 +203,33 @@ import { matchGroup } from './infra/route-match.ts';
 const fallbackCompanySettings = new Map<string, CompanySettingsRecord>();
 const fallbackCompanyProfiles = new LocalCompanyProfileStore();
 const fallbackFiscalStore = createInMemoryFiscalStore();
+/** CNPJs da loja (matriz + filiais) para conferir o emitente da NF-e de saida; no modo local so o do token. */
+async function garageStoreDocuments(pool: PgPoolLike | null, empresaId: number | null, tokenCnpj: unknown): Promise<string[]> {
+  const rows: unknown[] = [tokenCnpj];
+  if (pool && empresaId !== null) {
+    await withTenantContext(pool, empresaId, async (c) => {
+      const own = await c.query('SELECT cnpj FROM frotas.empresa WHERE id = $1 LIMIT 1', [empresaId]);
+      const le = await c.query('SELECT cnpj FROM frotas.legal_entities WHERE empresa_id = $1 LIMIT 200', [empresaId]);
+      rows.push(...[...own.rows, ...le.rows].map((r) => (r as { cnpj?: string }).cnpj));
+    });
+  }
+  return [...new Set(rows.map((v) => String(v ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase()).filter((v) => v.length === 14))];
+}
+
 const fallbackRenaveDealer = createInMemoryRenaveDealerService({
+  // H3: cancelamento solta a nota da operacao (espelho do que o PG faz na mesma transacao)
+  onCancel: (c) => {
+    for (const doc of fallbackFiscalStore.docs.get(c.tenantId) ?? []) {
+      if (doc.linkedOperationId !== c.operationId) continue;
+      doc.linkedOperationId = null;
+      doc.linkedAssetId = null;
+      fallbackFiscalStore.worm.push({ tenantId: c.tenantId, action: 'FISCAL_DOCUMENT_UNLINKED_BY_CANCEL', entityId: doc.id, payload: { documentId: doc.id, operationId: c.operationId, cancellationId: c.cancellationId } });
+    }
+  },
+  linkedDocument: (tenantId, accessKey) => {
+    const doc = (fallbackFiscalStore.docs.get(tenantId) ?? []).find((d) => d.accessKey === accessKey && d.direction === 'SAIDA');
+    return doc ? { vehicleId: doc.linkedAssetId, operationId: doc.linkedOperationId } : null;
+  },
   // G6: nota declarada na entrada/venda da garagem entra no modulo fiscal (modo local)
   onDocument: (d) => {
     void insertDeclaredDocument(createLocalFiscalRepo(fallbackFiscalStore, d.tenantId), {
@@ -953,7 +991,7 @@ export function createFrotasServer(
           const hasGarage = activeSettings.activeNiches.some((n) => n === 'REVENDA_USADOS' || n === 'CONCESSIONARIA');
           // colunas explicitas (sem curinga): so o que o adaptador usa, mais as que o mapeador exige
           const VEH_COLS = 'id, vin_chassi, plate, renavam, brand, model, year_fab, year_model, uf, stock_state, aptitude_status, entry_title, seller_person_id, buyer_person_id, purchase_value_cents, sale_value_cents, nfe_entry_key, nfe_exit_key, stock_entry_at, sold_at, created_at, updated_at';
-          const OP_COLS = 'id, stock_vehicle_id, idempotency_key, operation_type, provider_id, status, operation_value_cents, nfe_key, legal_title, operator_user_id, occurred_at, updated_at';
+          const OP_COLS = 'id, stock_vehicle_id, idempotency_key, operation_type, provider_id, status, operation_value_cents, nfe_key, legal_title, operator_user_id, occurred_at, updated_at, cancels_operation_id';
           let port: FiscalNichePort | null = null;
           if (hasGarage) {
             const pgq = <T>(sql: string, params: unknown[], map: (r: Record<string, unknown>) => T) =>
@@ -962,9 +1000,9 @@ export function createFrotasServer(
               usePg
                 ? {
                     vehicles: () => pgq(`SELECT ${VEH_COLS} FROM frotas.renave_stock_vehicles WHERE empresa_id = $1`, [pgEmpresaId], mapVehicleRow),
-                    operations: () => pgq(`SELECT ${OP_COLS} FROM frotas.renave_operations_queue WHERE empresa_id = $1`, [pgEmpresaId], mapOperationRow),
+                    operations: () => pgq(`SELECT ${OP_COLS} FROM frotas.renave_operations_queue o WHERE o.empresa_id = $1 AND ${effectiveOpSql('o')}`, [pgEmpresaId], mapOperationRow),
                     vehicleById: async (id) => (await pgq(`SELECT ${VEH_COLS} FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2`, [pgEmpresaId, id], mapVehicleRow))[0] ?? null,
-                    operationById: async (id) => (await pgq(`SELECT ${OP_COLS} FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND id = $2`, [pgEmpresaId, id], mapOperationRow))[0] ?? null,
+                    operationById: async (id) => (await pgq(`SELECT ${OP_COLS}, (${effectiveOpSql('o')}) AS effective FROM frotas.renave_operations_queue o WHERE o.empresa_id = $1 AND o.id = $2`, [pgEmpresaId, id], (r) => ({ ...mapOperationRow(r), effective: r.effective === true })))[0] ?? null,
                     peopleDocuments: async (ids) => {
                       if (!ids.length) return new Map<string, string>();
                       const rows = await pgq('SELECT id, document FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND id = ANY($2)', [pgEmpresaId, ids], (r) => [String(r.id), String(r.document)] as [string, string]);
@@ -975,7 +1013,11 @@ export function createFrotasServer(
                     vehicles: async () => fallbackRenaveDealer.getVehicles(tenantId),
                     operations: async () => fallbackRenaveDealer.getOperations(tenantId),
                     vehicleById: async (id) => fallbackRenaveDealer.getVehicles(tenantId).find((v) => v.id === id) ?? null,
-                    operationById: async (id) => fallbackRenaveDealer.getOperations(tenantId).find((o) => o.id === id) ?? null,
+                    operationById: async (id) => {
+                      const all = fallbackRenaveDealer.getOperations(tenantId);
+                      const op = all.find((o) => o.id === id);
+                      return op ? { ...op, effective: effectiveOperations(all).includes(op) } : null;
+                    },
                     peopleDocuments: async (ids) => new Map(fallbackRenaveDealer.getPeople(tenantId).filter((p) => ids.includes(p.id)).map((p) => [p.id, p.document] as [string, string])),
                   },
               { companyId: tenantId, storeDocument },
@@ -1159,10 +1201,31 @@ export function createFrotasServer(
                 uf?: string | null;
                 roleTags?: string[];
               }>();
+              // POST responde "ja cadastrado": para o balcao conta nos mesmos tetos da consulta de documento
+              if (auth.role === 'OPERATOR') {
+                if (!allowDocumentLookup(`${tenantId}:${auth.sub}`)) {
+                  sendJson(res, 429, { error: 'Muitas consultas de documento seguidas. Aguarde um minuto e tente de novo.' });
+                  return;
+                }
+                if (!allowDocumentLookupDaily(`${tenantId}:${auth.sub}`)) {
+                  sendJson(res, 429, { error: 'Limite diário de consultas de documento atingido. Procure o gerente.' });
+                  return;
+                }
+              }
               const saved = usePg
-                ? await upsertDealerPersonPg(appPool!, pgEmpresaId!, auth.sub, body)
+                ? await createDealerPersonPg(appPool!, pgEmpresaId!, auth.sub, body)
                 : fallbackRenaveDealer.upsertPerson(tenantId, body);
               sendJson(res, 201, { ...saved, document: maskPersonDocument(saved.personType, saved.document) });
+              return;
+            }
+
+            if (method === 'PATCH' && personMatch) {
+              const personId = matchGroup(personMatch, 1);
+              const body = takeBody<RenavePersonPatch>();
+              const saved = usePg
+                ? await updateDealerPersonPg(appPool!, pgEmpresaId!, auth.sub, auth.role, personId, body)
+                : fallbackRenaveDealer.updatePerson(tenantId, auth.role, personId, body);
+              sendJson(res, 200, { ...saved, document: maskPersonDocument(saved.personType, saved.document) });
               return;
             }
 
@@ -1242,7 +1305,8 @@ export function createFrotasServer(
                 belowCostReason?: string;
               }>();
               // D-66r: o custo vem do banco (linha travada), nunca do corpo; so o papel e o motivo entram
-              const saleOpts = { actorRole: auth.role, belowCostReason: body.belowCostReason };
+              const storeDocuments = await garageStoreDocuments(usePg ? appPool! : null, pgEmpresaId, auth.cnpj);
+              const saleOpts = { actorRole: auth.role, belowCostReason: body.belowCostReason, storeDocuments };
               const result = usePg
                 ? await submitRenaveSaleExitPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(saleMatch, 1), body, saleOpts)
                 : fallbackRenaveDealer.submitSaleExit(tenantId, auth.sub, matchGroup(saleMatch, 1), body, saleOpts);
@@ -1252,20 +1316,67 @@ export function createFrotasServer(
 
             const crvMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/confirm-crv$/.exec(pathname);
             if (method === 'POST' && crvMatch) {
+              const body = takeBody<{ newCrvIssuedAt?: string; evidenceNote?: string }>();
               const result = usePg
-                ? await confirmNewCrvIssuedPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(crvMatch, 1))
-                : fallbackRenaveDealer.confirmCrv(tenantId, matchGroup(crvMatch, 1));
+                ? await confirmNewCrvIssuedPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(crvMatch, 1), body)
+                : fallbackRenaveDealer.confirmCrv(tenantId, auth.sub, matchGroup(crvMatch, 1), body);
               sendJson(res, 200, toPublicVehicle(result));
               return;
             }
 
             const linkedMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/flag-linked$/.exec(pathname);
             if (method === 'POST' && linkedMatch) {
+              const body = takeBody<{ reason?: string; kind?: string }>();
+              const result = usePg
+                ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(linkedMatch, 1), body.reason || '', body.kind)
+                : fallbackRenaveDealer.flagLinked(tenantId, matchGroup(linkedMatch, 1), body.reason || '', body.kind);
+              sendJson(res, 200, toPublicVehicle(result));
+              return;
+            }
+
+            const regularizeMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/regularize-linked$/.exec(pathname);
+            if (method === 'POST' && regularizeMatch) {
+              const body = takeBody<RenaveRegularizeInput>();
+              const result = usePg
+                ? await regularizeLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(regularizeMatch, 1), body)
+                : fallbackRenaveDealer.regularizeLinked(tenantId, auth.sub, matchGroup(regularizeMatch, 1), body);
+              const aviso = result.stockState === 'ESTOQUE_VINCULADO' ? { aviso: LINKED_KEPT_MESSAGE } : {};
+              sendJson(res, 200, { ...toPublicVehicle(result), ...aviso });
+              return;
+            }
+
+            const vehicleMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)$/.exec(pathname);
+            if (method === 'PATCH' && vehicleMatch) {
+              const body = takeBody<RenaveVehiclePatch>();
+              const result = usePg
+                ? await editStockVehiclePg(appPool!, pgEmpresaId!, auth.sub, auth.role, matchGroup(vehicleMatch, 1), body)
+                : fallbackRenaveDealer.editVehicle(tenantId, auth.role, matchGroup(vehicleMatch, 1), body);
+              sendJson(res, 200, toPublicVehicle(result));
+              return;
+            }
+
+            const costsMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/costs$/.exec(pathname);
+            if (method === 'PATCH' && costsMatch) {
+              const body = takeBody<RenavePrepCostInput>();
+              const result = usePg
+                ? await editPrepCostPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(costsMatch, 1), body)
+                : fallbackRenaveDealer.editPrepCost(tenantId, matchGroup(costsMatch, 1), body);
+              sendJson(res, 200, { ...result, vehicle: toPublicVehicle(result.vehicle) });
+              return;
+            }
+
+            // estorno, cancelamento e desfazer: a mesma operacao CANCELAMENTO, um tipo por rota
+            const cancelEntryMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/cancel-entry$/.exec(pathname);
+            const cancelSaleMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/cancel-sale$/.exec(pathname);
+            const undoCrvMatch = /^\/api\/v1\/renave-dealer\/vehicles\/([^/]+)\/undo-crv$/.exec(pathname);
+            const undoMatch = cancelEntryMatch ?? cancelSaleMatch ?? undoCrvMatch;
+            if (method === 'POST' && undoMatch) {
+              const kind = cancelEntryMatch ? 'ENTRADA' : cancelSaleMatch ? 'VENDA' : 'CONFIRMACAO';
               const body = takeBody<{ reason?: string }>();
               const result = usePg
-                ? await flagLinkedStockPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(linkedMatch, 1), body.reason || '')
-                : fallbackRenaveDealer.flagLinked(tenantId, matchGroup(linkedMatch, 1), body.reason || '');
-              sendJson(res, 200, toPublicVehicle(result));
+                ? await cancelRenaveOperationPg(appPool!, pgEmpresaId!, auth.sub, matchGroup(undoMatch, 1), kind, body)
+                : fallbackRenaveDealer.cancelOperation(tenantId, auth.sub, matchGroup(undoMatch, 1), kind, body);
+              sendJson(res, 200, { ...result, vehicle: toPublicVehicle(result.vehicle) });
               return;
             }
 
@@ -1281,14 +1392,15 @@ export function createFrotasServer(
                 activeSettings.dealerCnaePrincipal,
                 activeSettings.renaveIntegratorProvider,
               );
+              const book = listBookLocal(fallbackRenaveDealer, tenantId, null);
               sendJson(res, 200, {
                 legalBasis: 'Art. 330 do CTB + Resolucao CONTRAN 1.026/2026 (Livro Eletronico RENAVE)',
                 generatedAtIso: new Date().toISOString(),
                 pilotUf: ov.pilotUf,
                 totalVehicles: ov.vehicles.length,
-                totalOperations: ov.operations.length,
+                totalOperations: book.total,
                 divergences: ov.divergences,
-                entries: ov.operations,
+                entries: book.entries,
               });
               return;
             }
@@ -1317,6 +1429,15 @@ export function createFrotasServer(
               const where = `${pgDup.constraint ?? ''} ${pgDup.detail ?? ''}`;
               if (/vin_chassi/.test(where)) {
                 sendJson(res, 409, { error: 'Chassi ja cadastrado nesta loja: abra a ficha do veiculo.' });
+                return;
+              }
+              // indice unico do cancelamento: duplo clique que passou pela checagem de estado
+              if (/renave_ops_cancels/.test(where)) {
+                sendJson(res, 409, { error: 'Operacao ja cancelada.' });
+                return;
+              }
+              if (/document/.test(where)) {
+                sendJson(res, 409, { error: 'Ja existe pessoa com este documento nesta loja.' });
                 return;
               }
               if (/idempotency_key/.test(where)) {

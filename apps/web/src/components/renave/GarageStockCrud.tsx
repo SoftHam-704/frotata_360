@@ -10,8 +10,8 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { UF_LIST } from '../../data/crudSeedData';
+import { CrvConfirmDialog, VehicleCorrections } from './GarageStockActions';
 import {
-  confirmRenaveNewCrvApi,
   createRenaveStockVehicleApi,
   fetchRenaveDealerOverviewApi,
   flagRenaveLinkedStockApi,
@@ -51,6 +51,7 @@ interface VehicleDraft {
   renavam: string;
   brand: string;
   model: string;
+  version: string;
   yearFab: string;
   yearModel: string;
   color: string;
@@ -68,6 +69,7 @@ function emptyDraft(uf = ''): VehicleDraft {
     renavam: '',
     brand: '',
     model: '',
+    version: '',
     yearFab: '',
     yearModel: '',
     color: '',
@@ -120,6 +122,8 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
   const [aptError, setAptError] = useState('');
   const [aptBusy, setAptBusy] = useState(false);
   const [linkedReason, setLinkedReason] = useState('Pendência documental / multa pós-entrada');
+  const [linkedKind, setLinkedKind] = useState('');
+  const [crvTarget, setCrvTarget] = useState<{ id: string; plate: string } | null>(null);
 
   const showToast = (tone: CrudToast['tone'], message: string) => {
     setToast({ id: String(Date.now()), tone, message });
@@ -200,6 +204,7 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
         renavam: draft.renavam.trim(),
         brand: draft.brand.trim(),
         model: draft.model.trim(),
+        version: draft.version.trim() || null,
         yearFab: Number(draft.yearFab),
         yearModel: Number(draft.yearModel),
         color: draft.color.trim(),
@@ -477,13 +482,7 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
           return (
             <button
               type="button"
-              disabled={busyAction}
-              onClick={() =>
-                void runQuickAction(async () => {
-                  await confirmRenaveNewCrvApi(authToken, row.id);
-                  return `Novo CRV (CRLV-e) registrado internamente para ${row.plate}.`;
-                })
-              }
+              onClick={() => setCrvTarget({ id: row.id, plate: row.plate })}
               title="Registrar o novo CRV (CRLV-e) — registro interno"
               className="h-8 px-2 rounded-lg bg-[#047C94] hover:bg-[#058CA8] text-[#FDFEFF] font-data text-[10px] font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -535,7 +534,7 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
                 <MercosulPlate plate={editingVehicle.plate} />
                 <div className="min-w-0">
                   <p className="text-sm font-bold text-[var(--text-primary)]">
-                    {editingVehicle.brand} {editingVehicle.model} · {editingVehicle.yearFab}/
+                    {editingVehicle.brand} {editingVehicle.model} {editingVehicle.version ?? ''} · {editingVehicle.yearFab}/
                     {editingVehicle.yearModel}
                   </p>
                   <p className="font-data text-[11px] text-[var(--text-muted)]">
@@ -619,13 +618,7 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
                 {editingVehicle.stockState === 'VENDIDO_AGUARDANDO_CRV' && (
                   <button
                     type="button"
-                    disabled={busyAction}
-                    onClick={() =>
-                      void runQuickAction(async () => {
-                        await confirmRenaveNewCrvApi(authToken, editingVehicle.id);
-                        return `Novo CRV (CRLV-e) registrado internamente. Veículo ${editingVehicle.plate} baixado.`;
-                      })
-                    }
+                    onClick={() => setCrvTarget({ id: editingVehicle.id, plate: editingVehicle.plate })}
                     className="h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
@@ -648,12 +641,20 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
                       placeholder="Motivo da pendência ou bloqueio (sem CPF nem CNPJ)..."
                     />
                   </CrudField>
+                  <CrudField label="Tipo do vínculo" required>
+                    <CrudSelect value={linkedKind} onChange={(e) => setLinkedKind(e.target.value)}>
+                      <option value="">Escolha…</option>
+                      <option value="DEBITO">Débito</option>
+                      <option value="RESTRICAO">Restrição / gravame</option>
+                      <option value="OUTRA">Outra</option>
+                    </CrudSelect>
+                  </CrudField>
                   <button
                     type="button"
-                    disabled={busyAction}
+                    disabled={busyAction || !linkedKind}
                     onClick={() =>
                       void runQuickAction(async () => {
-                        await flagRenaveLinkedStockApi(authToken, editingVehicle.id, linkedReason);
+                        await flagRenaveLinkedStockApi(authToken, editingVehicle.id, linkedReason, linkedKind);
                         return `Veículo ${editingVehicle.plate} marcado como Estoque Vinculado.`;
                       })
                     }
@@ -664,6 +665,17 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
                   </button>
                 </div>
               )}
+
+              <VehicleCorrections
+                key={editingVehicle.id}
+                authToken={authToken}
+                userRole={userRole}
+                vehicle={editingVehicle}
+                onDone={(message) => {
+                  showToast('regular', message);
+                  void load();
+                }}
+              />
             </CrudFormSection>
           </>
         ) : (
@@ -713,12 +725,19 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
                   placeholder="Ex.: Toyota"
                 />
               </CrudField>
-              <CrudField label="Modelo / Versão" required error={errors.model}>
+              <CrudField label="Modelo" required error={errors.model}>
                 <CrudInput
                   value={draft.model}
                   hasError={Boolean(errors.model)}
                   onChange={(e) => setDraft((d) => ({ ...d, model: e.target.value }))}
-                  placeholder="Ex.: Corolla Cross XRE"
+                  placeholder="Ex.: Corolla Cross"
+                />
+              </CrudField>
+              <CrudField label="Versão">
+                <CrudInput
+                  value={draft.version}
+                  onChange={(e) => setDraft((d) => ({ ...d, version: e.target.value }))}
+                  placeholder="Ex.: XRE"
                 />
               </CrudField>
               <CrudField label="UF de Emplacamento" required error={errors.uf}>
@@ -802,6 +821,18 @@ export function GarageStockCrud({ authToken, userRole, onNavigate, onSellVehicle
         )
       }
     />
+    {crvTarget && (
+      <CrvConfirmDialog
+        authToken={authToken}
+        vehicle={crvTarget}
+        onClose={() => setCrvTarget(null)}
+        onDone={(message) => {
+          setCrvTarget(null);
+          showToast('regular', message);
+          void load();
+        }}
+      />
+    )}
     {aptDialog && (
       <div
         role="dialog"

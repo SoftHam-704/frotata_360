@@ -20,9 +20,10 @@ import { rawFetch } from './_garage-contract.mjs';
 const FEE = { uf: 'PE', serproOpFeeCents: 500, integratorFeeCents: null, detranTransferFeeCents: null, requiresLocalInspection: false, localNotes: null, sourceReference: null, verifiedAt: null };
 
 test('H2 D-86 (funcao pura): marcador exige inteiro >= contrato atual', () => {
-  assert.equal(GARAGE_CONTRACT_VERSION, 2);
-  assert.equal(hasGarageContract({ contratoGaragem: 2 }), true);
-  assert.equal(hasGarageContract({ contratoGaragem: 3 }), true, 'app mais novo que o servidor passa');
+  assert.equal(GARAGE_CONTRACT_VERSION, 3);
+  assert.equal(hasGarageContract({ contratoGaragem: 2 }), false, 'o app do bloco A ficou antigo');
+  assert.equal(hasGarageContract({ contratoGaragem: 3 }), true);
+  assert.equal(hasGarageContract({ contratoGaragem: 4 }), true, 'app mais novo que o servidor passa');
   for (const bad of [{}, null, undefined, 'x', { contratoGaragem: 1 }, { contratoGaragem: '2' }, { contratoGaragem: 2.5 }, { contratoGaragem: null }, { contratoGaragem: true }]) {
     assert.equal(hasGarageContract(bad), false, JSON.stringify(bad));
   }
@@ -51,6 +52,8 @@ test('H2 D-86 (HTTP): toda gravacao da garagem sem cabecalho de versao ou sem o 
     await stale(await call('PUT', U, { ...FEE, contratoGaragem: 2 }), 'so marcador');
     // marcador de contrato antigo
     await stale(await call('PUT', U, { ...FEE, contratoGaragem: 1 }, { 'X-Frotas-App-Version': '1.1.0' }), 'contrato 1');
+    // o marcador do bloco A ficou antigo com a H3 (D-86: sobe a cada bloco que muda o contrato)
+    await stale(await call('PUT', U, { ...FEE, contratoGaragem: 2 }, { 'X-Frotas-App-Version': '1.1.0' }), 'contrato 2');
     // o mesmo vale para as demais gravacoes
     for (const [m, p] of [['POST', '/api/v1/renave-dealer/people'], ['POST', '/api/v1/renave-dealer/vehicles'], ['POST', '/api/v1/renave-dealer/vehicles/x/aptitude'],
       ['POST', '/api/v1/renave-dealer/vehicles/x/entry'], ['POST', '/api/v1/renave-dealer/vehicles/x/sale-exit'], ['POST', '/api/v1/renave-dealer/vehicles/x/confirm-crv'],
@@ -58,10 +61,10 @@ test('H2 D-86 (HTTP): toda gravacao da garagem sem cabecalho de versao ou sem o 
       await stale(await call(m, p, { contratoGaragem: 1 }), `${m} ${p}`);
     }
     // com os dois, a gravacao passa (e o marcador nao vaza para a validacao: o corpo chega limpo)
-    const ok = await call('PUT', U, { ...FEE, contratoGaragem: 2 }, { 'X-Frotas-App-Version': '1.1.0' });
+    const ok = await call('PUT', U, { ...FEE, contratoGaragem: 3 }, { 'X-Frotas-App-Version': '1.1.0' });
     assert.equal(ok.status, 200, await ok.clone().text());
     assert.ok(!JSON.stringify(await ok.json()).includes('contratoGaragem'), 'o marcador nao e gravado nem devolvido');
-    const panel = await call('PUT', '/api/v1/renave-dealer/panel-settings', { stockEntryMilestone: 'ENTRADA_ESTOQUE', contratoGaragem: 2 }, { 'X-Frotas-App-Version': 'x' });
+    const panel = await call('PUT', '/api/v1/renave-dealer/panel-settings', { stockEntryMilestone: 'ENTRADA_ESTOQUE', contratoGaragem: 3 }, { 'X-Frotas-App-Version': 'x' });
     assert.equal(panel.status, 200, await panel.clone().text());
     // leitura nao exige marcador
     assert.equal((await call('GET', '/api/v1/renave-dealer/overview')).status, 200);
@@ -121,7 +124,7 @@ async function bootPg(state) {
     rawFetch(`${baseUrl}${p}`, {
       method,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tk}`, ...(withContract ? { 'X-Frotas-App-Version': 'teste' } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(withContract && body ? { ...body, contratoGaragem: 2 } : body),
+      body: body === undefined ? undefined : JSON.stringify(withContract && body ? { ...body, contratoGaragem: 3 } : body),
     });
   return { log, call, token, close: () => new Promise((r) => server.close(r)) };
 }

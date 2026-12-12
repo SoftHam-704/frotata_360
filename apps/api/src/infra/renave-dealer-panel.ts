@@ -13,13 +13,16 @@ import {
   type GarageMilestone,
   type GarageVehicleFact,
 } from '../../../../packages/shared-domain/src/garage-indicators.ts';
+import { cancellationsByOperation } from '../../../../packages/shared-domain/src/garage-operations.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { requireAdmin, requireRoles } from './authz-roles.ts';
 import {
   RenaveDealerError,
+  bookSituation,
   buildReconciliationDivergences,
   listBookArt330Pg,
   livePendingOperations,
+  notCancelledSql,
   parseStrictInstant,
   isPlausibleYearText,
   setListedPricePg,
@@ -625,14 +628,14 @@ async function loadPanelInputPg(appPool: PgPoolLike, empresaId: number) {
       client.query(SETTINGS_SQL, [empresaId]),
       client.query(
         `SELECT count(*)::int AS n FROM frotas.renave_operations_queue o
-          WHERE o.empresa_id = $1 AND o.status IN ('PENDENTE', 'REJEITADA_COM_CRITICA')
+          WHERE o.empresa_id = $1 AND o.status IN ('PENDENTE', 'REJEITADA_COM_CRITICA') AND ${notCancelledSql('o')}
             AND NOT (${SUPERSEDED_APTITUDE_SQL})`,
         [empresaId],
       ),
       client.query(
         `SELECT o.id, o.stock_vehicle_id, o.operation_type, o.status, o.occurred_at, o.error_message_user
            FROM frotas.renave_operations_queue o
-          WHERE o.empresa_id = $1 AND o.status IN ('PENDENTE', 'REJEITADA_COM_CRITICA')
+          WHERE o.empresa_id = $1 AND o.status IN ('PENDENTE', 'REJEITADA_COM_CRITICA') AND ${notCancelledSql('o')}
             AND NOT (${SUPERSEDED_APTITUDE_SQL})
           ORDER BY o.occurred_at DESC, o.id LIMIT ${QUEUE_LIMIT}`,
         [empresaId],
@@ -826,12 +829,21 @@ async function listPanelVehiclesPg(
   });
 }
 
-function listBookLocal(local: LocalDealer, tenantId: string, page: { limit: number; offset: number } | null) {
-  const vehicles = new Map<string, RenaveStockVehicle>(local.getVehicles(tenantId).map((v: RenaveStockVehicle) => [v.id, v]));
-  const ops = [...local.getOperations(tenantId)].sort(cmpOpsDesc);
+/** Livro no modo memoria: retrato gravado na operacao e a mesma situacao do PG. */
+export function listBookLocal(local: LocalDealer, tenantId: string, page: { limit: number; offset: number } | null) {
+  const all: RenaveOperationRecord[] = local.getOperations(tenantId);
+  const cancelled = cancellationsByOperation(all);
+  const ops = [...all].sort(cmpOpsDesc);
   const slice = page ? ops.slice(page.offset, page.offset + page.limit) : ops;
   const entries: RenaveBookEntry[] = slice.map((op) => {
-    const v = vehicles.get(op.stockVehicleId);
+    const v = op.vehicleSnapshot;
+    const by = cancelled.get(op.id) ?? null;
+    const cancel = {
+      cancelsOperationId: op.cancelsOperationId ?? null,
+      cancelledByOperationId: by?.id ?? null,
+      cancelledByUserId: by?.operatorUserId ?? null,
+      cancelledAt: by?.occurredAt ?? null,
+    };
     return {
       id: op.id,
       occurredAt: op.occurredAt,
@@ -847,6 +859,8 @@ function listBookLocal(local: LocalDealer, tenantId: string, page: { limit: numb
       nfeKey: op.nfeKey,
       valueCents: op.operationValueCents,
       operatorUserId: op.operatorUserId,
+      ...cancel,
+      situation: bookSituation(cancel),
     };
   });
   return { total: ops.length, entries };

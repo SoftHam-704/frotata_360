@@ -10,6 +10,7 @@ import {
   fetchRenaveDealerPeopleApi,
   fetchRenaveDealerPersonApi,
   lookupRenaveDealerPersonApi,
+  updateRenaveDealerPersonApi,
   upsertRenaveDealerPersonApi,
   type RenaveDealerPersonApi,
 } from '../../lib/apiClient';
@@ -78,7 +79,15 @@ function fullDocument(search: string): string {
   return /^\d{11}$/.test(doc) || /^[0-9A-Z]{12}\d{2}$/.test(doc) ? doc : '';
 }
 
+const REMOVABLE: ReadonlyArray<{ key: 'phone' | 'email' | 'city' | 'uf'; label: string }> = [
+  { key: 'phone', label: 'telefone' },
+  { key: 'email', label: 'e-mail' },
+  { key: 'city', label: 'cidade' },
+  { key: 'uf', label: 'UF' },
+];
+
 export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps) {
+  const canChangeDocument = canGarage(userRole, 'trocarDocumento');
   const canSeeFullCpf = canGarage(userRole, 'verCpfInteiro');
   const canExport = canGarage(userRole, 'exportarPessoas');
   const [people, setPeople] = useState<RenaveDealerPersonApi[]>([]);
@@ -88,6 +97,10 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
   const [activeTab, setActiveTab] = useState<CrudTabId>('list');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PersonDraft>(() => emptyPersonDraft(''));
+  // ficha como foi aberta: a alteração manda só o que mudou
+  const [opened, setOpened] = useState<PersonDraft | null>(null);
+  const [removeEmptied, setRemoveEmptied] = useState(false);
+  const [documentReason, setDocumentReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [toast, setToast] = useState<CrudToast | null>(null);
   const [search, setSearch] = useState('');
@@ -148,7 +161,14 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
     });
   }, [people, search, typeFilter, lookupHitId]);
 
+  const emptied = opened ? REMOVABLE.filter((f) => opened[f.key].trim() && !draft[f.key].trim()) : [];
+  const documentChanged =
+    opened !== null &&
+    (opened.personType !== draft.personType ||
+      documentForApi(opened.personType, opened.document) !== documentForApi(draft.personType, draft.document));
+
   const handleCreateNew = () => {
+    setOpened(null);
     setEditingId(null);
     setDraft(emptyPersonDraft(pilotUf));
     setErrors({});
@@ -171,15 +191,19 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
       }
     }
     setEditingId(row.id);
-    setDraft({
+    const loaded: PersonDraft = {
       personType: row.personType,
       document: formatDoc(row.personType, row.document),
       fullName: row.fullName,
       phone: row.phone ? maskWhatsapp(row.phone) : '',
       email: row.email ?? '',
       city: row.city ?? '',
-      uf: row.uf ?? pilotUf,
-    });
+      uf: row.uf ?? '',
+    };
+    setOpened(loaded);
+    setDraft(loaded);
+    setRemoveEmptied(false);
+    setDocumentReason('');
     setErrors({});
     setActiveTab('form');
   };
@@ -227,16 +251,33 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
         );
         return;
       }
-      const saved = await upsertRenaveDealerPersonApi(authToken, {
-        personType: draft.personType,
-        document: documentForApi(draft.personType, draft.document),
-        fullName: draft.fullName.trim(),
-        phone: draft.phone.trim() || null,
-        email: draft.email.trim() || null,
-        city: draft.city.trim() || null,
-        uf: draft.uf || pilotUf || null,
-        roleTags: ['VENDEDOR', 'COMPRADOR'],
-      });
+      let saved: Awaited<ReturnType<typeof updateRenaveDealerPersonApi>>;
+      if (editingId && opened) {
+        const patch: Parameters<typeof updateRenaveDealerPersonApi>[2] = {};
+        if (documentChanged) {
+          patch.personType = draft.personType;
+          patch.document = documentForApi(draft.personType, draft.document);
+          patch.reason = documentReason.trim();
+        }
+        if (draft.fullName.trim() !== opened.fullName) patch.fullName = draft.fullName.trim();
+        for (const f of REMOVABLE) {
+          const value = draft[f.key].trim();
+          if (value && value !== opened[f.key]) patch[f.key] = value;
+        }
+        if (removeEmptied && emptied.length) patch.remover = emptied.map((f) => f.key);
+        saved = await updateRenaveDealerPersonApi(authToken, editingId, patch);
+      } else {
+        saved = await upsertRenaveDealerPersonApi(authToken, {
+          personType: draft.personType,
+          document: documentForApi(draft.personType, draft.document),
+          fullName: draft.fullName.trim(),
+          phone: draft.phone.trim() || null,
+          email: draft.email.trim() || null,
+          city: draft.city.trim() || null,
+          uf: draft.uf || null,
+          roleTags: ['VENDEDOR', 'COMPRADOR'],
+        });
+      }
       await load();
       showToast(
         saved.avisos?.length ? 'warning' : 'regular',
@@ -245,6 +286,7 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
           : `${saved.fullName} (${displayDoc(saved.personType, saved.document)}) salvo com sucesso.`,
       );
       if (mode === 'save-and-new') {
+        setOpened(null);
         setEditingId(null);
         setDraft(emptyPersonDraft(pilotUf));
         setErrors({});
@@ -417,6 +459,7 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
             <CrudField label="Tipo de Pessoa" required>
               <CrudSelect
                 value={draft.personType}
+                disabled={Boolean(editingId) && !canChangeDocument}
                 onChange={(e) => {
                   const nextType = e.target.value as 'PF' | 'PJ';
                   setDraft((d) => ({
@@ -438,6 +481,7 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
               <CrudInput
                 mono
                 value={draft.document}
+                disabled={Boolean(editingId) && !canChangeDocument}
                 hasError={Boolean(errors.document)}
                 onChange={(e) =>
                   setDraft((d) => ({
@@ -448,6 +492,11 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
                 placeholder={draft.personType === 'PJ' ? '00.000.000/0000-00 (aceita letras)' : '000.000.000-00'}
               />
             </CrudField>
+            {documentChanged && (
+              <CrudField label="Motivo da troca de CPF/CNPJ" required span={2} hint="De 10 a 500 caracteres, sem escrever o número.">
+                <CrudInput value={documentReason} maxLength={500} onChange={(e) => setDocumentReason(e.target.value)} />
+              </CrudField>
+            )}
             <CrudField
               label={draft.personType === 'PJ' ? 'Razão Social / Nome Fantasia' : 'Nome Completo'}
               required
@@ -500,6 +549,12 @@ export function GaragePeopleCrud({ authToken, userRole }: GaragePeopleCrudProps)
                 ))}
               </CrudSelect>
             </CrudField>
+            {emptied.length > 0 && (
+              <label className="sm:col-span-2 flex items-center gap-2 text-xs text-amber-200">
+                <input type="checkbox" checked={removeEmptied} onChange={(e) => setRemoveEmptied(e.target.checked)} />
+                Remover da ficha: {emptied.map((f) => f.label).join(', ')}. Sem marcar, o que estava gravado continua.
+              </label>
+            )}
           </CrudFormSection>
         </>
       }

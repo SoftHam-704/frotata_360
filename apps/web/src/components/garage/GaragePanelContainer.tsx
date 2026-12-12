@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  confirmRenaveNewCrvApi,
   fetchRenaveDealerPanelApi,
   fetchRenaveDealerPanelVehiclesApi,
   type RenaveDealerPanelApi,
@@ -9,6 +8,7 @@ import {
 } from '../../lib/apiClient';
 import { GaragePanelView } from './GaragePanelView';
 import { GarageSettingsPanel } from './GarageSettingsPanel';
+import { CrvConfirmDialog } from '../renave/GarageStockActions';
 import type {
   GarageDossierState,
   GaragePeriodKey,
@@ -107,8 +107,6 @@ export function GaragePanelContainer({
   const dossierCache = useRef(new Map<string, RenaveDealerPanelVehicleApi>());
   const listRequest = useRef(0);
 
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [actionError, setActionError] = useState('');
 
   const loadPanel = useCallback(async () => {
     setStatus('loading');
@@ -206,18 +204,8 @@ export function GaragePanelContainer({
     void loadList();
   }, [loadPanel, loadList]);
 
-  const quickConfirmCrv = async (id: string) => {
-    setBusyId(id);
-    setActionError('');
-    try {
-      await confirmRenaveNewCrvApi(authToken, id);
-      reloadAll();
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Falha ao registrar o novo CRV (CRLV-e).');
-    } finally {
-      setBusyId(null);
-    }
-  };
+  // H3: confirmar transferencia pede data, comprovante e duas etapas
+  const [crvTarget, setCrvTarget] = useState<{ id: string; plate: string } | null>(null);
 
   const vehicleList: GarageVehicleListState = {
     items: list?.items ?? [],
@@ -275,10 +263,22 @@ export function GaragePanelContainer({
         selectedVehicle={selected}
         onSelectVehicle={setSelected}
         dossier={dossier}
-        onConfirmCrv={(vehicle) => void quickConfirmCrv(vehicle.id)}
-        busyVehicleId={busyId}
-        actionError={actionError || null}
+        onConfirmCrv={(vehicle) => setCrvTarget({ id: vehicle.id, plate: vehicle.plate })}
+        busyVehicleId={null}
+        actionError={null}
       />
+
+      {crvTarget && (
+        <CrvConfirmDialog
+          authToken={authToken}
+          vehicle={crvTarget}
+          onClose={() => setCrvTarget(null)}
+          onDone={() => {
+            setCrvTarget(null);
+            reloadAll();
+          }}
+        />
+      )}
 
       {settingsOpen && (
         <GarageSettingsPanel

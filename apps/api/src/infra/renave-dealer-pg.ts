@@ -2,11 +2,24 @@ import crypto from 'node:crypto';
 import { BRL_MAX_CENTS } from '../../../../packages/shared-domain/src/brl-money.ts';
 import { resolveGarageDate } from '../../../../packages/shared-domain/src/garage-indicators.ts';
 import { isValidCnpj, isValidCpf, normalizeCnpjAlfanumerico } from '../../../../packages/shared-domain/src/value-objects/br-validators.ts';
-import { checkOptionalReason, checkReason } from '../../../../packages/shared-domain/src/personal-data.ts';
+import { UF_CAPABILITIES_2026 } from '../../../../packages/shared-domain/src/uf-capabilities.ts';
+import { checkOptionalReason, checkReason, reasonContainsPersonalDocument } from '../../../../packages/shared-domain/src/personal-data.ts';
+import {
+  cancellationsByOperation,
+  effectiveOperations,
+  GARAGE_CANCEL_NOTICE,
+} from '../../../../packages/shared-domain/src/garage-operations.ts';
 import { appendWormEventTx } from './control-tower-pg.ts';
 import { getCompanySettingsPg } from './company-settings-pg.ts';
-import { withTenantContext, type PgPoolLike } from './tenant-schema.ts';
-import { garageDirectionConflictWarning, garageEntryWarnings, recordGarageDocumentTx } from './fiscal-garage-adapter.ts';
+import { withTenantContext, type PgClientLike, type PgPoolLike } from './tenant-schema.ts';
+import {
+  findGarageSaleKeyDocumentTx,
+  garageDirectionConflictWarning,
+  garageEntryWarnings,
+  recordGarageDocumentTx,
+  unlinkGarageDocumentsTx,
+  type GarageDocumentLinkResult,
+} from './fiscal-garage-adapter.ts';
 
 export type RenaveStockState =
   | 'EM_AVALIACAO'
@@ -150,6 +163,32 @@ export interface RenaveOperationRecord {
   attempts: number;
   occurredAt: string;
   updatedAt: string;
+  /** So em CANCELAMENTO: a operacao cancelada (016). */
+  cancelsOperationId?: string | null;
+  /** Retrato do veiculo no momento da operacao (016, gravado pelo gatilho; no modo memoria, gravado aqui). */
+  vehicleSnapshot?: RenaveVehicleSnapshot | null;
+  /** So no overview: id do cancelamento que cancelou esta operacao. */
+  cancelledByOperationId?: string | null;
+}
+
+export interface RenaveVehicleSnapshot {
+  vinChassi: string;
+  plate: string;
+  brand: string;
+  model: string;
+}
+
+/** `NOT EXISTS` de cancelamento confirmado apontando para a operacao de alias `alias`. */
+export function notCancelledSql(alias: string): string {
+  return `NOT EXISTS (SELECT 1 FROM frotas.renave_operations_queue cnc WHERE cnc.empresa_id = ${alias}.empresa_id AND cnc.cancels_operation_id = ${alias}.id AND cnc.operation_type = 'CANCELAMENTO' AND cnc.status = 'CONFIRMADA')`;
+}
+
+/**
+ * Regra unica de operacao efetiva (adendo 01 §3), espelho SQL de `isEffectiveOperation`. Todo leitor da fila usa este
+ * fragmento, salvo a lista de excecoes conferida pelo teste `fase59-h3-sql`.
+ */
+export function effectiveOpSql(alias: string): string {
+  return `${alias}.status = 'CONFIRMADA' AND ${alias}.operation_type <> 'CANCELAMENTO' AND ${notCancelledSql(alias)}`;
 }
 
 export interface RenaveUfFeeConfig {
@@ -242,6 +281,62 @@ export function validateNfeAccessKey44(rawKey: string): string {
     );
   }
   return digits;
+}
+
+/**
+ * Formato e tamanho antes do banco: texto que nao e texto ou nao cabe na coluna responde 422, nunca 500.
+ * Ausente e nulo passam (quem exige o campo confere depois).
+ */
+function checkText(value: unknown, label: string, max?: number): void {
+  if (value === undefined || value === null) return;
+  if (typeof value !== 'string' || value.includes('\u0000')) throw new RenaveDealerError(422, `${label}: texto inválido.`);
+  if (max && value.trim().length > max) throw new RenaveDealerError(422, `${label}: no máximo ${max} caracteres.`);
+}
+
+const UF_MESSAGE = 'UF inválida: informe a sigla de um estado brasileiro.';
+function checkUf(value: unknown): void {
+  checkText(value, 'UF');
+  const uf = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (uf && !Object.prototype.hasOwnProperty.call(UF_CAPABILITIES_2026, uf)) throw new RenaveDealerError(422, UF_MESSAGE);
+}
+
+/** Pessoa: telefone VARCHAR(24), UF existente, papeis em lista (colunas da 009). */
+function validatePersonText(input: Partial<RenavePersonInput> | null | undefined): void {
+  checkText(input?.document, 'CPF / CNPJ');
+  checkText(input?.fullName, 'Nome / razão social');
+  checkText(input?.phone, 'Telefone', 24);
+  if (input?.phone && !/^[0-9()+\-.\/\s]*$/.test(input.phone)) {
+    throw new RenaveDealerError(422, 'Telefone: use só números, espaços e ( ) + - . /');
+  }
+  checkText(input?.email, 'E-mail');
+  checkText(input?.city, 'Cidade');
+  checkUf(input?.uf);
+  const roles: unknown = input?.roleTags;
+  if (roles !== undefined && roles !== null && (!Array.isArray(roles) || roles.some((r) => typeof r !== 'string' || !r.trim() || r.includes('\u0000')))) {
+    throw new RenaveDealerError(422, 'Papéis da pessoa: envie uma lista de textos.');
+  }
+}
+
+/** Veiculo: CRV e codigo VARCHAR(32), tipo do CRV DIGITAL ou PAPEL; os demais so precisam ser texto. */
+function validateVehicleText(input: RenaveVehiclePatch & { crvType?: unknown }): void {
+  checkText(input.vinChassi, 'Chassi (VIN)');
+  checkText(input.plate, 'Placa');
+  checkText(input.renavam, 'RENAVAM');
+  checkText(input.brand, 'Marca');
+  checkText(input.model, 'Modelo');
+  checkText(input.version, 'Versão');
+  checkText(input.color, 'Cor');
+  checkText(input.crvNumber, 'Número do CRV', 32);
+  checkText(input.crvSecurityCode, 'Código de segurança do CRV', 32);
+  if (input.crvType !== undefined && input.crvType !== null && input.crvType !== 'DIGITAL' && input.crvType !== 'PAPEL') {
+    throw new RenaveDealerError(422, 'Tipo do CRV inválido (DIGITAL ou PAPEL).');
+  }
+}
+
+function validateNewVehicleText(input: RenaveVehiclePatch & { crvType?: unknown }): void {
+  validateVehicleText(input);
+  if (!String(input.brand ?? '').trim()) throw new RenaveDealerError(422, 'Informe a marca.');
+  if (!String(input.model ?? '').trim()) throw new RenaveDealerError(422, 'Informe o modelo.');
 }
 
 export function normalizeVinChassi(raw: string): string {
@@ -434,7 +529,7 @@ export function validateVehicleSpecs(input: {
   }
   const uf = typeof input.uf === 'string' ? input.uf.trim().toUpperCase() : '';
   if (!uf) throw new RenaveDealerError(422, 'Informe a UF do veiculo.');
-  if (!/^[A-Z]{2}$/.test(uf)) throw new RenaveDealerError(422, 'UF do veiculo invalida (2 letras).');
+  checkUf(uf);
   return { yearFab, yearModel, color, odometerKm: km, uf };
 }
 
@@ -562,6 +657,14 @@ const STATE_CHANGED_MESSAGE = 'O veiculo mudou de estado durante a operacao. Atu
 const ALREADY_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo ja esta em estoque (entrada dupla). Registre a venda antes de uma nova entrada.';
 const LINKED_IN_YARD_MESSAGE = 'Entrada recusada: o veiculo esta no patio com estoque vinculado. Resolva o vinculo antes de uma nova entrada.';
 const IDEMPOTENCY_OTHER_VEHICLE_MESSAGE = 'Esta chave de idempotencia ja foi usada em outro veiculo.';
+const IDEMPOTENCY_CANCELLED_MESSAGE = 'Esta chave de idempotencia e de uma operacao ja cancelada. Envie a operacao de novo.';
+export const SALE_KEY_IN_USE_MESSAGE = 'A chave desta NF-e de saída já está ligada a outra venda ou a outro veículo. Confira a nota.';
+export const SALE_KEY_ISSUER_MESSAGE = 'O emitente da chave da NF-e de saída não é um CNPJ desta loja. Confira a nota.';
+
+/** Emitente da chave (posicoes 7 a 20) precisa ser um CNPJ da loja. Sem nenhum CNPJ cadastrado nao ha o que conferir. */
+function checkSaleKeyIssuer(key: string, storeDocuments: readonly string[] | undefined): void {
+  if (storeDocuments?.length && !storeDocuments.includes(key.slice(6, 20))) throw new RenaveDealerError(422, SALE_KEY_ISSUER_MESSAGE);
+}
 const REPURCHASE_REFUSED_MESSAGE = 'A recompra deste chassi chega na próxima versão. Fale com o suporte.';
 const entryRefusalMessage = (state: string) => (state === 'ESTOQUE_VINCULADO' ? LINKED_IN_YARD_MESSAGE : ALREADY_IN_YARD_MESSAGE);
 
@@ -628,8 +731,10 @@ export function livePendingOperations<
   T extends { stockVehicleId: string; operationType: string; status: string; occurredAt: string },
 >(operations: T[], vehicles: Array<{ id: string; stockState: string }>): T[] {
   const stateById = new Map(vehicles.map((v) => [v.id, v.stockState] as [string, string]));
+  const cancelled = cancellationsByOperation(operations as unknown as RenaveOperationRecord[]);
   return operations.filter((o) => {
     if (o.status !== 'PENDENTE' && o.status !== 'REJEITADA_COM_CRITICA') return false;
+    if (cancelled.has((o as { id?: string }).id ?? '')) return false;
     if (o.operationType !== 'CONSULTA_APTIDAO' || o.status !== 'REJEITADA_COM_CRITICA') return true;
     const later = operations.some(
       (x) => x.operationType === 'CONSULTA_APTIDAO' && x.stockVehicleId === o.stockVehicleId && x.occurredAt > o.occurredAt,
@@ -665,6 +770,7 @@ function computeOverviewFromCollections(params: {
     (v) => v.stockState === 'BAIXADO_CRV_EMITIDO',
   ).length;
   const operacoesPendentesOuCritica = livePendingOperations(operations, vehicles).length;
+  const cancelled = cancellationsByOperation(operations);
 
   const valorEstoqueCents = vehicles
     .filter((v) => v.stockState === 'EM_ESTOQUE' || v.stockState === 'ESTOQUE_VINCULADO')
@@ -733,7 +839,8 @@ function computeOverviewFromCollections(params: {
       },
     ],
     vehicles,
-    operations,
+    // nada some da lista: a original cancelada vai marcada com o id do cancelamento
+    operations: operations.map((o) => ({ ...o, cancelledByOperationId: cancelled.get(o.id)?.id ?? null })),
     divergences,
     ufFeeConfig,
   };
@@ -836,6 +943,15 @@ export function mapOperationRow(r: Record<string, unknown>): RenaveOperationReco
     attempts: Number(r.attempts ?? 1),
     occurredAt: new Date(String(r.occurred_at)).toISOString(),
     updatedAt: new Date(String(r.updated_at)).toISOString(),
+    cancelsOperationId: r.cancels_operation_id ? String(r.cancels_operation_id) : null,
+    vehicleSnapshot: r.vehicle_vin_snapshot
+      ? {
+          vinChassi: String(r.vehicle_vin_snapshot),
+          plate: String(r.vehicle_plate_snapshot),
+          brand: String(r.vehicle_brand_snapshot),
+          model: String(r.vehicle_model_snapshot),
+        }
+      : null,
   };
 }
 
@@ -901,7 +1017,7 @@ export function normalizeLookupDocument(raw: unknown): string | null {
   return /^\d{11}$/.test(doc) || /^[0-9A-Z]{12}\d{2}$/.test(doc) ? doc : null;
 }
 
-/** Pessoa da empresa pelo documento (a mesma chave do upsert). So leitura: nada na trilha. */
+/** Pessoa da empresa pelo documento (a mesma chave unica do cadastro). So leitura: nada na trilha. */
 export async function findDealerPersonByDocumentPg(appPool: PgPoolLike, empresaId: number, document: string): Promise<RenaveDealerPerson | null> {
   return withTenantContext(appPool, empresaId, async (client) => {
     const res = await client.query(`SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND document = $2 LIMIT 1`, [empresaId, document]);
@@ -929,21 +1045,37 @@ export async function recordPeopleExportPg(appPool: PgPoolLike, empresaId: numbe
   });
 }
 
-export async function upsertDealerPersonPg(
+export const PERSON_EXISTS_MESSAGE = 'Pessoa já cadastrada com este documento: abra a ficha.';
+const PERSON_DOCUMENT_TAKEN_MESSAGE = 'Já existe outra pessoa com este documento nesta loja.';
+const PERSON_REMOVABLE_FIELDS = ['phone', 'email', 'city', 'uf'] as const;
+
+export interface RenavePersonInput {
+  personType: 'PF' | 'PJ';
+  document: string;
+  fullName: string;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  uf?: string | null;
+  roleTags?: string[];
+}
+
+export interface RenavePersonPatch extends Partial<RenavePersonInput> {
+  /** Campos a apagar de verdade: vazio sozinho nao apaga (D-71r). */
+  remover?: unknown;
+  /** Motivo da troca de CPF/CNPJ. */
+  reason?: unknown;
+}
+
+/** D-71r: POST so cria. Documento ja cadastrado = 409; a alteracao e pela ficha (`updateDealerPersonPg`). */
+export async function createDealerPersonPg(
   appPool: PgPoolLike,
   empresaId: number,
   actorUserId: string,
-  input: {
-    personType: 'PF' | 'PJ';
-    document: string;
-    fullName: string;
-    phone?: string | null;
-    email?: string | null;
-    city?: string | null;
-    uf?: string | null;
-    roleTags?: string[];
-  },
-): Promise<RenaveDealerPerson & { avisos?: string[] }> {
+  input: RenavePersonInput,
+): Promise<RenaveDealerPerson> {
+  validatePersonText(input);
+  if (input.personType !== 'PF' && input.personType !== 'PJ') throw new RenaveDealerError(422, 'Tipo de pessoa inválido (PF ou PJ).');
   const { doc, dvOk } = checkPersonDocument(input.personType, input.document);
   if (!input.fullName?.trim()) {
     throw new RenaveDealerError(422, 'Informe o nome completo ou razao social.');
@@ -952,26 +1084,20 @@ export async function upsertDealerPersonPg(
   const roles = input.roleTags?.length ? input.roleTags : ['COMPRADOR'];
 
   return withTenantContext(appPool, empresaId, async (client) => {
-    // DV invalido so passa para documento que ja existe na empresa (legado): ler e vender nunca trava (R-149)
     if (!dvOk) {
+      // documento legado ja cadastrado responde "abra a ficha"; documento novo com DV errado e recusado (R-149)
       const known = await client.query(
         `SELECT 1 FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND document = $2 LIMIT 1`,
         [empresaId, doc],
       );
-      if (known.rows.length === 0) throw personDvRefusal(input.personType);
+      if (known.rows.length > 0) throw new RenaveDealerError(409, PERSON_EXISTS_MESSAGE);
+      throw personDvRefusal(input.personType);
     }
     const res = await client.query(
       `INSERT INTO frotas.renave_dealer_people (
          id, empresa_id, person_type, document, full_name, phone, email, city, uf, role_tags, updated_at
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
-       ON CONFLICT (empresa_id, document) DO UPDATE SET
-         full_name = EXCLUDED.full_name,
-         phone = EXCLUDED.phone,
-         email = EXCLUDED.email,
-         city = EXCLUDED.city,
-         uf = EXCLUDED.uf,
-         role_tags = EXCLUDED.role_tags,
-         updated_at = NOW()
+       ON CONFLICT (empresa_id, document) DO NOTHING
        RETURNING *`,
       [
         id,
@@ -986,6 +1112,7 @@ export async function upsertDealerPersonPg(
         roles,
       ],
     );
+    if (res.rows.length === 0) throw new RenaveDealerError(409, PERSON_EXISTS_MESSAGE);
     const saved = mapPersonRow(res.rows[0] as Record<string, unknown>);
     await appendWormEventTx(client, empresaId, {
       actorUserId,
@@ -994,7 +1121,122 @@ export async function upsertDealerPersonPg(
       entityId: saved.id,
       payload: { personType: saved.personType, roles: saved.roleTags },
     });
-    return dvOk ? saved : { ...saved, avisos: [LEGACY_DOCUMENT_WARNING] };
+    return saved;
+  });
+}
+
+function hasValidDv(personType: 'PF' | 'PJ', document: string): boolean {
+  try {
+    return checkPersonDocument(personType, document).dvOk;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Alteracao da ficha (D-71r), a mesma regra nos dois modos: so o que veio muda; vazio nao apaga (apagar e `remover`);
+ * trocar CPF/CNPJ (ou o tipo) e de gerente ou dono, com motivo e DV valido. Documento legado invalido que nao muda segue
+ * gravavel, com aviso.
+ */
+export function applyPersonPatch(current: RenaveDealerPerson, input: RenavePersonPatch, actorRole: string | null | undefined) {
+  // antes de qualquer comparacao: a mesma resposta para o numero certo e o errado (a ficha nao vira oraculo de CPF)
+  const manager = actorRole === 'FLEET_MANAGER' || actorRole === 'ADMIN';
+  if (!manager && (input.document !== undefined || input.personType !== undefined)) {
+    throw new RenaveDealerError(403, 'Trocar CPF/CNPJ é só de gerente ou dono, com motivo. Peça ao gerente da loja.');
+  }
+  validatePersonText(input);
+  const next: RenaveDealerPerson = { ...current };
+  const personType = input.personType ?? current.personType;
+  if (personType !== 'PF' && personType !== 'PJ') throw new RenaveDealerError(422, 'Tipo de pessoa inválido (PF ou PJ).');
+  const typed = typeof input.document === 'string' ? input.document.trim() : '';
+  if (typed.includes('*')) {
+    throw new RenaveDealerError(422, 'Documento mascarado não é gravado: informe o número completo ou não envie o campo.');
+  }
+  let documentChanged = personType !== current.personType;
+  let dvOk = hasValidDv(current.personType, current.document);
+  if (typed || documentChanged) {
+    const checked = checkPersonDocument(personType, typed || current.document);
+    if (checked.doc !== current.document) documentChanged = true;
+    next.document = checked.doc;
+    dvOk = checked.dvOk;
+  }
+  let reason: string | null = null;
+  if (documentChanged) {
+    if (!dvOk) throw personDvRefusal(personType);
+    const why = checkReason(input.reason, 'Troca de CPF/CNPJ');
+    if (!why.ok) throw new RenaveDealerError(422, why.error);
+    reason = why.reason;
+    next.personType = personType;
+  }
+  const changedFields: string[] = [];
+  const name = typeof input.fullName === 'string' ? input.fullName.trim() : '';
+  if (name && name !== current.fullName) {
+    next.fullName = name;
+    changedFields.push('fullName');
+  }
+  const remover = Array.isArray(input.remover) ? input.remover.map(String) : [];
+  for (const field of PERSON_REMOVABLE_FIELDS) {
+    const raw = input[field];
+    const sent = typeof raw === 'string' && raw.trim() ? (field === 'uf' ? raw.trim().toUpperCase() : raw.trim()) : null;
+    const value = sent ?? (remover.includes(field) ? null : current[field]);
+    if (value !== current[field]) {
+      next[field] = value;
+      changedFields.push(field);
+    }
+  }
+  if (input.roleTags?.length && JSON.stringify(input.roleTags) !== JSON.stringify(current.roleTags)) {
+    next.roleTags = input.roleTags;
+    changedFields.push('roleTags');
+  }
+  return { next, changedFields, documentChanged, reason, avisos: dvOk ? [] : [LEGACY_DOCUMENT_WARNING] };
+}
+
+export async function updateDealerPersonPg(
+  appPool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  actorRole: string | null | undefined,
+  personId: string,
+  input: RenavePersonPatch,
+): Promise<RenaveDealerPerson & { avisos?: string[] }> {
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const cur = await client.query(
+      `SELECT * FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
+      [empresaId, personId],
+    );
+    if (cur.rows.length === 0) throw new RenaveDealerError(404, 'Pessoa nao encontrada nesta loja.');
+    const current = mapPersonRow(cur.rows[0] as Record<string, unknown>);
+    const patch = applyPersonPatch(current, input, actorRole);
+    const warn = patch.avisos.length ? { avisos: patch.avisos } : {};
+    if (!patch.documentChanged && patch.changedFields.length === 0) return { ...current, ...warn };
+    if (patch.documentChanged) {
+      const taken = await client.query(
+        `SELECT 1 FROM frotas.renave_dealer_people WHERE empresa_id = $1 AND document = $2 AND id <> $3 LIMIT 1`,
+        [empresaId, patch.next.document, personId],
+      );
+      if (taken.rows.length > 0) throw new RenaveDealerError(409, PERSON_DOCUMENT_TAKEN_MESSAGE);
+    }
+    const n = patch.next;
+    const res = await client.query(
+      `UPDATE frotas.renave_dealer_people
+          SET person_type = $3, document = $4, full_name = $5, phone = $6, email = $7, city = $8, uf = $9, role_tags = $10,
+              updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2
+        RETURNING *`,
+      [empresaId, personId, n.personType, n.document, n.fullName, n.phone, n.email, n.city, n.uf, n.roleTags],
+    );
+    const saved = mapPersonRow(res.rows[0] as Record<string, unknown>);
+    // trilha sem documento nem dado pessoal: so os nomes dos campos e o motivo (conferido contra documento)
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: patch.documentChanged ? 'RENAVE_PERSON_DOCUMENT_CHANGED' : 'RENAVE_PERSON_UPDATED',
+      entityType: 'renave_dealer_people',
+      entityId: saved.id,
+      payload: patch.documentChanged
+        ? { reason: patch.reason, documentChanged: true, personType: saved.personType, fields: patch.changedFields }
+        : { fields: patch.changedFields },
+    });
+    return { ...saved, ...warn };
   });
 }
 
@@ -1021,6 +1263,7 @@ export async function createStockVehicleEvaluationPg(
     prepCostCents?: number;
   },
 ): Promise<RenaveStockVehicle> {
+  validateNewVehicleText(input);
   const vin = normalizeVinChassi(input.vinChassi);
   const specs = validateVehicleSpecs(input);
   refuseCostsOnVehicleCreate(input);
@@ -1166,6 +1409,7 @@ export async function submitRenaveStockEntryPg(
   /** `allowRepurchase: false` (a rota): recompra de chassi que ja foi vendido e recusada ate a H4 (ciclos de estoque). */
   opts: { allowRepurchase?: boolean } = {},
 ): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord; avisos?: string[] }> {
+  validateEntryText(input);
   const costs = validateEntryCosts(input);
   const clientKey = checkClientIdempotencyKey(input.idempotencyKey);
   const informedEntryAt = parseInformedInstant(input.stockEntryAt, 'Data de entrada no estoque');
@@ -1210,6 +1454,7 @@ export async function submitRenaveStockEntryPg(
     if (existingOp.rows.length > 0) {
       const found = mapOperationRow(existingOp.rows[0] as Record<string, unknown>);
       if (found.stockVehicleId !== stockVehicleId) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
+      await refuseCancelledReplay(client, empresaId, found.id);
       return { vehicle: current, operation: found };
     }
 
@@ -1316,9 +1561,24 @@ export async function submitRenaveStockEntryPg(
     });
     const avisos = garageEntryWarnings(isOwnVehicle, input.nfeEntryKey);
     // direcao divergente no modulo Fiscal nao bloqueia a operacao: avisa e nao liga (decisao da direcao)
-    if (link.conflict) avisos.push(garageDirectionConflictWarning(link.conflict));
+    avisos.push(...garageLinkWarnings(link));
     return avisos.length ? { vehicle, operation, avisos } : { vehicle, operation };
   });
+}
+
+/** Reenvio da chave de uma operacao que foi cancelada nao devolve "sucesso" da operacao antiga. */
+async function refuseCancelledReplay(client: PgClientLike, empresaId: number, operationId: string): Promise<void> {
+  const cancelled = await client.query(
+    `SELECT id FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND cancels_operation_id = $2 LIMIT 1`,
+    [empresaId, operationId],
+  );
+  if (cancelled.rows.length > 0) throw new RenaveDealerError(409, IDEMPOTENCY_CANCELLED_MESSAGE);
+}
+
+/** Aviso conforme o estado real do vinculo do documento fiscal da chave. */
+function garageLinkWarnings(link: GarageDocumentLinkResult): string[] {
+  if (link.conflict) return [garageDirectionConflictWarning(link.conflict)];
+  return link.elsewhere ? ['A NF-e informada já está ligada a outro registro no módulo Fiscal. O vínculo com esta operação não foi feito.'] : [];
 }
 
 const CRV_ALREADY_INFORMED_MESSAGE =
@@ -1328,6 +1588,18 @@ const CRV_ALREADY_INFORMED_MESSAGE =
  * CRV da venda (D-69): com valor gravado, a venda usa o gravado; corpo diferente do gravado = 409.
  * Sem gravado, aceita o do corpo (o art. 18, II exige numero do CRV e codigo de seguranca na saida).
  */
+function validateSaleText(input: { nfeExitNumber?: unknown; nfeExitKey?: unknown; crvNumber?: unknown; crvSecurityCode?: unknown }): void {
+  checkText(input?.nfeExitNumber, 'Número da NF-e de saída', 32);
+  checkText(input?.nfeExitKey, 'Chave da NF-e de saída');
+  checkText(input?.crvNumber, 'Número do CRV', 32);
+  checkText(input?.crvSecurityCode, 'Código de segurança do CRV', 32);
+}
+
+function validateEntryText(input: { nfeEntryNumber?: unknown; nfeEntryKey?: unknown }): void {
+  checkText(input?.nfeEntryNumber, 'Número da NF-e de entrada', 32);
+  checkText(input?.nfeEntryKey, 'Chave da NF-e de entrada');
+}
+
 function resolveSaleCrv(
   current: { crvNumber: string | null; crvSecurityCode: string | null },
   input: { crvNumber?: string | null; crvSecurityCode?: string | null },
@@ -1356,8 +1628,9 @@ export async function submitRenaveSaleExitPg(
     soldAt?: string | null;
   },
   /** D-66r: papel de quem vende e o motivo de venda abaixo do custo (ou com custo desconhecido). O custo vem da linha travada. */
-  opts: { actorRole?: string | null; belowCostReason?: unknown } = {},
+  opts: { actorRole?: string | null; belowCostReason?: unknown; storeDocuments?: readonly string[] } = {},
 ): Promise<{ vehicle: RenaveStockVehicle; operation: RenaveOperationRecord; avisos?: string[] }> {
+  validateSaleText(input);
   const informedSoldAt = parseInformedInstant(input.soldAt, 'Data da venda');
   const saleValueCents = validateSaleValueCents(input.saleValueCents);
   const clientSaleKey = checkClientIdempotencyKey(input.idempotencyKey);
@@ -1368,7 +1641,8 @@ export async function submitRenaveSaleExitPg(
   if (!input.nfeExitNumber?.trim()) {
     throw new RenaveDealerError(422, 'Venda de usado (Art. 18) exige o numero da NF-e de saida.');
   }
-  const idemKey = clientSaleKey || `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
+  checkSaleKeyIssuer(validatedNfeKey, opts.storeDocuments);
+  const idemBase = `sai_${stockVehicleId}_${validatedNfeKey.slice(-8)}`;
 
   return withTenantContext(appPool, empresaId, async (client) => {
     // trava a linha do veiculo: venda/entrada concorrentes serializam aqui (NO KEY UPDATE: a FK de fiscal_documents pede FOR KEY SHARE, que nao conflita)
@@ -1378,6 +1652,23 @@ export async function submitRenaveSaleExitPg(
     );
     if (vCurRes.rows.length === 0) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
     const current = mapVehicleRow(vCurRes.rows[0] as Record<string, unknown>);
+    // chave padrao pela contagem de TODAS as saidas do veiculo (inclusive canceladas), no padrao da entrada
+    const saleCountRes = await client.query(
+      `SELECT COUNT(*) AS n FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND stock_vehicle_id = $2 AND operation_type = 'SAIDA_VENDA'`,
+      [empresaId, stockVehicleId],
+    );
+    const saleCount = Number((saleCountRes.rows[0] as { n?: unknown } | undefined)?.n ?? 0) || 0;
+    const idemKey = clientSaleKey || (saleCount === 0 ? idemBase : `${idemBase}_n${saleCount + 1}`);
+    const existingOp = await client.query(
+      `SELECT * FROM frotas.renave_operations_queue WHERE empresa_id = $1 AND idempotency_key = $2 LIMIT 1`,
+      [empresaId, idemKey],
+    );
+    if (existingOp.rows.length > 0) {
+      const found = mapOperationRow(existingOp.rows[0] as Record<string, unknown>);
+      if (found.stockVehicleId !== stockVehicleId) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
+      await refuseCancelledReplay(client, empresaId, found.id);
+      return { vehicle: current, operation: found };
+    }
 
     if (current.stockState === 'ESTOQUE_VINCULADO') {
       throw new RenaveDealerError(
@@ -1406,6 +1697,25 @@ export async function submitRenaveSaleExitPg(
     }
     // D-66r: custo gravado (compra + preparo) contra o preco; abaixo do custo ou custo desconhecido so com gerente/dono e motivo
     const costApproval = assessSaleCost(current, saleValueCents, opts);
+    // nota de saida de outra venda efetiva, ou documento ligado a outro veiculo / operacao efetiva, recusa a venda
+    const keyInUse = await client.query(
+      `SELECT o.id FROM frotas.renave_operations_queue o
+        WHERE o.empresa_id = $1 AND o.nfe_key = $2 AND o.operation_type = 'SAIDA_VENDA' AND ${effectiveOpSql('o')} LIMIT 1`,
+      [empresaId, validatedNfeKey],
+    );
+    if (keyInUse.rows.length > 0) throw new RenaveDealerError(409, SALE_KEY_IN_USE_MESSAGE);
+    const linked = await findGarageSaleKeyDocumentTx(client, empresaId, validatedNfeKey);
+    if (linked) {
+      const effectiveLink = linked.operationId
+        ? (await client.query(
+            `SELECT o.id FROM frotas.renave_operations_queue o WHERE o.empresa_id = $1 AND o.id = $2 AND ${effectiveOpSql('o')} LIMIT 1`,
+            [empresaId, linked.operationId],
+          )).rows.length > 0
+        : false;
+      if (effectiveLink || (linked.vehicleId && linked.vehicleId !== stockVehicleId)) {
+        throw new RenaveDealerError(409, SALE_KEY_IN_USE_MESSAGE);
+      }
+    }
 
     const protocol = `SIM-SAI-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const soldDate = resolveGarageDate(
@@ -1490,43 +1800,85 @@ export async function submitRenaveSaleExitPg(
         },
       });
     }
-    return link.conflict ? { vehicle, operation, avisos: [garageDirectionConflictWarning(link.conflict)] } : { vehicle, operation };
+    const avisos = garageLinkWarnings(link);
+    return avisos.length ? { vehicle, operation, avisos } : { vehicle, operation };
   });
 }
+
+/** Item 7 da H3: data do novo CRV (nao futura) e descricao do comprovante (vai para a trilha: sem documento de pessoa). */
+export function validateCrvConfirmation(input: { newCrvIssuedAt?: unknown; evidenceNote?: unknown } | null | undefined): {
+  newCrvIssuedAt: string;
+  evidenceNote: string;
+} {
+  const date = parseInformedInstant(input?.newCrvIssuedAt, 'Data do novo CRV');
+  if (!date) throw new RenaveDealerError(422, 'Informe a data do novo CRV (CRLV-e).');
+  const evidence = checkReason(input?.evidenceNote, 'Comprovante da transferência');
+  if (!evidence.ok) throw new RenaveDealerError(422, evidence.error);
+  return { newCrvIssuedAt: date, evidenceNote: evidence.reason };
+}
+
+const CRV_CONFIRM_STATE_MESSAGE =
+  'Somente veiculos em VENDIDO_AGUARDANDO_CRV podem receber o registro interno do novo CRV (CRLV-e); no RENAVE real a informacao vem do sistema (art. 18, § 4º).';
 
 export async function confirmNewCrvIssuedPg(
   appPool: PgPoolLike,
   empresaId: number,
   actorUserId: string,
   stockVehicleId: string,
+  input: { newCrvIssuedAt?: unknown; evidenceNote?: unknown },
 ): Promise<RenaveStockVehicle> {
+  const { newCrvIssuedAt, evidenceNote } = validateCrvConfirmation(input);
   return withTenantContext(appPool, empresaId, async (client) => {
     const res = await client.query(
       `UPDATE frotas.renave_stock_vehicles
           SET stock_state = 'BAIXADO_CRV_EMITIDO',
               renave_annotation = NULL,
-              new_crv_issued_at = NOW(),
+              new_crv_issued_at = $3::timestamptz,
               updated_at = NOW()
         WHERE empresa_id = $1 AND id = $2 AND stock_state = 'VENDIDO_AGUARDANDO_CRV'
         RETURNING *`,
-      [empresaId, stockVehicleId],
+      [empresaId, stockVehicleId, newCrvIssuedAt],
     );
-    if (res.rows.length === 0) {
-      throw new RenaveDealerError(
-        422,
-        'Somente veiculos em VENDIDO_AGUARDANDO_CRV podem receber o registro interno do novo CRV (CRLV-e); no RENAVE real a informacao vem do sistema (art. 18, § 4º).',
-      );
-    }
+    if (res.rows.length === 0) throw new RenaveDealerError(422, CRV_CONFIRM_STATE_MESSAGE);
     const vehicle = mapVehicleRow(res.rows[0] as Record<string, unknown>);
+    const operationId = `rop_${crypto.randomUUID().slice(0, 12)}`;
+    // request_payload em contrato fixo (newCrvIssuedAt, evidenceNote): o preenchimento da 017 le daqui
+    await client.query(
+      `INSERT INTO frotas.renave_operations_queue (
+         id, empresa_id, stock_vehicle_id, idempotency_key, operation_type, status,
+         protocol_id, http_status, request_payload, operator_user_id
+       ) VALUES ($1,$2,$3,$4,'CONFIRMACAO_CRV','CONFIRMADA',$5,200,$6::jsonb,$7)`,
+      [
+        operationId,
+        empresaId,
+        stockVehicleId,
+        `crv_${stockVehicleId}_${crypto.randomUUID().slice(0, 12)}`,
+        `SIM-CRV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+        JSON.stringify({ newCrvIssuedAt, evidenceNote }),
+        actorUserId,
+      ],
+    );
     await appendWormEventTx(client, empresaId, {
       actorUserId,
       action: 'RENAVE_NEW_CRV_ISSUED',
       entityType: 'renave_stock_vehicles',
       entityId: vehicle.id,
-      payload: { plate: vehicle.plate, vinChassi: vehicle.vinChassi },
+      payload: { plate: vehicle.plate, vinChassi: vehicle.vinChassi, newCrvIssuedAt, evidenceNote, operationId },
     });
     return vehicle;
   });
+}
+
+export type LinkedStockKind = 'DEBITO' | 'RESTRICAO' | 'OUTRA';
+
+/** Motivo (opcional, sem documento) e tipo do vinculo (obrigatorio): o sistema nao grava debito por conta propria. */
+export function validateFlagLinked(reason: unknown, kind: unknown): { reason: string; kind: LinkedStockKind } {
+  const checked = checkOptionalReason(reason, 'Estoque vinculado');
+  if (!checked.ok) throw new RenaveDealerError(422, checked.error);
+  if (kind !== 'DEBITO' && kind !== 'RESTRICAO' && kind !== 'OUTRA') {
+    throw new RenaveDealerError(422, 'Informe o tipo do vínculo: débito, restrição ou outra.');
+  }
+  return { reason: checked.reason, kind };
 }
 
 export async function flagLinkedStockPg(
@@ -1535,21 +1887,21 @@ export async function flagLinkedStockPg(
   actorUserId: string,
   stockVehicleId: string,
   reason: string,
+  kind: unknown,
 ): Promise<RenaveStockVehicle> {
-  const checked = checkOptionalReason(reason, 'Estoque vinculado');
-  if (!checked.ok) throw new RenaveDealerError(422, checked.error);
-  reason = checked.reason;
+  const flag = validateFlagLinked(reason, kind);
   return withTenantContext(appPool, empresaId, async (client) => {
+    // aptitude_notes nao e tocado: a nota da aptidao fica; o motivo do vinculo vai para a trilha
     const res = await client.query(
       `UPDATE frotas.renave_stock_vehicles
           SET stock_state = 'ESTOQUE_VINCULADO',
               renave_annotation = 'VEICULO_EM_ESTOQUE_VINCULADO',
-              has_open_debts = TRUE,
-              aptitude_notes = $3,
+              has_open_debts = has_open_debts OR $3,
+              has_active_gravame = has_active_gravame OR $4,
               updated_at = NOW()
         WHERE empresa_id = $1 AND id = $2 AND stock_state = 'EM_ESTOQUE'
         RETURNING *`,
-      [empresaId, stockVehicleId, reason.trim() || 'Restricao ou debito superveniente detectado no RENAVAM.'],
+      [empresaId, stockVehicleId, flag.kind === 'DEBITO', flag.kind === 'RESTRICAO'],
     );
     if (res.rows.length === 0) {
       throw new RenaveDealerError(422, 'Somente veiculos EM_ESTOQUE podem ser marcados como ESTOQUE_VINCULADO.');
@@ -1560,9 +1912,451 @@ export async function flagLinkedStockPg(
       action: 'RENAVE_STOCK_LINKED_FLAGGED',
       entityType: 'renave_stock_vehicles',
       entityId: vehicle.id,
-      payload: { reason },
+      payload: { reason: flag.reason, kind: flag.kind },
     });
     return vehicle;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// H3: corrigir e desfazer. Toda transicao trava a linha do veiculo (nunca a da fila, que e so inclusao).
+// ---------------------------------------------------------------------------
+const VEHICLE_NOT_FOUND_MESSAGE = 'Veiculo nao encontrado.';
+
+async function lockVehicleTx(client: PgClientLike, empresaId: number, stockVehicleId: string): Promise<RenaveStockVehicle> {
+  const res = await client.query(
+    `SELECT * FROM frotas.renave_stock_vehicles WHERE empresa_id = $1 AND id = $2 LIMIT 1 FOR NO KEY UPDATE`,
+    [empresaId, stockVehicleId],
+  );
+  if (res.rows.length === 0) throw new RenaveDealerError(404, VEHICLE_NOT_FOUND_MESSAGE);
+  return mapVehicleRow(res.rows[0] as Record<string, unknown>);
+}
+
+export type RenaveUndoKind = 'ENTRADA' | 'VENDA' | 'CONFIRMACAO';
+
+const UNDO_TARGET_TYPES: Record<RenaveUndoKind, readonly RenaveOperationType[]> = {
+  ENTRADA: ['ENTRADA_USADO', 'ENTRADA_PROPRIO'],
+  VENDA: ['SAIDA_VENDA'],
+  CONFIRMACAO: ['CONFIRMACAO_CRV'],
+};
+const UNDO_LABEL: Record<RenaveUndoKind, string> = {
+  ENTRADA: 'Estorno da entrada',
+  VENDA: 'Cancelamento da venda',
+  CONFIRMACAO: 'Desfazer a confirmação',
+};
+const UNDO_MISSING: Record<RenaveUndoKind, string> = {
+  ENTRADA: 'Não há entrada ativa para estornar neste veículo.',
+  VENDA: 'Não há venda ativa para cancelar neste veículo.',
+  CONFIRMACAO: 'Esta confirmação não tem registro na fila (feita em versão anterior). Fale com o suporte.',
+};
+const REPURCHASE_UNDO_MESSAGE = 'Estorno de entrada de recompra chega na próxima versão. Fale com o suporte.';
+
+/** Estado do veiculo que permite cada desfazer; fora dele, 409 dizendo o que fazer antes. */
+function refuseUndoByState(kind: RenaveUndoKind, state: RenaveStockState): void {
+  const sold = state === 'VENDIDO_AGUARDANDO_CRV' || state === 'BAIXADO_CRV_EMITIDO';
+  if (kind === 'ENTRADA' && state !== 'EM_ESTOQUE') {
+    if (state === 'ESTOQUE_VINCULADO') throw new RenaveDealerError(409, 'Regularize o estoque vinculado antes de estornar a entrada.');
+    throw new RenaveDealerError(409, sold ? 'Cancele a venda antes de estornar a entrada.' : UNDO_MISSING.ENTRADA);
+  }
+  if (kind === 'VENDA' && state !== 'VENDIDO_AGUARDANDO_CRV') {
+    throw new RenaveDealerError(
+      409,
+      state === 'BAIXADO_CRV_EMITIDO' ? 'Desfaça a confirmação de transferência antes de cancelar a venda.' : UNDO_MISSING.VENDA,
+    );
+  }
+  if (kind === 'CONFIRMACAO' && state !== 'BAIXADO_CRV_EMITIDO') {
+    throw new RenaveDealerError(409, 'Não há confirmação de transferência para desfazer neste veículo.');
+  }
+}
+
+/** Colunas que cada desfazer tira da linha (os valores antigos ficam na operacao original e na trilha). */
+const UNDO_VEHICLE_SQL: Record<RenaveUndoKind, string> = {
+  ENTRADA: `UPDATE frotas.renave_stock_vehicles
+          SET stock_state = CASE WHEN aptitude_status = 'APTO' THEN 'APTIDAO_CONSULTADA' ELSE 'EM_AVALIACAO' END,
+              renave_annotation = NULL, entry_title = NULL, seller_person_id = NULL,
+              purchase_value_cents = 0, prep_cost_cents = 0, nfe_entry_number = NULL, nfe_entry_key = NULL,
+              seller_signed_at = NULL, renave_stock_code = NULL, renave_entry_protocol = NULL,
+              stock_entry_at = NULL, stock_entry_at_source = NULL, ready_for_sale_at = NULL, ready_for_sale_at_source = NULL,
+              updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = $3
+        RETURNING *`,
+  VENDA: `UPDATE frotas.renave_stock_vehicles
+          SET stock_state = 'EM_ESTOQUE', renave_annotation = 'VEICULO_EM_ESTOQUE',
+              buyer_person_id = NULL, sale_value_cents = NULL, nfe_exit_number = NULL, nfe_exit_key = NULL,
+              atpv_signed_at = NULL, renave_exit_protocol = NULL, sold_at = NULL, sold_at_source = NULL,
+              new_crv_issued_at = NULL, updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = $3
+        RETURNING *`,
+  CONFIRMACAO: `UPDATE frotas.renave_stock_vehicles
+          SET stock_state = 'VENDIDO_AGUARDANDO_CRV', renave_annotation = 'VEICULO_EM_ESTOQUE',
+              new_crv_issued_at = NULL, updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = $3
+        RETURNING *`,
+};
+
+export interface RenaveUndoResult {
+  vehicle: RenaveStockVehicle;
+  operation: RenaveOperationRecord;
+  cancelledOperationId: string;
+  /** Texto da P4. */
+  aviso: string;
+}
+
+export async function cancelRenaveOperationPg(
+  appPool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  stockVehicleId: string,
+  kind: RenaveUndoKind,
+  input: { reason?: unknown },
+): Promise<RenaveUndoResult> {
+  const why = checkReason(input?.reason, UNDO_LABEL[kind]);
+  if (!why.ok) throw new RenaveDealerError(422, why.error);
+
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const current = await lockVehicleTx(client, empresaId, stockVehicleId);
+    refuseUndoByState(kind, current.stockState);
+    if (kind === 'ENTRADA') {
+      // ciclo com venda: veiculo em estoque com venda efetiva = a entrada atual e uma recompra (H4)
+      const sale = await client.query(
+        `SELECT o.id FROM frotas.renave_operations_queue o
+          WHERE o.empresa_id = $1 AND o.stock_vehicle_id = $2 AND o.operation_type = 'SAIDA_VENDA' AND ${effectiveOpSql('o')} LIMIT 1`,
+        [empresaId, stockVehicleId],
+      );
+      if (sale.rows.length > 0) throw new RenaveDealerError(409, REPURCHASE_UNDO_MESSAGE);
+    }
+    const found = await client.query(
+      `SELECT * FROM frotas.renave_operations_queue o
+        WHERE o.empresa_id = $1 AND o.stock_vehicle_id = $2 AND o.operation_type = ANY($3) AND ${effectiveOpSql('o')}
+        ORDER BY o.occurred_at DESC, o.id DESC LIMIT 1`,
+      [empresaId, stockVehicleId, UNDO_TARGET_TYPES[kind]],
+    );
+    if (found.rows.length === 0) throw new RenaveDealerError(409, UNDO_MISSING[kind]);
+    const original = mapOperationRow(found.rows[0] as Record<string, unknown>);
+
+    const vUpd = await client.query(UNDO_VEHICLE_SQL[kind], [empresaId, stockVehicleId, current.stockState]);
+    if ((vUpd.rowCount ?? vUpd.rows.length) === 0) throw new RenaveDealerError(409, STATE_CHANGED_MESSAGE);
+
+    const opRes = await client.query(
+      `INSERT INTO frotas.renave_operations_queue (
+         id, empresa_id, stock_vehicle_id, idempotency_key, operation_type, legal_title, status, operation_value_cents,
+         protocol_id, http_status, request_payload, operator_user_id, cancels_operation_id
+       ) VALUES ($1,$2,$3,$4,'CANCELAMENTO',$5,'CONFIRMADA',0,$6,200,$7::jsonb,$8,$9)
+       RETURNING *`,
+      [
+        `rop_${crypto.randomUUID().slice(0, 12)}`,
+        empresaId,
+        stockVehicleId,
+        `cnc_${original.id}`,
+        original.legalTitle,
+        `SIM-CNC-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+        JSON.stringify({ reason: why.reason, cancelledOperationType: original.operationType }),
+        actorUserId,
+        original.id,
+      ],
+    );
+    const operation = mapOperationRow(opRes.rows[0] as Record<string, unknown>);
+    const vehicle = mapVehicleRow(vUpd.rows[0] as Record<string, unknown>);
+    // mesma transacao: o documento fiscal da operacao cancelada fica livre para o novo registro
+    for (const documentId of await unlinkGarageDocumentsTx(client, empresaId, original.id)) {
+      await appendWormEventTx(client, empresaId, {
+        actorUserId,
+        action: 'FISCAL_DOCUMENT_UNLINKED_BY_CANCEL',
+        entityType: 'fiscal_documents',
+        entityId: documentId,
+        payload: { documentId, operationId: original.id, cancellationId: operation.id },
+      });
+    }
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'RENAVE_OPERATION_CANCELLED',
+      entityType: 'renave_stock_vehicles',
+      entityId: vehicle.id,
+      payload: {
+        cancelledOperationId: original.id,
+        cancellationId: operation.id,
+        cancelledOperationType: original.operationType,
+        cancelledValueCents: original.operationValueCents,
+        reason: why.reason,
+      },
+    });
+    return { vehicle, operation, cancelledOperationId: original.id, aviso: GARAGE_CANCEL_NOTICE };
+  });
+}
+
+export interface RenaveRegularizeInput {
+  source?: unknown;
+  proofDate?: unknown;
+  proofDescription?: unknown;
+  hasOpenDebts?: unknown;
+  hasActiveGravame?: unknown;
+}
+
+/** Sair do vinculado: origem, data e descricao do comprovante; debito e gravame sao os declarados, nunca `false` por padrao. */
+export function validateRegularizeInput(input: RenaveRegularizeInput | null | undefined) {
+  const declared = validateAptitudeInput({
+    aptitudeSource: input?.source,
+    hasOpenDebts: input?.hasOpenDebts,
+    hasActiveGravame: input?.hasActiveGravame,
+  });
+  const source = checkOptionalReason(declared.source, 'Origem da informação');
+  if (!source.ok) throw new RenaveDealerError(422, source.error);
+  const proofDate = parseInformedInstant(input?.proofDate, 'Data do comprovante');
+  if (!proofDate) throw new RenaveDealerError(422, 'Informe a data do comprovante da regularização.');
+  const proof = checkReason(input?.proofDescription, 'Comprovante da regularização');
+  if (!proof.ok) throw new RenaveDealerError(422, proof.error);
+  const aptitudeStatus: RenaveAptitudeStatus = declared.hasDebts ? 'BLOQUEADO_DEBITO' : declared.hasGravame ? 'BLOQUEADO_RESTRICAO' : 'APTO';
+  return { source: source.reason, proofDate, proofDescription: proof.reason, hasDebts: declared.hasDebts, hasGravame: declared.hasGravame, aptitudeStatus };
+}
+
+const NOT_LINKED_MESSAGE = 'Somente veículos em estoque vinculado podem ser regularizados.';
+export const LINKED_KEPT_MESSAGE =
+  'Regularização registrada, mas há débito ou gravame declarado: o veículo continua em estoque vinculado (retido).';
+
+/** Estado depois da regularizacao: com debito ou gravame declarado o veiculo continua retido. */
+function regularizedState(data: { hasDebts: boolean; hasGravame: boolean }): { stockState: RenaveStockState; renaveAnnotation: string } {
+  return data.hasDebts || data.hasGravame
+    ? { stockState: 'ESTOQUE_VINCULADO', renaveAnnotation: 'VEICULO_EM_ESTOQUE_VINCULADO' }
+    : { stockState: 'EM_ESTOQUE', renaveAnnotation: 'VEICULO_EM_ESTOQUE' };
+}
+
+export async function regularizeLinkedStockPg(
+  appPool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  stockVehicleId: string,
+  input: RenaveRegularizeInput,
+): Promise<RenaveStockVehicle> {
+  const data = validateRegularizeInput(input);
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const current = await lockVehicleTx(client, empresaId, stockVehicleId);
+    if (current.stockState !== 'ESTOQUE_VINCULADO') throw new RenaveDealerError(409, NOT_LINKED_MESSAGE);
+    const res = await client.query(
+      `UPDATE frotas.renave_stock_vehicles
+          SET stock_state = $8, renave_annotation = $9,
+              has_open_debts = $3, has_active_gravame = $4, aptitude_status = $5,
+              aptitude_source = $6, aptitude_declared_by = $7, aptitude_declared_at = NOW(), aptitude_checked_at = NOW(),
+              updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = 'ESTOQUE_VINCULADO'
+        RETURNING *`,
+      [empresaId, stockVehicleId, data.hasDebts, data.hasGravame, data.aptitudeStatus, data.source, actorUserId,
+        regularizedState(data).stockState, regularizedState(data).renaveAnnotation],
+    );
+    if (res.rows.length === 0) throw new RenaveDealerError(409, STATE_CHANGED_MESSAGE);
+    const vehicle = mapVehicleRow(res.rows[0] as Record<string, unknown>);
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'RENAVE_STOCK_LINKED_REGULARIZED',
+      entityType: 'renave_stock_vehicles',
+      entityId: vehicle.id,
+      payload: {
+        source: data.source,
+        proofDate: data.proofDate,
+        proofDescription: data.proofDescription,
+        hasOpenDebts: data.hasDebts,
+        hasActiveGravame: data.hasGravame,
+      },
+    });
+    return vehicle;
+  });
+}
+
+export interface RenaveVehiclePatch {
+  vinChassi?: unknown;
+  plate?: unknown;
+  renavam?: unknown;
+  brand?: unknown;
+  model?: unknown;
+  version?: unknown;
+  yearFab?: unknown;
+  yearModel?: unknown;
+  color?: unknown;
+  odometerKm?: unknown;
+  uf?: unknown;
+  crvNumber?: unknown;
+  crvSecurityCode?: unknown;
+  reason?: unknown;
+}
+
+const BEFORE_ENTRY_STATES: readonly string[] = ['EM_AVALIACAO', 'APTIDAO_CONSULTADA'];
+const VEHICLE_TEXT_LABELS = { brand: 'Marca', model: 'Modelo', color: 'Cor', version: 'Versão' } as const;
+const EDITABLE_VEHICLE_FIELDS = [
+  'vinChassi', 'plate', 'renavam', 'brand', 'model', 'version', 'yearFab', 'yearModel', 'color', 'odometerKm', 'uf', 'crvNumber', 'crvSecurityCode',
+] as const;
+const IDENTITY_FIELDS: readonly string[] = ['vinChassi', 'plate', 'renavam', 'brand', 'model'];
+
+/** Regras do "editar cadastro" (D-85, D-69, matriz da H2), iguais nos dois modos. Nao grava: devolve o proximo estado. */
+export function planVehicleEdit(current: RenaveStockVehicle, patch: RenaveVehiclePatch, actorRole: string | null | undefined) {
+  const beforeEntry = BEFORE_ENTRY_STATES.includes(current.stockState);
+  const manager = actorRole === 'FLEET_MANAGER' || actorRole === 'ADMIN';
+  if (!manager && !beforeEntry) {
+    throw new RenaveDealerError(403, 'Depois da entrada, só gerente ou dono alteram o cadastro, com motivo. Peça ao gerente da loja.');
+  }
+  validateVehicleText(patch);
+  const has = (k: keyof RenaveVehiclePatch) => patch[k] !== undefined && patch[k] !== null;
+  const next: RenaveStockVehicle = { ...current };
+  // campo nao enviado nao e revalidado (cadastro antigo nao trava a edicao): os valores de reserva so completam a conferencia
+  const specs = validateVehicleSpecs({
+    yearFab: has('yearFab') ? patch.yearFab : 2000,
+    yearModel: has('yearModel') ? patch.yearModel : 2000,
+    color: has('color') ? patch.color : '-',
+    odometerKm: has('odometerKm') ? patch.odometerKm : 0,
+    uf: has('uf') ? patch.uf : current.uf,
+  });
+  if (has('yearFab')) next.yearFab = specs.yearFab;
+  if (has('yearModel')) next.yearModel = specs.yearModel;
+  if (has('color')) next.color = specs.color;
+  if (has('odometerKm')) next.odometerKm = specs.odometerKm;
+  if (has('uf')) next.uf = specs.uf;
+  if (has('vinChassi')) next.vinChassi = normalizeVinChassi(String(patch.vinChassi));
+  if (has('plate')) {
+    next.plate = String(patch.plate).trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (next.plate.length !== 7) throw new RenaveDealerError(422, 'Placa invalida (informe 7 caracteres).');
+  }
+  if (has('renavam')) {
+    next.renavam = String(patch.renavam).replace(/\D/g, '');
+    if (next.renavam.length < 9 || next.renavam.length > 11) throw new RenaveDealerError(422, 'RENAVAM invalido (9 a 11 digitos).');
+  }
+  for (const k of ['brand', 'model'] as const) {
+    if (!has(k)) continue;
+    next[k] = String(patch[k]).trim();
+    if (!next[k]) throw new RenaveDealerError(422, `${VEHICLE_TEXT_LABELS[k]}: não pode ficar em branco.`);
+  }
+  if (patch.version !== undefined) next.version = String(patch.version ?? '').trim() || null;
+  for (const k of ['brand', 'model', 'color', 'version'] as const) {
+    if (next[k] !== current[k] && reasonContainsPersonalDocument(String(next[k] ?? ''))) {
+      throw new RenaveDealerError(422, `${VEHICLE_TEXT_LABELS[k]}: não escreva CPF, CNPJ, telefone ou outro número longo.`);
+    }
+  }
+  // CRV e codigo (D-69): vazio nunca apaga; a primeira informacao e livre antes da entrada; trocar e de gerente ou dono
+  for (const k of ['crvNumber', 'crvSecurityCode'] as const) {
+    const value = has(k) ? String(patch[k]).trim() : '';
+    if (!value || value === current[k]) continue;
+    if (current[k] && !manager) throw new RenaveDealerError(403, CRV_ALREADY_INFORMED_MESSAGE);
+    next[k] = value;
+  }
+  if (next.vinChassi !== current.vinChassi && !beforeEntry) {
+    throw new RenaveDealerError(409, 'Chassi errado depois da entrada se corrige por estorno da entrada.');
+  }
+
+  const changed = EDITABLE_VEHICLE_FIELDS.filter((f) => next[f] !== current[f]);
+  if (changed.length === 0) throw new RenaveDealerError(422, 'Nada a alterar.');
+  // motivo obrigatorio, menos para o balcao antes da entrada; identidade do veiculo exige motivo de qualquer papel
+  const identity = changed.some((f) => IDENTITY_FIELDS.includes(f));
+  const why = manager || !beforeEntry || identity
+    ? checkReason(patch.reason, 'Editar cadastro')
+    : checkOptionalReason(patch.reason, 'Editar cadastro');
+  if (!why.ok) throw new RenaveDealerError(422, why.error);
+  // trocou chassi, placa ou RENAVAM antes da entrada: a aptidao declarada era de outro identificador (achado 23)
+  const resetAptitude =
+    beforeEntry && current.aptitudeStatus !== 'NAO_CONSULTADA' && (['vinChassi', 'plate', 'renavam'] as const).some((f) => next[f] !== current[f]);
+  if (resetAptitude) {
+    Object.assign(next, {
+      stockState: 'EM_AVALIACAO', aptitudeStatus: 'NAO_CONSULTADA', aptitudeNotes: null, aptitudeCheckedAt: null,
+      aptitudeSource: null, aptitudeDeclaredBy: null, aptitudeDeclaredAt: null, hasOpenDebts: false, hasActiveGravame: false,
+    });
+  }
+  // trilha: antes e depois; numero do CRV e codigo de seguranca so como "alterado"
+  const changes = Object.fromEntries(
+    changed.map((f) => [f, f === 'crvNumber' || f === 'crvSecurityCode' ? { alterado: true } : { antes: current[f], depois: next[f] }]),
+  );
+  return { next, resetAptitude, reason: why.reason, changes };
+}
+
+export async function editStockVehiclePg(
+  appPool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  actorRole: string | null | undefined,
+  stockVehicleId: string,
+  patch: RenaveVehiclePatch,
+): Promise<RenaveStockVehicle> {
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const current = await lockVehicleTx(client, empresaId, stockVehicleId);
+    const plan = planVehicleEdit(current, patch, actorRole);
+    const n = plan.next;
+    const res = await client.query(
+      `UPDATE frotas.renave_stock_vehicles
+          SET vin_chassi = $3, plate = $4, renavam = $5, brand = $6, model = $7, version = $8, year_fab = $9, year_model = $10,
+              color = $11, odometer_km = $12, uf = $13, crv_number = $14, crv_security_code = $15,
+              stock_state = CASE WHEN $17::boolean THEN 'EM_AVALIACAO' ELSE stock_state END,
+              aptitude_status = CASE WHEN $17::boolean THEN 'NAO_CONSULTADA' ELSE aptitude_status END,
+              aptitude_notes = CASE WHEN $17::boolean THEN NULL ELSE aptitude_notes END,
+              aptitude_checked_at = CASE WHEN $17::boolean THEN NULL ELSE aptitude_checked_at END,
+              aptitude_source = CASE WHEN $17::boolean THEN NULL ELSE aptitude_source END,
+              aptitude_declared_by = CASE WHEN $17::boolean THEN NULL ELSE aptitude_declared_by END,
+              aptitude_declared_at = CASE WHEN $17::boolean THEN NULL ELSE aptitude_declared_at END,
+              has_open_debts = CASE WHEN $17::boolean THEN FALSE ELSE has_open_debts END,
+              has_active_gravame = CASE WHEN $17::boolean THEN FALSE ELSE has_active_gravame END,
+              updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2 AND stock_state = $16
+        RETURNING *`,
+      [empresaId, stockVehicleId, n.vinChassi, n.plate, n.renavam, n.brand, n.model, n.version, n.yearFab, n.yearModel,
+        n.color, n.odometerKm, n.uf, n.crvNumber, n.crvSecurityCode, current.stockState, plan.resetAptitude],
+    );
+    if (res.rows.length === 0) throw new RenaveDealerError(409, STATE_CHANGED_MESSAGE);
+    const vehicle = mapVehicleRow(res.rows[0] as Record<string, unknown>);
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'RENAVE_VEHICLE_EDITED',
+      entityType: 'renave_stock_vehicles',
+      entityId: vehicle.id,
+      payload: { reason: plan.reason, changes: plan.changes, aptitudeReset: plan.resetAptitude },
+    });
+    return vehicle;
+  });
+}
+
+export const PREP_AFTER_SALE_WARNING = 'Muda a margem da venda já registrada.';
+const AFTER_ENTRY_STATES: readonly string[] = ['EM_ESTOQUE', 'ESTOQUE_VINCULADO', 'VENDIDO_AGUARDANDO_CRV', 'BAIXADO_CRV_EMITIDO'];
+
+export interface RenavePrepCostInput {
+  prepCostCents?: unknown;
+  purchaseValueCents?: unknown;
+  reason?: unknown;
+}
+
+/** "Editar preparacao" (D-85): so o preparo; compra, venda, nota, partes e datas se corrigem por estorno ou cancelamento. */
+export function planPrepCostEdit(current: RenaveStockVehicle, input: RenavePrepCostInput) {
+  if (input?.purchaseValueCents !== undefined) {
+    throw new RenaveDealerError(422, 'O valor de compra se corrige só por estorno da entrada e nova entrada.');
+  }
+  if (typeof input?.prepCostCents !== 'number') throw new RenaveDealerError(422, 'Informe o custo de preparação em centavos (zero ou mais).');
+  const { prepCostCents } = validateCostCents({ prepCostCents: input.prepCostCents });
+  const why = checkReason(input.reason, 'Editar preparação');
+  if (!why.ok) throw new RenaveDealerError(422, why.error);
+  if (!AFTER_ENTRY_STATES.includes(current.stockState)) {
+    throw new RenaveDealerError(409, 'O custo de preparação é informado na entrada do veículo.');
+  }
+  if (prepCostCents === current.prepCostCents) throw new RenaveDealerError(422, 'Nada a alterar.');
+  const sold = current.stockState === 'VENDIDO_AGUARDANDO_CRV' || current.stockState === 'BAIXADO_CRV_EMITIDO';
+  return { prepCostCents, reason: why.reason, avisos: sold ? [PREP_AFTER_SALE_WARNING] : [] };
+}
+
+export async function editPrepCostPg(
+  appPool: PgPoolLike,
+  empresaId: number,
+  actorUserId: string,
+  stockVehicleId: string,
+  input: RenavePrepCostInput,
+): Promise<{ vehicle: RenaveStockVehicle; avisos?: string[] }> {
+  return withTenantContext(appPool, empresaId, async (client) => {
+    const current = await lockVehicleTx(client, empresaId, stockVehicleId);
+    const plan = planPrepCostEdit(current, input);
+    const res = await client.query(
+      `UPDATE frotas.renave_stock_vehicles SET prep_cost_cents = $3, updated_at = NOW()
+        WHERE empresa_id = $1 AND id = $2 RETURNING *`,
+      [empresaId, stockVehicleId, plan.prepCostCents],
+    );
+    const vehicle = mapVehicleRow(res.rows[0] as Record<string, unknown>);
+    await appendWormEventTx(client, empresaId, {
+      actorUserId,
+      action: 'RENAVE_PREP_COST_EDITED',
+      entityType: 'renave_stock_vehicles',
+      entityId: vehicle.id,
+      payload: { reason: plan.reason, before: current.prepCostCents, after: plan.prepCostCents },
+    });
+    return plan.avisos.length ? { vehicle, avisos: plan.avisos } : { vehicle };
   });
 }
 
@@ -1646,6 +2440,22 @@ export interface RenaveBookEntry {
   nfeKey: string | null;
   valueCents: number;
   operatorUserId: string;
+  /** So em CANCELAMENTO: a operacao cancelada. */
+  cancelsOperationId: string | null;
+  cancelledByOperationId: string | null;
+  cancelledByUserId: string | null;
+  cancelledAt: string | null;
+  /** "cancelada por ... em ..." / "cancela a operacao ..."; nulo = sem cancelamento. */
+  situation: string | null;
+}
+
+export function bookSituation(e: {
+  cancelsOperationId: string | null; cancelledByUserId: string | null; cancelledByName?: string | null; cancelledAt: string | null;
+}): string | null {
+  if (e.cancelsOperationId) return `cancela a operação ${e.cancelsOperationId}`;
+  if (!e.cancelledAt) return null;
+  const when = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(e.cancelledAt));
+  return `cancelada por ${e.cancelledByName || e.cancelledByUserId} em ${when}`;
 }
 
 /** Livro do art. 330: consulta propria (sem LIMIT fixo). page = null devolve TODAS as operacoes. */
@@ -1659,11 +2469,15 @@ export async function listBookArt330Pg(
       `SELECT count(*)::int AS n FROM frotas.renave_operations_queue WHERE empresa_id = $1`,
       [empresaId],
     );
+    // identidade pelo retrato da operacao (D-88): trocar a placa depois nao reescreve o passado. Lista TUDO (art. 330)
     const base = `SELECT o.id, o.occurred_at, o.operation_type, o.legal_title, o.status, o.protocol_id, o.provider_id,
-              o.nfe_number, o.nfe_key, o.operation_value_cents, o.operator_user_id,
-              v.vin_chassi, v.plate, v.brand, v.model
+              o.nfe_number, o.nfe_key, o.operation_value_cents, o.operator_user_id, o.cancels_operation_id,
+              o.vehicle_vin_snapshot, o.vehicle_plate_snapshot, o.vehicle_brand_snapshot, o.vehicle_model_snapshot,
+              c.id AS cancelled_by_id, c.operator_user_id AS cancelled_by_user, c.occurred_at AS cancelled_at,
+              NULLIF(TRIM(CONCAT(u.nome, ' ', u.sobrenome)), '') AS cancelled_by_name
          FROM frotas.renave_operations_queue o
-         LEFT JOIN frotas.renave_stock_vehicles v ON v.empresa_id = o.empresa_id AND v.id = o.stock_vehicle_id
+         LEFT JOIN frotas.renave_operations_queue c ON c.empresa_id = o.empresa_id AND c.cancels_operation_id = o.id AND c.status = 'CONFIRMADA'
+         LEFT JOIN frotas.usuarios u ON u.empresa_id = c.empresa_id AND u.id = c.operator_user_id
         WHERE o.empresa_id = $1
         ORDER BY o.occurred_at DESC, o.id`;
     const res = page
@@ -1673,6 +2487,12 @@ export async function listBookArt330Pg(
       total: Number((cnt.rows[0] as { n?: number })?.n ?? 0),
       entries: res.rows.map((r) => {
         const x = r as Record<string, unknown>;
+        const cancel = {
+          cancelsOperationId: x.cancels_operation_id ? String(x.cancels_operation_id) : null,
+          cancelledByOperationId: x.cancelled_by_id ? String(x.cancelled_by_id) : null,
+          cancelledByUserId: x.cancelled_by_user ? String(x.cancelled_by_user) : null,
+          cancelledAt: x.cancelled_at ? new Date(String(x.cancelled_at)).toISOString() : null,
+        };
         return {
           id: String(x.id),
           occurredAt: new Date(String(x.occurred_at)).toISOString(),
@@ -1681,13 +2501,15 @@ export async function listBookArt330Pg(
           status: x.status as RenaveOperationStatus,
           protocolId: x.protocol_id ? String(x.protocol_id) : null,
           providerId: x.provider_id ? String(x.provider_id) : 'SERPRO_HOMOLOG',
-          vinChassi: x.vin_chassi ? String(x.vin_chassi) : '',
-          plate: x.plate ? String(x.plate) : '',
-          model: x.brand ? `${String(x.brand)} ${String(x.model ?? '')}`.trim() : '',
+          vinChassi: x.vehicle_vin_snapshot ? String(x.vehicle_vin_snapshot) : '',
+          plate: x.vehicle_plate_snapshot ? String(x.vehicle_plate_snapshot) : '',
+          model: `${String(x.vehicle_brand_snapshot ?? '')} ${String(x.vehicle_model_snapshot ?? '')}`.trim(),
           nfeNumber: x.nfe_number ? String(x.nfe_number) : null,
           nfeKey: x.nfe_key ? String(x.nfe_key).trim() : null,
           valueCents: Number(x.operation_value_cents ?? 0),
           operatorUserId: String(x.operator_user_id),
+          ...cancel,
+          situation: bookSituation({ ...cancel, cancelledByName: x.cancelled_by_name ? String(x.cancelled_by_name) : null }),
         };
       }),
     };
@@ -1749,8 +2571,18 @@ export async function setListedPricePg(
  * Servico em memoria para testes de integracao sem banco Postgres (espelha 100% as regras do PG).
  */
 export interface RenaveDocumentDeclaration { tenantId: string; accessKey: string; direction: 'ENTRADA' | 'SAIDA'; actor: string; vehicleId: string; operationId: string }
-/** `onDocument`: gancho do modo local para o modulo fiscal (documento declarado so pela chave). */
-export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: RenaveDocumentDeclaration) => void } = {}) {
+export interface RenaveDocumentUnlink { tenantId: string; operationId: string; cancellationId: string; actor: string }
+/**
+ * `onDocument`: gancho do modo local para o modulo fiscal (documento declarado so pela chave); `onCancel` solta o documento
+ * da operacao cancelada; `linkedDocument` diz a que veiculo/operacao a chave de saida ja esta ligada.
+ */
+export function createInMemoryRenaveDealerService(
+  hooks: {
+    onDocument?: (d: RenaveDocumentDeclaration) => void;
+    onCancel?: (c: RenaveDocumentUnlink) => void;
+    linkedDocument?: (tenantId: string, accessKey: string) => { vehicleId: string | null; operationId: string | null } | null;
+  } = {},
+) {
   const peopleByTenant = new Map<string, RenaveDealerPerson[]>();
   const vehiclesByTenant = new Map<string, RenaveStockVehicle[]>();
   const opsByTenant = new Map<string, RenaveOperationRecord[]>();
@@ -1760,6 +2592,49 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
   const getList = <T>(m: Map<string, T[]>, k: string): T[] => {
     if (!m.has(k)) m.set(k, []);
     return m.get(k)!;
+  };
+
+  /** Operacao nova do modo local, ja com o retrato do veiculo (o que o gatilho da 016 faz no PostgreSQL). */
+  const addOp = (
+    tenantId: string,
+    v: RenaveStockVehicle,
+    actorUserId: string,
+    data: Partial<RenaveOperationRecord> & Pick<RenaveOperationRecord, 'idempotencyKey' | 'operationType'>,
+  ): RenaveOperationRecord => {
+    const now = new Date().toISOString();
+    const op: RenaveOperationRecord = {
+      id: `rop_${crypto.randomUUID().slice(0, 12)}`,
+      stockVehicleId: v.id,
+      legalTitle: null,
+      providerId: 'SERPRO_HOMOLOG',
+      status: 'CONFIRMADA',
+      operationValueCents: 0,
+      nfeNumber: null,
+      nfeKey: null,
+      protocolId: null,
+      httpStatus: 200,
+      errorMessageUser: null,
+      traceLogId: null,
+      operatorUserId: actorUserId,
+      attempts: 1,
+      occurredAt: now,
+      updatedAt: now,
+      cancelsOperationId: null,
+      vehicleSnapshot: { vinChassi: v.vinChassi, plate: v.plate, brand: v.brand, model: v.model },
+      ...data,
+    };
+    getList(opsByTenant, tenantId).unshift(op);
+    return op;
+  };
+  const findVehicle = (tenantId: string, vehicleId: string): RenaveStockVehicle => {
+    const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
+    if (!v) throw new RenaveDealerError(404, VEHICLE_NOT_FOUND_MESSAGE);
+    return v;
+  };
+  const refuseCancelled = (tenantId: string, operationId: string) => {
+    if (cancellationsByOperation(getList(opsByTenant, tenantId)).has(operationId)) {
+      throw new RenaveDealerError(409, IDEMPOTENCY_CANCELLED_MESSAGE);
+    }
   };
 
   return {
@@ -1778,19 +2653,15 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
         ufFeeConfig,
       });
     },
-    upsertPerson(tenantId: string, input: Parameters<typeof upsertDealerPersonPg>[3]): RenaveDealerPerson & { avisos?: string[] } {
+    /** So cria (D-71r): documento ja cadastrado = 409. A alteracao e `updatePerson`. */
+    upsertPerson(tenantId: string, input: RenavePersonInput): RenaveDealerPerson & { avisos?: string[] } {
+      validatePersonText(input);
+      if (input.personType !== 'PF' && input.personType !== 'PJ') throw new RenaveDealerError(422, 'Tipo de pessoa inválido (PF ou PJ).');
       const { doc, dvOk } = checkPersonDocument(input.personType, input.document);
+      if (!input.fullName?.trim()) throw new RenaveDealerError(422, 'Informe o nome completo ou razao social.');
       const list = getList(peopleByTenant, tenantId);
-      const existing = list.find((p) => p.document === doc);
-      // DV invalido so passa para documento que ja existe na empresa (legado)
-      if (!dvOk && !existing) throw personDvRefusal(input.personType);
-      const warn = dvOk ? {} : { avisos: [LEGACY_DOCUMENT_WARNING] };
-      if (existing) {
-        existing.fullName = input.fullName.trim();
-        existing.phone = input.phone?.trim() || null;
-        existing.email = input.email?.trim() || null;
-        return { ...existing, ...warn };
-      }
+      if (list.some((p) => p.document === doc)) throw new RenaveDealerError(409, PERSON_EXISTS_MESSAGE);
+      if (!dvOk) throw personDvRefusal(input.personType);
       const rec: RenaveDealerPerson = {
         id: `rnp_${crypto.randomUUID().slice(0, 12)}`,
         personType: input.personType,
@@ -1804,9 +2675,21 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
         createdAt: new Date().toISOString(),
       };
       list.push(rec);
-      return { ...rec, ...warn };
+      return { ...rec };
+    },
+    updatePerson(tenantId: string, actorRole: string | null | undefined, personId: string, input: RenavePersonPatch): RenaveDealerPerson & { avisos?: string[] } {
+      const list = getList(peopleByTenant, tenantId);
+      const current = list.find((p) => p.id === personId);
+      if (!current) throw new RenaveDealerError(404, 'Pessoa nao encontrada nesta loja.');
+      const patch = applyPersonPatch(current, input, actorRole);
+      if (patch.documentChanged && list.some((p) => p.id !== personId && p.document === patch.next.document)) {
+        throw new RenaveDealerError(409, PERSON_DOCUMENT_TAKEN_MESSAGE);
+      }
+      Object.assign(current, patch.next);
+      return { ...current, ...(patch.avisos.length ? { avisos: patch.avisos } : {}) };
     },
     createVehicle(tenantId: string, input: Parameters<typeof createStockVehicleEvaluationPg>[3]): RenaveStockVehicle {
+      validateNewVehicleText(input);
       const vin = normalizeVinChassi(input.vinChassi);
       const plate = (input.plate || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
       const renavam = (input.renavam || '').replace(/\D/g, '');
@@ -1882,32 +2765,20 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       v.aptitudeNotes = declared.notes || (v.aptitudeStatus === 'APTO' ? 'Aptidao limpa.' : 'Bloqueado por debito/restricao.');
       v.aptitudeCheckedAt = new Date().toISOString();
       if (v.aptitudeStatus === 'APTO' && v.stockState === 'EM_AVALIACAO') v.stockState = 'APTIDAO_CONSULTADA';
-      const op: RenaveOperationRecord = {
-        id: `rop_${crypto.randomUUID().slice(0, 12)}`,
-        stockVehicleId: v.id,
+      const op = addOp(tenantId, v, actorUserId, {
         idempotencyKey: `apt_${v.id}_${Date.now()}`,
         operationType: 'CONSULTA_APTIDAO',
-        legalTitle: null,
-        providerId: 'SERPRO_HOMOLOG',
         status: v.aptitudeStatus === 'APTO' ? 'CONFIRMADA' : 'REJEITADA_COM_CRITICA',
-        operationValueCents: 0,
-        nfeNumber: null,
-        nfeKey: null,
         protocolId: `SIM-APT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         httpStatus: v.aptitudeStatus === 'APTO' ? 200 : 422,
         errorMessageUser: v.aptitudeStatus === 'APTO' ? null : v.aptitudeNotes,
-        traceLogId: null,
-        operatorUserId: actorUserId,
-        attempts: 1,
-        occurredAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      getList(opsByTenant, tenantId).unshift(op);
+      });
       return { vehicle: v, operation: op };
     },
     submitEntry(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveStockEntryPg>[4], opts: { allowRepurchase?: boolean } = {}) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+      validateEntryText(input);
       const costs = validateEntryCosts(input);
       const clientKey = checkClientIdempotencyKey(input.idempotencyKey);
       const isOwn = input.entryMode === 'VEICULO_PROPRIO';
@@ -1918,6 +2789,17 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       if (!isOwn && (!input.sellerPersonId || !input.nfeEntryNumber?.trim())) {
         throw new RenaveDealerError(422, 'Compra de usado exige vendedor e numero da NF-e.');
       }
+      const newCycle = startsNewStockCycle(v);
+      const tenantOps = getList(opsByTenant, tenantId);
+      const entryCount = tenantOps.filter((o) => o.stockVehicleId === v.id && (o.operationType === 'ENTRADA_USADO' || o.operationType === 'ENTRADA_PROPRIO')).length;
+      const idemKey = clientKey || (entryCount === 0 ? `ent_${v.id}_${legalTitle}` : `ent_${v.id}_${legalTitle}_n${entryCount + 1}`);
+      // mesmo comportamento do PG: chave ja usada devolve a operacao (se nao foi cancelada) antes das regras de estado
+      const found = tenantOps.find((o) => o.idempotencyKey === idemKey);
+      if (found) {
+        if (found.stockVehicleId !== v.id) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
+        refuseCancelled(tenantId, found.id);
+        return { vehicle: v, operation: found };
+      }
       if (opts.allowRepurchase === false && startsNewStockCycle(v)) throw new RenaveDealerError(409, REPURCHASE_REFUSED_MESSAGE);
       if (v.stockState === 'EM_ESTOQUE' || v.stockState === 'ESTOQUE_VINCULADO') {
         throw new RenaveDealerError(409, entryRefusalMessage(v.stockState));
@@ -1925,11 +2807,6 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       if (v.aptitudeStatus !== 'APTO') {
         throw new RenaveDealerError(422, 'Realize Consulta de Aptidao limpa (APTO) antes da entrada.');
       }
-      const newCycle = startsNewStockCycle(v);
-      const tenantOps = getList(opsByTenant, tenantId);
-      const entryCount = tenantOps.filter((o) => o.stockVehicleId === v.id && (o.operationType === 'ENTRADA_USADO' || o.operationType === 'ENTRADA_PROPRIO')).length;
-      const idemKey = clientKey || (entryCount === 0 ? `ent_${v.id}_${legalTitle}` : `ent_${v.id}_${legalTitle}_n${entryCount + 1}`);
-      if (tenantOps.some((o) => o.idempotencyKey === idemKey && o.stockVehicleId !== v.id)) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
       const protocol = `SIM-ENT-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'EM_ESTOQUE';
       v.renaveAnnotation = 'VEICULO_EM_ESTOQUE';
@@ -1962,38 +2839,40 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
         v.readyForSaleAt = readyDate.value as string;
         v.readyForSaleAtSource = readyDate.source;
       }
-      const op: RenaveOperationRecord = {
-        id: `rop_${crypto.randomUUID().slice(0, 12)}`,
-        stockVehicleId: v.id,
+      const op = addOp(tenantId, v, actorUserId, {
         idempotencyKey: idemKey,
         operationType: isOwn ? 'ENTRADA_PROPRIO' : 'ENTRADA_USADO',
         legalTitle,
-        providerId: 'SERPRO_HOMOLOG',
-        status: 'CONFIRMADA',
         operationValueCents: v.purchaseValueCents,
         nfeNumber: v.nfeEntryNumber,
         nfeKey: validatedKey,
         protocolId: protocol,
-        httpStatus: 200,
-        errorMessageUser: null,
-        traceLogId: null,
-        operatorUserId: actorUserId,
-        attempts: 1,
         occurredAt: v.updatedAt,
         updatedAt: v.updatedAt,
-      };
-      getList(opsByTenant, tenantId).unshift(op);
+      });
       if (validatedKey) hooks.onDocument?.({ tenantId, accessKey: validatedKey, direction: 'ENTRADA', actor: actorUserId, vehicleId: v.id, operationId: op.id });
       const avisos = garageEntryWarnings(isOwn, input.nfeEntryKey);
       return avisos.length ? { vehicle: v, operation: op, avisos } : { vehicle: v, operation: op };
     },
-    submitSaleExit(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveSaleExitPg>[4], opts: { actorRole?: string | null; belowCostReason?: unknown } = {}) {
+    submitSaleExit(tenantId: string, actorUserId: string, vehicleId: string, input: Parameters<typeof submitRenaveSaleExitPg>[4], opts: { actorRole?: string | null; belowCostReason?: unknown; storeDocuments?: readonly string[] } = {}) {
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v) throw new RenaveDealerError(404, 'Veiculo nao encontrado.');
+      validateSaleText(input);
       const validatedKey = validateNfeAccessKey44(input.nfeExitKey || '');
       const informedSoldAt = parseInformedInstant(input.soldAt, 'Data da venda');
       const saleValueCents = validateSaleValueCents(input.saleValueCents);
       const clientSaleKey = checkClientIdempotencyKey(input.idempotencyKey);
+      checkSaleKeyIssuer(validatedKey, opts.storeDocuments);
+      const tenantOps = getList(opsByTenant, tenantId);
+      const saleCount = tenantOps.filter((o) => o.stockVehicleId === v.id && o.operationType === 'SAIDA_VENDA').length;
+      const idemBase = `sai_${v.id}_${validatedKey.slice(-8)}`;
+      const idemKey = clientSaleKey || (saleCount === 0 ? idemBase : `${idemBase}_n${saleCount + 1}`);
+      const found = tenantOps.find((o) => o.idempotencyKey === idemKey);
+      if (found) {
+        if (found.stockVehicleId !== v.id) throw new RenaveDealerError(409, IDEMPOTENCY_OTHER_VEHICLE_MESSAGE);
+        refuseCancelled(tenantId, found.id);
+        return { vehicle: v, operation: found };
+      }
       if (v.stockState === 'ESTOQUE_VINCULADO') {
         throw new RenaveDealerError(422, 'Saida bloqueada: veiculo em ESTOQUE_VINCULADO.');
       }
@@ -2006,6 +2885,14 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       const { crvNum, crvSec } = resolveSaleCrv(v, input);
       if (!crvNum || !crvSec) throw new RenaveDealerError(422, 'CRV e codigo de seguranca obrigatorios (Art. 18).');
       assessSaleCost(v, saleValueCents, opts);
+      const effective = effectiveOperations(tenantOps);
+      const linked = hooks.linkedDocument?.(tenantId, validatedKey) ?? null;
+      if (
+        effective.some((o) => o.operationType === 'SAIDA_VENDA' && o.nfeKey === validatedKey) ||
+        (linked && ((linked.vehicleId && linked.vehicleId !== v.id) || effective.some((o) => o.id === linked.operationId)))
+      ) {
+        throw new RenaveDealerError(409, SALE_KEY_IN_USE_MESSAGE);
+      }
       const protocol = `SIM-SAI-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       v.stockState = 'VENDIDO_AGUARDANDO_CRV';
       v.buyerPersonId = input.buyerPersonId;
@@ -2022,55 +2909,114 @@ export function createInMemoryRenaveDealerService(hooks: { onDocument?: (d: Rena
       );
       v.soldAt = soldDate.value as string;
       v.soldAtSource = soldDate.source;
-      const op: RenaveOperationRecord = {
-        id: `rop_${crypto.randomUUID().slice(0, 12)}`,
-        stockVehicleId: v.id,
-        idempotencyKey: clientSaleKey || `sai_${v.id}_${Date.now()}`,
+      const op = addOp(tenantId, v, actorUserId, {
+        idempotencyKey: idemKey,
         operationType: 'SAIDA_VENDA',
         legalTitle: 'VENDA',
-        providerId: 'SERPRO_HOMOLOG',
-        status: 'CONFIRMADA',
         operationValueCents: v.saleValueCents,
         nfeNumber: v.nfeExitNumber,
         nfeKey: validatedKey,
         protocolId: protocol,
-        httpStatus: 200,
-        errorMessageUser: null,
-        traceLogId: null,
-        operatorUserId: actorUserId,
-        attempts: 1,
         occurredAt: v.updatedAt,
         updatedAt: v.updatedAt,
-      };
-      getList(opsByTenant, tenantId).unshift(op);
+      });
       hooks.onDocument?.({ tenantId, accessKey: validatedKey, direction: 'SAIDA', actor: actorUserId, vehicleId: v.id, operationId: op.id });
       return { vehicle: v, operation: op };
     },
-    confirmCrv(tenantId: string, vehicleId: string) {
+    confirmCrv(tenantId: string, actorUserId: string, vehicleId: string, input: { newCrvIssuedAt?: unknown; evidenceNote?: unknown }) {
+      const { newCrvIssuedAt } = validateCrvConfirmation(input);
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
-      if (!v || v.stockState !== 'VENDIDO_AGUARDANDO_CRV') {
-        throw new RenaveDealerError(422, 'Somente veiculos em VENDIDO_AGUARDANDO_CRV podem receber o registro interno do novo CRV (CRLV-e).');
-      }
+      if (!v || v.stockState !== 'VENDIDO_AGUARDANDO_CRV') throw new RenaveDealerError(422, CRV_CONFIRM_STATE_MESSAGE);
       v.stockState = 'BAIXADO_CRV_EMITIDO';
       v.renaveAnnotation = null;
-      v.newCrvIssuedAt = new Date().toISOString();
-      v.updatedAt = v.newCrvIssuedAt;
+      v.newCrvIssuedAt = newCrvIssuedAt;
+      v.updatedAt = new Date().toISOString();
+      addOp(tenantId, v, actorUserId, {
+        idempotencyKey: `crv_${v.id}_${crypto.randomUUID().slice(0, 12)}`,
+        operationType: 'CONFIRMACAO_CRV',
+        protocolId: `SIM-CRV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+      });
       return v;
     },
-    flagLinked(tenantId: string, vehicleId: string, reason: string) {
-      const checked = checkOptionalReason(reason, 'Estoque vinculado');
-      if (!checked.ok) throw new RenaveDealerError(422, checked.error);
-      reason = checked.reason;
+    flagLinked(tenantId: string, vehicleId: string, reason: string, kind: unknown) {
+      const flag = validateFlagLinked(reason, kind);
       const v = getList(vehiclesByTenant, tenantId).find((x) => x.id === vehicleId);
       if (!v || v.stockState !== 'EM_ESTOQUE') {
         throw new RenaveDealerError(422, 'Somente veiculos EM_ESTOQUE podem virar ESTOQUE_VINCULADO.');
       }
       v.stockState = 'ESTOQUE_VINCULADO';
       v.renaveAnnotation = 'VEICULO_EM_ESTOQUE_VINCULADO';
-      v.hasOpenDebts = true;
-      v.aptitudeNotes = reason;
+      v.hasOpenDebts = v.hasOpenDebts || flag.kind === 'DEBITO';
+      v.hasActiveGravame = v.hasActiveGravame || flag.kind === 'RESTRICAO';
       v.updatedAt = new Date().toISOString();
       return v;
+    },
+    regularizeLinked(tenantId: string, actorUserId: string, vehicleId: string, input: RenaveRegularizeInput) {
+      const data = validateRegularizeInput(input);
+      const v = findVehicle(tenantId, vehicleId);
+      if (v.stockState !== 'ESTOQUE_VINCULADO') throw new RenaveDealerError(409, NOT_LINKED_MESSAGE);
+      const now = new Date().toISOString();
+      Object.assign(v, {
+        ...regularizedState(data), hasOpenDebts: data.hasDebts, hasActiveGravame: data.hasGravame,
+        aptitudeStatus: data.aptitudeStatus, aptitudeSource: data.source, aptitudeDeclaredBy: actorUserId, aptitudeDeclaredAt: now,
+        aptitudeCheckedAt: now, updatedAt: now,
+      });
+      return v;
+    },
+    cancelOperation(tenantId: string, actorUserId: string, vehicleId: string, kind: RenaveUndoKind, input: { reason?: unknown }): RenaveUndoResult {
+      const why = checkReason(input?.reason, UNDO_LABEL[kind]);
+      if (!why.ok) throw new RenaveDealerError(422, why.error);
+      const v = findVehicle(tenantId, vehicleId);
+      refuseUndoByState(kind, v.stockState);
+      // a lista guarda a operacao mais nova primeiro
+      const effective = effectiveOperations(getList(opsByTenant, tenantId)).filter((o) => o.stockVehicleId === v.id);
+      if (kind === 'ENTRADA' && effective.some((o) => o.operationType === 'SAIDA_VENDA')) {
+        throw new RenaveDealerError(409, REPURCHASE_UNDO_MESSAGE);
+      }
+      const original = effective.find((o) => UNDO_TARGET_TYPES[kind].includes(o.operationType));
+      if (!original) throw new RenaveDealerError(409, UNDO_MISSING[kind]);
+      const now = new Date().toISOString();
+      if (kind === 'ENTRADA') {
+        Object.assign(v, {
+          stockState: v.aptitudeStatus === 'APTO' ? 'APTIDAO_CONSULTADA' : 'EM_AVALIACAO', renaveAnnotation: null, entryTitle: null,
+          sellerPersonId: null, purchaseValueCents: 0, prepCostCents: 0, nfeEntryNumber: null, nfeEntryKey: null, sellerSignedAt: null,
+          renaveStockCode: null, renaveEntryProtocol: null, stockEntryAt: null, stockEntryAtSource: null, readyForSaleAt: null,
+          readyForSaleAtSource: null, updatedAt: now,
+        });
+      } else if (kind === 'VENDA') {
+        Object.assign(v, {
+          stockState: 'EM_ESTOQUE', renaveAnnotation: 'VEICULO_EM_ESTOQUE', buyerPersonId: null, saleValueCents: null,
+          nfeExitNumber: null, nfeExitKey: null, atpvSignedAt: null, renaveExitProtocol: null, soldAt: null, soldAtSource: null,
+          newCrvIssuedAt: null, updatedAt: now,
+        });
+      } else {
+        Object.assign(v, { stockState: 'VENDIDO_AGUARDANDO_CRV', renaveAnnotation: 'VEICULO_EM_ESTOQUE', newCrvIssuedAt: null, updatedAt: now });
+      }
+      const operation = addOp(tenantId, v, actorUserId, {
+        idempotencyKey: `cnc_${original.id}`,
+        operationType: 'CANCELAMENTO',
+        legalTitle: original.legalTitle,
+        protocolId: `SIM-CNC-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+        cancelsOperationId: original.id,
+      });
+      hooks.onCancel?.({ tenantId, operationId: original.id, cancellationId: operation.id, actor: actorUserId });
+      return { vehicle: v, operation, cancelledOperationId: original.id, aviso: GARAGE_CANCEL_NOTICE };
+    },
+    editVehicle(tenantId: string, actorRole: string | null | undefined, vehicleId: string, patch: RenaveVehiclePatch) {
+      const v = findVehicle(tenantId, vehicleId);
+      const plan = planVehicleEdit(v, patch, actorRole);
+      if (getList(vehiclesByTenant, tenantId).some((x) => x.id !== v.id && x.vinChassi === plan.next.vinChassi)) {
+        throw new RenaveDealerError(409, 'Chassi ja cadastrado nesta loja: abra a ficha do veiculo.');
+      }
+      Object.assign(v, plan.next, { updatedAt: new Date().toISOString() });
+      return v;
+    },
+    editPrepCost(tenantId: string, vehicleId: string, input: RenavePrepCostInput) {
+      const v = findVehicle(tenantId, vehicleId);
+      const plan = planPrepCostEdit(v, input);
+      v.prepCostCents = plan.prepCostCents;
+      v.updatedAt = new Date().toISOString();
+      return plan.avisos.length ? { vehicle: v, avisos: plan.avisos } : { vehicle: v };
     },
     getVehicles(tenantId: string): RenaveStockVehicle[] {
       return getList(vehiclesByTenant, tenantId);

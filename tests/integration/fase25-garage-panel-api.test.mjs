@@ -166,7 +166,7 @@ test('Fase 25 (G4): parametros sem padrao, PUT so ADMIN, validacao e periodo fil
     await sell(api, admin, v1.id, buyer.id, { value: 10_000_000, soldAt: '2026-11-10' });
     await sell(api, admin, v2.id, buyer.id, { value: 6_800_000, soldAt: '2026-11-20' });
     await sell(api, admin, v3.id, buyer.id, { value: 5_300_000, soldAt: '2026-10-05' });
-    assert.equal((await api('POST', `/api/v1/renave-dealer/vehicles/${v5.id}/flag-linked`, admin, { reason: 'debito' })).status, 200);
+    assert.equal((await api('POST', `/api/v1/renave-dealer/vehicles/${v5.id}/flag-linked`, admin, { reason: 'debito', kind: 'DEBITO' })).status, 200);
     assert.equal((await api('PUT', L(v1.id), admin, { priceCents: 1, reason: 'ja vendido' })).status, 422);
 
     const P = (from, to) => api('GET', `/api/v1/renave-dealer/panel?from=${from}&to=${to}`, operator);
