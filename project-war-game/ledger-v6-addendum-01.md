@@ -233,3 +233,5 @@ Rotas conferidas em 2026-12-11: `server.ts:985-1168` e `renave-dealer-panel.ts:8
 - 2026-12-12: I-3 decidido pela direcao: (a) corrigir agora. Lote H2-fix implementado (I-1, I-2, I-3, M-1, M-2, M-3; 542/542, tsc 0/0) e conferido pelo revisor: apto para commit. Antes de publicar o bloco A: I-A (consulta por documento permite descobrir CPF por tentativa: reler papel e limitar chamadas) e I-B (detector recusa contestacao legitima com auto PRF-AAAA-NNNNNNN e telefone). M-A: tela e API sobem e voltam juntas.
 
 - 2026-12-12: I-A e I-B corrigidos. Direcao decidiu o link publico do motorista: (a) recusar so CPF/CNPJ de DV valido. Consulta por documento: 20/min e 200/24h por usuario, papel relido. 555/555.
+
+- 2026-12-12: versao 1.2.0 (commit 1dc4113). H0-bis feita: dealerUf=PE na 135 (B-V6-04), sem documento em motivo na trilha. Publicacao do bloco A aguarda o "pode" da direcao.
